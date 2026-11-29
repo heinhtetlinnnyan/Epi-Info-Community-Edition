@@ -120,39 +120,8 @@ pub fn logistic(y: &[f64], x: &[Vec<f64>], names: &[String], confidence: f64) ->
     if invert(&h0).is_none() {
         return Err(FitError::Singular);
     }
-    let mut b = b0.clone();
-    let mut ll = ll0;
-    let (mut converged, mut iterations) = (false, 0);
-    for it in 1..=50 {
-        iterations = it;
-        let (g, h) = grad_info(&b);
-        let Some(step) = solve(&h, &g) else { break };
-        // step halving keeps the likelihood from falling
-        let mut t = 1.0;
-        let mut nb: Vec<f64>;
-        let mut nll;
-        loop {
-            nb = b.iter().zip(&step).map(|(a, s)| a + t * s).collect();
-            nll = loglik(&nb);
-            if nll >= ll - 1e-12 || t < 1e-6 {
-                break;
-            }
-            t /= 2.0;
-        }
-        // converged when no coefficient moves by more than 1e-9
-        let moved = step.iter().map(|s| (t * s).abs()).fold(0.0_f64, f64::max);
-        b = nb;
-        ll = nll;
-        if moved < 1e-9 {
-            converged = true;
-            break;
-        }
-    }
-    // separation: estimates run off while the likelihood creeps up to 0
-    if b.iter().any(|v| v.abs() > 25.0) {
-        converged = false;
-    }
-
+    let (b, ll, converged, iterations) = newton(b0.clone(), ll0, &loglik, &grad_info);
+    let mut converged = converged;
     let (_, h) = grad_info(&b);
     let cov = invert(&h).unwrap_or_else(|| {
         converged = false;
@@ -183,6 +152,180 @@ pub fn logistic(y: &[f64], x: &[Vec<f64>], names: &[String], confidence: f64) ->
     }
 
     let df = (k - 1) as f64;
+    let lr = -2.0 * (ll0 - ll);
+    let score = solve(&h0, &g0).map_or(f64::NAN, |s| s.iter().zip(&g0).map(|(a, c)| a * c).sum());
+    Ok(LogisticFit {
+        terms,
+        converged,
+        iterations,
+        log_likelihood: ll,
+        log_likelihood_null: ll0,
+        likelihood_ratio: (lr, df, chi2_sf(lr, df)),
+        score: (score, df, chi2_sf(score, df)),
+        n,
+    })
+}
+
+/// Newton–Raphson from `b` with step halving; converged when no
+/// coefficient moves more than 1e-9. Returns (b, ℓ, converged, iterations).
+fn newton(
+    mut b: Vec<f64>,
+    mut ll: f64,
+    loglik: &dyn Fn(&[f64]) -> f64,
+    grad_info: &dyn Fn(&[f64]) -> (Vec<f64>, Vec<Vec<f64>>),
+) -> (Vec<f64>, f64, bool, usize) {
+    let (mut converged, mut iterations) = (false, 0);
+    for it in 1..=50 {
+        iterations = it;
+        let (g, h) = grad_info(&b);
+        let Some(step) = solve(&h, &g) else { break };
+        // step halving keeps the likelihood from falling
+        let mut t = 1.0;
+        let mut nb: Vec<f64>;
+        let mut nll;
+        loop {
+            nb = b.iter().zip(&step).map(|(a, s)| a + t * s).collect();
+            nll = loglik(&nb);
+            if nll >= ll - 1e-12 || t < 1e-6 {
+                break;
+            }
+            t /= 2.0;
+        }
+        let moved = step.iter().map(|s| (t * s).abs()).fold(0.0_f64, f64::max);
+        b = nb;
+        ll = nll;
+        if moved < 1e-9 {
+            converged = true;
+            break;
+        }
+    }
+    // separation: estimates run off while the likelihood creeps up
+    if b.iter().any(|v| v.abs() > 25.0) {
+        converged = false;
+    }
+    (b, ll, converged, iterations)
+}
+
+/// Conditional logistic regression for matched sets (LOGISTIC with
+/// MATCHVAR): `set[i]` names record i's matched set. Uses the exact
+/// conditional likelihood for any number of cases per set (R's
+/// `clogit(method = "exact")`), computed by the recursion of Gail, Lubin &
+/// Rubinstein (1981). Sets with only cases or only controls carry no
+/// information and are dropped. There is no intercept; `n` counts the
+/// records in informative sets.
+///
+/// Epi Info's `Conditional` (EILogisticRegression.vb) divides by the sum
+/// over single records, which is right only for one case per set.
+pub fn conditional_logistic(y: &[f64], x: &[Vec<f64>], set: &[usize], names: &[String], confidence: f64) -> Result<LogisticFit, FitError> {
+    let k = names.len();
+    // informative sets: (records, cases)
+    let mut order: Vec<usize> = (0..y.len()).collect();
+    order.sort_by_key(|&i| set[i]);
+    let mut sets: Vec<(Vec<usize>, usize)> = Vec::new();
+    for i in order {
+        match sets.last_mut() {
+            Some((recs, _)) if set[recs[0]] == set[i] => recs.push(i),
+            _ => sets.push((vec![i], 0)),
+        }
+    }
+    for (recs, m) in sets.iter_mut() {
+        *m = recs.iter().filter(|&&i| y[i] > 0.5).count();
+    }
+    sets.retain(|(recs, m)| *m > 0 && *m < recs.len());
+    if sets.is_empty() || k == 0 {
+        return Err(FitError::NoData);
+    }
+    let n: usize = sets.iter().map(|(r, _)| r.len()).sum();
+
+    // ℓ, gradient and information summed over sets
+    let eval = |b: &[f64], want_derivs: bool| -> (f64, Vec<f64>, Vec<Vec<f64>>) {
+        let mut ll = 0.0;
+        let mut g = vec![0.0; k];
+        let mut h = vec![vec![0.0; k]; k];
+        for (recs, m) in &sets {
+            let m = *m;
+            let eta: Vec<f64> = recs.iter().map(|&i| x[i].iter().zip(b).map(|(a, c)| a * c).sum()).collect();
+            // shift for stability: every subset has m members
+            let shift = eta.iter().copied().fold(f64::MIN, f64::max);
+            let r: Vec<f64> = eta.iter().map(|e| (e - shift).exp()).collect();
+            // bk[j] = sum over subsets of size j of the product of r;
+            // dk[j][a], ek[j][a][c] its first and second derivatives
+            let mut bk = vec![0.0; m + 1];
+            bk[0] = 1.0;
+            let mut dk = vec![vec![0.0; k]; m + 1];
+            let mut ek = vec![vec![vec![0.0; k]; k]; if want_derivs { m + 1 } else { 0 }];
+            for (idx, &i) in recs.iter().enumerate() {
+                let xi = &x[i];
+                let top = m.min(idx + 1);
+                for j in (1..=top).rev() {
+                    let rb = r[idx] * bk[j - 1];
+                    if want_derivs {
+                        for a in 0..k {
+                            for c in 0..=a {
+                                let v = r[idx] * (ek[j - 1][a][c] + xi[a] * dk[j - 1][c] + xi[c] * dk[j - 1][a] + xi[a] * xi[c] * bk[j - 1]);
+                                ek[j][a][c] += v;
+                            }
+                        }
+                        for a in 0..k {
+                            dk[j][a] += r[idx] * dk[j - 1][a] + xi[a] * rb;
+                        }
+                    }
+                    bk[j] += rb;
+                }
+            }
+            let case_eta: f64 = recs.iter().zip(&eta).filter(|(i, _)| y[**i] > 0.5).map(|(_, e)| e - shift).sum();
+            ll += case_eta - bk[m].ln();
+            if want_derivs {
+                for a in 0..k {
+                    let sx: f64 = recs.iter().filter(|&&i| y[i] > 0.5).map(|&i| x[i][a]).sum();
+                    g[a] += sx - dk[m][a] / bk[m];
+                    for c in 0..=a {
+                        h[a][c] += ek[m][a][c] / bk[m] - dk[m][a] * dk[m][c] / (bk[m] * bk[m]);
+                    }
+                }
+            }
+        }
+        for a in 0..k {
+            for c in a + 1..k {
+                h[a][c] = h[c][a];
+            }
+        }
+        (ll, g, h)
+    };
+    let loglik = |b: &[f64]| eval(b, false).0;
+    let grad_info = |b: &[f64]| {
+        let (_, g, h) = eval(b, true);
+        (g, h)
+    };
+    let b0 = vec![0.0; k];
+    let (ll0, g0, h0) = eval(&b0, true);
+    if invert(&h0).is_none() {
+        return Err(FitError::Singular);
+    }
+    let (b, ll, mut converged, iterations) = newton(b0, ll0, &loglik, &grad_info);
+    let (_, h) = grad_info(&b);
+    let cov = invert(&h).unwrap_or_else(|| {
+        converged = false;
+        vec![vec![f64::NAN; k]; k]
+    });
+    let z_crit = normal_quantile(0.5 + confidence / 2.0);
+    let terms = (0..k)
+        .map(|j| {
+            let se = cov[j][j].abs().sqrt();
+            let z = b[j] / se;
+            Term {
+                name: names[j].clone(),
+                coef: b[j],
+                se,
+                z,
+                p: 2.0 * normal_sf(z.abs()),
+                odds_ratio: b[j].exp(),
+                lower: (b[j] - z_crit * se).exp(),
+                upper: (b[j] + z_crit * se).exp(),
+            }
+        })
+        .collect();
+    let df = k as f64;
     let lr = -2.0 * (ll0 - ll);
     let score = solve(&h0, &g0).map_or(f64::NAN, |s| s.iter().zip(&g0).map(|(a, c)| a * c).sum());
     Ok(LogisticFit {
