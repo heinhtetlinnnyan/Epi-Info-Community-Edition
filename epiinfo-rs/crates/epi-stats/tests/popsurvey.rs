@@ -1,5 +1,5 @@
 //! Compares population-survey sample sizes with CDC's code on 508 inputs.
-//! `fixtures/popsurvey_oracle.csv` comes from `oracle/PopSurvey`.
+//! `fixtures/popsurvey_oracle.csv` comes from `oracle/StatCalcOracle -- popsurvey`.
 //!
 //! CDC finds z by bisection on an Abramowitz & Stegun approximation
 //! (`ANorm`/`Norm`); Rust uses the exact normal quantile. Results are
