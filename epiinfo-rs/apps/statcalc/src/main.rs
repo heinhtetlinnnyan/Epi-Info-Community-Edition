@@ -1,0 +1,182 @@
+//! StatCalc — Epi Info's calculator for summary data, rebuilt with egui.
+//!
+//! Replaces `StatCalc/` (WinForms + WPF menu). The menu lists the same eight
+//! calculators as Epi Info 7; they are filled in one at a time.
+
+mod two_by_two;
+
+use eframe::egui;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Calculator {
+    PopulationSurvey,
+    Cohort,
+    UnmatchedCaseControl,
+    ChiSquareForTrend,
+    TwoByTwo,
+    Poisson,
+    Binomial,
+    MatchedPair,
+}
+
+impl Calculator {
+    const ALL: [Calculator; 8] = [
+        Calculator::PopulationSurvey,
+        Calculator::Cohort,
+        Calculator::UnmatchedCaseControl,
+        Calculator::ChiSquareForTrend,
+        Calculator::TwoByTwo,
+        Calculator::Poisson,
+        Calculator::Binomial,
+        Calculator::MatchedPair,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            Calculator::PopulationSurvey => "Population survey",
+            Calculator::Cohort => "Cohort or cross-sectional",
+            Calculator::UnmatchedCaseControl => "Unmatched case-control",
+            Calculator::ChiSquareForTrend => "Chi square for trend",
+            Calculator::TwoByTwo => "Tables (2 x 2)",
+            Calculator::Poisson => "Poisson (rare event vs. std.)",
+            Calculator::Binomial => "Binomial (proportion vs. std.)",
+            Calculator::MatchedPair => "Matched pair case-control",
+        }
+    }
+
+    fn group(self) -> &'static str {
+        match self {
+            Calculator::PopulationSurvey | Calculator::Cohort | Calculator::UnmatchedCaseControl => {
+                "Sample size and power"
+            }
+            _ => "Analysis of summary data",
+        }
+    }
+
+    fn ready(self) -> bool {
+        matches!(self, Calculator::TwoByTwo)
+    }
+}
+
+struct StatCalcApp {
+    current: Calculator,
+    two_by_two: two_by_two::TwoByTwoPanel,
+    shot: Option<Screenshot>,
+}
+
+/// `--screenshot out.png`: fill the example, save the window as PNG, quit.
+/// Used to check each calculator without clicking through it by hand.
+struct Screenshot {
+    path: PathBuf,
+    frames: u32,
+    requested: bool,
+    done: Arc<AtomicBool>,
+}
+
+impl StatCalcApp {
+    fn new(shot: Option<PathBuf>) -> Self {
+        let mut app = Self {
+            current: Calculator::TwoByTwo,
+            two_by_two: Default::default(),
+            shot: shot.map(|path| Screenshot {
+                path,
+                frames: 0,
+                requested: false,
+                done: Arc::new(AtomicBool::new(false)),
+            }),
+        };
+        if app.shot.is_some() {
+            app.two_by_two.fill_example();
+        }
+        app
+    }
+
+    fn screenshot_step(&mut self, ctx: &egui::Context) {
+        let Some(shot) = &mut self.shot else { return };
+        if shot.done.load(Ordering::SeqCst) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
+        shot.frames += 1;
+        if shot.frames >= 5 && !shot.requested {
+            shot.requested = true;
+            let (path, done, ctx2) = (shot.path.clone(), shot.done.clone(), ctx.clone());
+            ctx.request_screenshot(move |img| {
+                let [w, h] = img.size;
+                let bytes: Vec<u8> = img.pixels.iter().flat_map(|c| c.to_array()).collect();
+                match image::save_buffer(&path, &bytes, w as u32, h as u32, image::ColorType::Rgba8) {
+                    Ok(()) => eprintln!("saved {}", path.display()),
+                    Err(e) => eprintln!("could not save {}: {e}", path.display()),
+                }
+                done.store(true, Ordering::SeqCst);
+                ctx2.request_repaint();
+            });
+        }
+        ctx.request_repaint();
+    }
+}
+
+impl eframe::App for StatCalcApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.screenshot_step(&ui.ctx().clone());
+        egui::Panel::left("menu").resizable(false).exact_size(230.0).show(ui, |ui| {
+            ui.add_space(8.0);
+            ui.heading("StatCalc");
+            ui.label(egui::RichText::new("Epi Info, rebuilt in Rust").weak());
+            let mut group = "";
+            for calc in Calculator::ALL {
+                if calc.group() != group {
+                    group = calc.group();
+                    ui.add_space(12.0);
+                    ui.label(egui::RichText::new(group).small().strong());
+                    ui.separator();
+                }
+                ui.add_enabled_ui(calc.ready(), |ui| {
+                    let text = if calc.ready() {
+                        egui::RichText::new(calc.label())
+                    } else {
+                        egui::RichText::new(format!("{}  (coming)", calc.label()))
+                    };
+                    if ui.selectable_label(self.current == calc, text).clicked() {
+                        self.current = calc;
+                    }
+                });
+            }
+        });
+
+        egui::CentralPanel::default().show(ui, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| match self.current {
+                Calculator::TwoByTwo => self.two_by_two.ui(ui),
+                other => {
+                    ui.heading(other.label());
+                    ui.label("Not built yet.");
+                }
+            });
+        });
+    }
+}
+
+fn main() -> eframe::Result {
+    let mut args = std::env::args().skip(1);
+    let mut shot = None;
+    while let Some(a) = args.next() {
+        if a == "--screenshot" {
+            shot = args.next().map(PathBuf::from);
+        }
+    }
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("StatCalc — Epi Info (Rust)")
+            .with_inner_size([980.0, 720.0])
+            .with_min_inner_size([720.0, 520.0]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "StatCalc",
+        options,
+        Box::new(move |_cc| Ok(Box::new(StatCalcApp::new(shot)))),
+    )
+}

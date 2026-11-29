@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/epi-stats", "apps/epi-cli"]
+members = ["crates/epi-stats", "apps/epi-cli", "apps/statcalc"]
 
 [workspace.package]
 version = "0.1.0"
@@ -12,3 +12,5 @@ rust-version = "1.85"
 [workspace.dependencies]
 epi-stats = { path = "crates/epi-stats" }
 libm = "0.2"
+eframe = "0.37"
+image = { version = "0.25", default-features = false, features = ["png"] }

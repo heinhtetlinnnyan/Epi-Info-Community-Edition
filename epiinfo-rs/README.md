@@ -14,17 +14,25 @@ replaces, and the tests check the Rust results against CDC's own code.
 |---|---|---|
 | `crates/epi-stats` – 2x2 table: OR, RR, RD, chi-square, exact CMLE, Fisher and mid-p limits and p-values | `StatisticsRepository/Table.vb`, `EIExact.vb`, `StatLib.vb` | done, tested |
 | `apps/epi-cli` – `epi tables a b c d` | StatCalc "Tables 2x2" | done |
-| StatCalc GUI (egui) – 2x2xn, sample size, population survey, chi-square for trend, Poisson, binomial | `StatCalc/`, `Epi.Windows.*StatCalc*` | next |
+| `apps/statcalc` – StatCalc window (egui): Tables (2 x 2) | `StatCalc/` | done |
+| StatCalc: population survey, cohort and case-control sample size, chi-square for trend, Poisson, binomial, matched pair, 2 x 2 x N strata | `StatCalc/`, `EpiDashboard/Controls/StatCalc*` | next, one at a time |
 | Stratified 2x2 (Mantel-Haenszel, exact), MxN tables | `Strat2X2.vb`, `Epi.Statistics/SingleMxN.cs` | planned |
 | Analysis: data with `polars`; FREQ, MEANS, TABLES, regression, survival | `Epi.Windows.Analysis`, `StatisticsRepository/*` | planned |
 | Projects and data entry: SQLite by default, PostgreSQL for shared use, `.mdb` import | `Epi.Windows.MakeView`, `Epi.Windows.Enter`, `Epi.Data.*` | planned |
 | Maps: through [RustGIS](https://github.com/opengeos/RustGIS) (egui, Apache-2.0) instead of the discontinued ESRI WPF client | `Epi.Windows.Mapping` | planned |
 
+![StatCalc, Tables (2 x 2)](docs/statcalc-2x2.png)
+
 ## Build and test
+
+The GUI uses egui 0.37 (the same as RustGIS), which needs Rust 1.95 or newer.
+On Ubuntu: `sudo apt install rustc-1.97 cargo-1.97`, then use `cargo-1.97`.
 
 ```bash
 cargo test
 cargo run -p epi-cli -- tables 46 29 17 33
+RUSTC=rustc-1.97 cargo-1.97 run -p statcalc
+RUSTC=rustc-1.97 cargo-1.97 run -p statcalc -- --screenshot shot.png   # save the window and quit
 ```
 
 ## How results are checked
