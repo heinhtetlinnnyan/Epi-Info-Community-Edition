@@ -19,6 +19,8 @@
 //       non-classic layout as the Dashboard crosstab; df and p as Analysis TABLES)
 //   dotnet run -- freqci    < "count,total"  (cFreq.ExactCI and cFreq.WILSON from freq.vb,
 //       the limits Analysis FREQ prints; it uses exact below n = 300, Wilson from 300)
+//   dotnet run -- bd        < "a b c d;a b c d;..."  (Analysis TABLES homogeneity tests:
+//       Single2x2.bdtOR around the MH odds ratio, bdOR, bdRR; df = strata - 1)
 //   dotnet run -- strata    < "a b c d;a b c d;..."  (summary of StatCalc's 2 x 2 x N,
 //       same calls and zero-cell branches as EpiDashboard/StatCalc/TwoByTwo.xaml.cs)
 using System.Globalization;
@@ -34,9 +36,10 @@ var header = mode switch
     "binomial" => "n,x,pct,lt,le,eq,ge,gt,p2,lcl,ucl",
     "mxn" => "rows|chi|flag|df|p|fisherP",
     "freqci" => "count,total,exactLower,exactUpper,wilsonLower,wilsonUpper",
+    "bd" => "rows|bdtOR|bdtORp|bdOR|bdORp|bdRR|bdRRp",
     "strata" => "rows|mhOR|mhORlo|mhORhi|mhRR|mhRRlo|mhRRhi|cmle|exactLo|exactHi|chiUnc|pUnc|chiCor|pCor",
     "matched" => "X,Y,or,orLower,orUpper,fisherLower,fisherUpper,mcnUnc,mcnUncP,mcnCor,mcnCorP,fisherP,fisher2P",
-    _ => throw new ArgumentException("mode must be popsurvey, cohort, trend, poisson, binomial, matched, strata, mxn or freqci"),
+    _ => throw new ArgumentException("mode must be popsurvey, cohort, trend, poisson, binomial, matched, strata, mxn, freqci or bd"),
 };
 Console.WriteLine(header);
 string line;
@@ -84,6 +87,20 @@ while ((line = Console.ReadLine()) != null)
         double fp = double.NaN;
         try { fp = Epi.Statistics.SingleMxN.CalcFisher(rowsArr, false); } catch { }
         Console.WriteLine($"{line}|{string.Join("|", new[] { chi[0], chi[1], df, pchi, fp }.Select(v => v.ToString("R", CultureInfo.InvariantCulture)))}");
+        continue;
+    }
+    if (mode == "bd")
+    {
+        var t = line.Split(';').Select(r => r.Trim().Split(' ').Select(v => double.Parse(v, CultureInfo.InvariantCulture)).ToArray()).ToArray();
+        var yy = t.Select(r => r[0]).ToList(); var yn = t.Select(r => r[1]).ToList(); var ny = t.Select(r => r[2]).ToList(); var nn = t.Select(r => r[3]).ToList();
+        var s2 = new StatisticsRepository.Strat2x2();
+        double mh = (double)s2.ComputeOddsRatio(yy.ToArray(), yn.ToArray(), ny.ToArray(), nn.ToArray());
+        double df = yy.Count - 1.0;
+        double bdt = Epi.Statistics.Single2x2.bdtOR(yy, yn, ny, nn, mh);
+        double bdo = Epi.Statistics.Single2x2.bdOR(yy, yn, ny, nn);
+        double bdr = Epi.Statistics.Single2x2.bdRR(yy, yn, ny, nn);
+        var vals = new double[] { bdt, (double)s2.pForChisq(bdt, df), bdo, (double)s2.pForChisq(bdo, df), bdr, (double)s2.pForChisq(bdr, df) };
+        Console.WriteLine($"{line}|{string.Join("|", vals.Select(v => v.ToString("R", CultureInfo.InvariantCulture)))}");
         continue;
     }
     if (mode == "strata")

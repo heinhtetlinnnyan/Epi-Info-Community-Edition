@@ -11,6 +11,7 @@
     <Compile Include="../../../Epi.Statistics/SharedResources.cs" Link="SharedResources.cs" />
     <Compile Include="../../../Epi.Statistics/pmccTable.cs" Link="pmccTable.cs" />
     <Compile Include="../../../Epi.Statistics/SingleMxN.cs" Link="SingleMxN.cs" />
+    <Compile Include="../../../Epi.Statistics/Single2x2.cs" Link="Single2x2.cs" />
     <Compile Include="RDotNetShim.cs" />
   </ItemGroup>
 </Project>
