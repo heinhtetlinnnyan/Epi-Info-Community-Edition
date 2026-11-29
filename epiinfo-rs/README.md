@@ -15,8 +15,7 @@ replaces, and the tests check the Rust results against CDC's own code.
 | `crates/epi-stats` – 2x2 table: OR, RR, RD, chi-square, exact CMLE, Fisher and mid-p limits and p-values | `StatisticsRepository/Table.vb`, `EIExact.vb`, `StatLib.vb` | done, tested |
 | `apps/epi-cli` – `epi tables a b c d` | StatCalc "Tables 2x2" | done |
 | `apps/statcalc` – StatCalc (egui), **all 8 calculators**: population survey, cohort, unmatched case-control, chi square for trend, Tables (2 x 2), Poisson, binomial, matched pair | `StatCalc/`, `EpiDashboard/StatCalc/*`, `Strat2X2.vb`, `Epi.Statistics/pmccTable.cs` | done |
-| Tables 2 x 2 x N (stratified, Mantel-Haenszel) | `Strat2X2.vb` | next |
-| Stratified 2x2 (Mantel-Haenszel, exact), MxN tables | `Strat2X2.vb`, `Epi.Statistics/SingleMxN.cs` | planned |
+| Stratified 2x2 (Mantel-Haenszel, exact; StatCalc's 2 x 2 x N), MxN tables | `Strat2X2.vb`, `Epi.Statistics/SingleMxN.cs` | next |
 | Analysis: data with `polars`; FREQ, MEANS, TABLES, regression, survival | `Epi.Windows.Analysis`, `StatisticsRepository/*` | planned |
 | Projects and data entry: SQLite by default, PostgreSQL for shared use, `.mdb` import | `Epi.Windows.MakeView`, `Epi.Windows.Enter`, `Epi.Data.*` | planned |
 | Maps: through [RustGIS](https://github.com/opengeos/RustGIS) (egui, Apache-2.0) instead of the discontinued ESRI WPF client | `Epi.Windows.Mapping` | planned |
