@@ -7,6 +7,7 @@ pub mod binomial;
 pub mod dist;
 pub mod exact;
 pub mod freq;
+pub mod linear;
 pub mod logistic;
 pub mod matched;
 pub mod means;
