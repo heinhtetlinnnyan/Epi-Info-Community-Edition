@@ -1,0 +1,585 @@
+//! Parse Analysis programs (.pgm / .pgm7 text) into statements.
+//!
+//! Follows `Epi.Core.Interpreter/grammar/EpiInfo.Analysis.Grammar.grm` for the
+//! commands supported so far; any other command becomes
+//! [`Stmt::Unsupported`] so the rest of a program still runs.
+
+use super::lexer::{lex, LexError, Tok, Token};
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Expr {
+    Num(f64),
+    Str(String),
+    Missing,
+    Yes,
+    No,
+    Var(String),
+    Neg(Box<Expr>),
+    Not(Box<Expr>),
+    Bin(BinOp, Box<Expr>, Box<Expr>),
+    Call(String, Vec<Expr>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BinOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Pow,
+    Mod,
+    Concat,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    And,
+    Or,
+    Xor,
+}
+
+/// One RECODE rule: a value or a range (LOVALUE / HIVALUE allowed), or ELSE.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RecodeFrom {
+    Value(Expr),
+    /// lo - hi; `None` = LOVALUE / HIVALUE
+    Range(Option<Expr>, Option<Expr>),
+    Else,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Stmt {
+    /// READ {file}:form   (`what` = form, table or sheet)
+    Read { path: String, what: Option<String>, line: usize },
+    /// SELECT expr; SELECT alone cancels the selection
+    Select(Option<Expr>),
+    Define { name: String, kind: Option<String> },
+    Assign { name: String, expr: Expr },
+    If { cond: Expr, then: Vec<Stmt>, otherwise: Vec<Stmt> },
+    Recode { from: String, to: String, rules: Vec<(RecodeFrom, Expr)> },
+    Freq { vars: Vec<String>, strata: Option<String> },
+    Tables { exposure: String, outcome: String, strata: Option<String> },
+    Means { var: String, by: Option<String> },
+    List { vars: Vec<String> },
+    Sort { keys: Vec<(String, bool)> },
+    Typeout(String),
+    /// A command this rebuild does not run yet (kept so the rest runs).
+    Unsupported { command: String, line: usize },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParseError {
+    pub line: usize,
+    pub message: String,
+}
+
+impl std::fmt::Display for ParseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "line {}: {}", self.line, self.message)
+    }
+}
+
+impl From<LexError> for ParseError {
+    fn from(e: LexError) -> Self {
+        ParseError { line: e.line, message: e.message }
+    }
+}
+
+pub fn parse(src: &str) -> Result<Vec<Stmt>, ParseError> {
+    let toks = lex(src)?;
+    let mut p = Parser { toks, pos: 0 };
+    let stmts = p.statements(&[])?;
+    if let Some(t) = p.peek() {
+        return Err(p.err_at(t.line, format!("unexpected {}", describe(&t.tok))));
+    }
+    Ok(stmts)
+}
+
+fn describe(t: &Tok) -> String {
+    match t {
+        Tok::Ident(s) => format!("\"{s}\""),
+        Tok::Num(n) => n.to_string(),
+        Tok::Str(s) => format!("\"{s}\""),
+        Tok::Brace(s) => format!("{{{s}}}"),
+        Tok::Missing => "(.)".into(),
+        Tok::Yes => "(+)".into(),
+        Tok::No => "(-)".into(),
+        Tok::Op(o) => format!("'{o}'"),
+        Tok::Newline => "end of line".into(),
+    }
+}
+
+struct Parser {
+    toks: Vec<Token>,
+    pos: usize,
+}
+
+impl Parser {
+    fn peek(&self) -> Option<&Token> {
+        self.toks.get(self.pos)
+    }
+    fn line(&self) -> usize {
+        self.peek().map_or_else(|| self.toks.last().map_or(1, |t| t.line), |t| t.line)
+    }
+    fn err_at(&self, line: usize, message: String) -> ParseError {
+        ParseError { line, message }
+    }
+    fn err(&self, message: impl Into<String>) -> ParseError {
+        self.err_at(self.line(), message.into())
+    }
+    fn next(&mut self) -> Option<Tok> {
+        let t = self.toks.get(self.pos).map(|t| t.tok.clone());
+        self.pos += 1;
+        t
+    }
+    fn is_kw(&self, kw: &str) -> bool {
+        matches!(self.peek(), Some(Token { tok: Tok::Ident(s), .. }) if s.eq_ignore_ascii_case(kw))
+    }
+    fn is_op(&self, op: &str) -> bool {
+        matches!(self.peek(), Some(Token { tok: Tok::Op(o), .. }) if *o == op)
+    }
+    fn at_eol(&self) -> bool {
+        matches!(self.peek(), None | Some(Token { tok: Tok::Newline, .. }))
+    }
+    fn skip_newlines(&mut self) {
+        while matches!(self.peek(), Some(Token { tok: Tok::Newline, .. })) {
+            self.pos += 1;
+        }
+    }
+    fn expect_op(&mut self, op: &str) -> Result<(), ParseError> {
+        if self.is_op(op) {
+            self.pos += 1;
+            Ok(())
+        } else {
+            Err(self.err(format!("expected '{op}'")))
+        }
+    }
+    fn ident(&mut self, what: &str) -> Result<String, ParseError> {
+        match self.next() {
+            Some(Tok::Ident(s)) => Ok(s),
+            _ => {
+                self.pos -= 1;
+                Err(self.err(format!("expected {what}")))
+            }
+        }
+    }
+    fn end_line(&mut self) -> Result<(), ParseError> {
+        if self.at_eol() {
+            self.skip_newlines();
+            Ok(())
+        } else {
+            let t = self.peek().expect("not eol");
+            Err(self.err_at(t.line, format!("unexpected {} at end of command", describe(&t.tok))))
+        }
+    }
+    /// Skip the rest of the line (for unsupported commands and options).
+    fn rest_of_line(&mut self) {
+        while !self.at_eol() {
+            self.pos += 1;
+        }
+        self.skip_newlines();
+    }
+
+    /// Statements until one of `stop` (e.g. ELSE, END) or the end.
+    fn statements(&mut self, stop: &[&str]) -> Result<Vec<Stmt>, ParseError> {
+        let mut out = Vec::new();
+        self.skip_newlines();
+        while self.peek().is_some() && !stop.iter().any(|s| self.is_kw(s)) {
+            out.push(self.statement()?);
+            self.skip_newlines();
+        }
+        Ok(out)
+    }
+
+    fn statement(&mut self) -> Result<Stmt, ParseError> {
+        let line = self.line();
+        let cmd = self.ident("a command")?;
+        match cmd.to_ascii_uppercase().as_str() {
+            "READ" => {
+                let path = match self.next() {
+                    Some(Tok::Brace(s)) | Some(Tok::Str(s)) => s,
+                    _ => return Err(self.err_at(line, "READ needs a file, e.g. READ {Sample.mdb}:Oswego".into())),
+                };
+                let what = if self.is_op(":") {
+                    self.pos += 1;
+                    Some(self.ident("a form or table name after ':'")?)
+                } else {
+                    None
+                };
+                self.rest_of_line(); // e.g. file options
+                Ok(Stmt::Read { path, what, line })
+            }
+            "SELECT" => {
+                let e = if self.at_eol() { None } else { Some(self.expr()?) };
+                self.end_line()?;
+                Ok(Stmt::Select(e))
+            }
+            "CANCEL" if self.is_kw("SELECT") => {
+                self.pos += 1;
+                self.end_line()?;
+                Ok(Stmt::Select(None))
+            }
+            "DEFINE" => {
+                let name = self.ident("a variable name")?;
+                // optional scope, then type
+                if self.is_kw("STANDARD") || self.is_kw("GLOBAL") || self.is_kw("PERMANENT") {
+                    self.pos += 1;
+                }
+                let kind = match self.peek() {
+                    Some(Token { tok: Tok::Ident(s), .. }) => Some(s.to_ascii_uppercase()),
+                    _ => None,
+                };
+                self.rest_of_line();
+                Ok(Stmt::Define { name, kind })
+            }
+            "ASSIGN" | "LET" => {
+                let name = self.ident("a variable name")?;
+                self.expect_op("=")?;
+                let expr = self.expr()?;
+                self.end_line()?;
+                Ok(Stmt::Assign { name, expr })
+            }
+            "IF" => {
+                let cond = self.expr()?;
+                if !self.is_kw("THEN") {
+                    return Err(self.err("expected THEN"));
+                }
+                self.pos += 1;
+                let then = self.statements(&["ELSE", "END"])?;
+                let otherwise = if self.is_kw("ELSE") {
+                    self.pos += 1;
+                    self.statements(&["END"])?
+                } else {
+                    Vec::new()
+                };
+                if !self.is_kw("END") {
+                    return Err(self.err_at(line, "IF ... THEN has no END".into()));
+                }
+                self.pos += 1;
+                if self.is_kw("IF") {
+                    self.pos += 1; // tolerate "END IF"
+                }
+                self.end_line()?;
+                Ok(Stmt::If { cond, then, otherwise })
+            }
+            "RECODE" => {
+                let from = self.ident("the variable to recode")?;
+                if !self.is_kw("TO") {
+                    return Err(self.err("expected TO"));
+                }
+                self.pos += 1;
+                let to = self.ident("the new variable")?;
+                self.skip_newlines();
+                let mut rules = Vec::new();
+                while !self.is_kw("END") {
+                    if self.peek().is_none() {
+                        return Err(self.err_at(line, "RECODE has no END".into()));
+                    }
+                    let lhs = if self.is_kw("ELSE") {
+                        self.pos += 1;
+                        RecodeFrom::Else
+                    } else {
+                        let lo = self.recode_bound("LOVALUE")?;
+                        if self.is_op("-") {
+                            self.pos += 1;
+                            let hi = self.recode_bound("HIVALUE")?;
+                            RecodeFrom::Range(lo, hi)
+                        } else {
+                            RecodeFrom::Value(lo.ok_or_else(|| self.err("LOVALUE needs a range, e.g. LOVALUE - 10"))?)
+                        }
+                    };
+                    self.expect_op("=")?;
+                    rules.push((lhs, self.expr()?));
+                    self.end_line()?;
+                }
+                self.pos += 1; // END
+                self.end_line()?;
+                Ok(Stmt::Recode { from, to, rules })
+            }
+            "FREQ" => {
+                let (vars, strata) = self.vars_and_strata()?;
+                Ok(Stmt::Freq { vars, strata })
+            }
+            "TABLES" => {
+                let (vars, strata) = self.vars_and_strata()?;
+                match &vars[..] {
+                    [e, o] => Ok(Stmt::Tables { exposure: e.clone(), outcome: o.clone(), strata }),
+                    _ => Err(self.err_at(line, "TABLES needs an exposure and an outcome".into())),
+                }
+            }
+            "MEANS" => {
+                let (vars, _) = self.vars_and_strata()?;
+                match &vars[..] {
+                    [v] => Ok(Stmt::Means { var: v.clone(), by: None }),
+                    [v, b] => Ok(Stmt::Means { var: v.clone(), by: Some(b.clone()) }),
+                    _ => Err(self.err_at(line, "MEANS needs a variable and, optionally, a grouping variable".into())),
+                }
+            }
+            "LIST" => {
+                let mut vars = Vec::new();
+                while !self.at_eol() {
+                    match self.next() {
+                        Some(Tok::Ident(s)) if s.contains('=') => {}
+                        Some(Tok::Ident(s)) => vars.push(s),
+                        Some(Tok::Op("*")) => vars.clear(),
+                        _ => {}
+                    }
+                }
+                self.skip_newlines();
+                Ok(Stmt::List { vars })
+            }
+            "SORT" => {
+                let mut keys = Vec::new();
+                while !self.at_eol() {
+                    let name = self.ident("a variable to sort by")?;
+                    let desc = self.is_kw("DESCENDING") || self.is_kw("DESC");
+                    if desc || self.is_kw("ASCENDING") || self.is_kw("ASC") {
+                        self.pos += 1;
+                    }
+                    keys.push((name, desc));
+                }
+                self.skip_newlines();
+                Ok(Stmt::Sort { keys })
+            }
+            "TYPEOUT" => {
+                let text = match self.next() {
+                    Some(Tok::Str(s)) => s,
+                    _ => return Err(self.err_at(line, "TYPEOUT needs \"text\"".into())),
+                };
+                self.rest_of_line();
+                Ok(Stmt::Typeout(text))
+            }
+            _ => {
+                self.rest_of_line();
+                // block commands of unsupported kinds would need their END; none in the first set
+                Ok(Stmt::Unsupported { command: cmd.to_ascii_uppercase(), line })
+            }
+        }
+    }
+
+    fn recode_bound(&mut self, open_kw: &str) -> Result<Option<Expr>, ParseError> {
+        if self.is_kw(open_kw) {
+            self.pos += 1;
+            return Ok(None);
+        }
+        Ok(Some(self.unary()?))
+    }
+
+    /// Variable names, with STRATAVAR=x (other NAME=value options ignored).
+    fn vars_and_strata(&mut self) -> Result<(Vec<String>, Option<String>), ParseError> {
+        let (mut vars, mut strata) = (Vec::new(), None);
+        while !self.at_eol() {
+            let name = self.ident("a variable name")?;
+            if self.is_op("=") {
+                self.pos += 1;
+                let value = match self.next() {
+                    Some(Tok::Ident(s)) | Some(Tok::Str(s)) | Some(Tok::Brace(s)) => s,
+                    Some(Tok::Num(n)) => n.to_string(),
+                    _ => return Err(self.err(format!("expected a value after {name}="))),
+                };
+                if name.eq_ignore_ascii_case("STRATAVAR") {
+                    strata = Some(value);
+                }
+            } else {
+                vars.push(name);
+            }
+        }
+        self.skip_newlines();
+        Ok((vars, strata))
+    }
+
+    // Expressions, lowest precedence first: OR/XOR, AND, NOT, comparison, &,
+    // + -, * / MOD, ^, unary minus, atoms.
+    pub fn expr(&mut self) -> Result<Expr, ParseError> {
+        let mut l = self.and()?;
+        loop {
+            let op = if self.is_kw("OR") {
+                BinOp::Or
+            } else if self.is_kw("XOR") {
+                BinOp::Xor
+            } else {
+                return Ok(l);
+            };
+            self.pos += 1;
+            l = Expr::Bin(op, Box::new(l), Box::new(self.and()?));
+        }
+    }
+    fn and(&mut self) -> Result<Expr, ParseError> {
+        let mut l = self.not()?;
+        while self.is_kw("AND") {
+            self.pos += 1;
+            l = Expr::Bin(BinOp::And, Box::new(l), Box::new(self.not()?));
+        }
+        Ok(l)
+    }
+    fn not(&mut self) -> Result<Expr, ParseError> {
+        if self.is_kw("NOT") {
+            self.pos += 1;
+            return Ok(Expr::Not(Box::new(self.not()?)));
+        }
+        self.compare()
+    }
+    fn compare(&mut self) -> Result<Expr, ParseError> {
+        let l = self.concat()?;
+        let op = match self.peek().map(|t| &t.tok) {
+            Some(Tok::Op("=")) => BinOp::Eq,
+            Some(Tok::Op("<>")) => BinOp::Ne,
+            Some(Tok::Op("<")) => BinOp::Lt,
+            Some(Tok::Op("<=")) => BinOp::Le,
+            Some(Tok::Op(">")) => BinOp::Gt,
+            Some(Tok::Op(">=")) => BinOp::Ge,
+            _ => return Ok(l),
+        };
+        self.pos += 1;
+        Ok(Expr::Bin(op, Box::new(l), Box::new(self.concat()?)))
+    }
+    fn concat(&mut self) -> Result<Expr, ParseError> {
+        let mut l = self.add()?;
+        while self.is_op("&") {
+            self.pos += 1;
+            l = Expr::Bin(BinOp::Concat, Box::new(l), Box::new(self.add()?));
+        }
+        Ok(l)
+    }
+    fn add(&mut self) -> Result<Expr, ParseError> {
+        let mut l = self.mul()?;
+        loop {
+            let op = if self.is_op("+") {
+                BinOp::Add
+            } else if self.is_op("-") {
+                BinOp::Sub
+            } else {
+                return Ok(l);
+            };
+            self.pos += 1;
+            l = Expr::Bin(op, Box::new(l), Box::new(self.mul()?));
+        }
+    }
+    fn mul(&mut self) -> Result<Expr, ParseError> {
+        let mut l = self.pow()?;
+        loop {
+            let op = if self.is_op("*") {
+                BinOp::Mul
+            } else if self.is_op("/") {
+                BinOp::Div
+            } else if self.is_kw("MOD") {
+                BinOp::Mod
+            } else {
+                return Ok(l);
+            };
+            self.pos += 1;
+            l = Expr::Bin(op, Box::new(l), Box::new(self.pow()?));
+        }
+    }
+    fn pow(&mut self) -> Result<Expr, ParseError> {
+        let base = self.unary()?;
+        if self.is_op("^") {
+            self.pos += 1;
+            return Ok(Expr::Bin(BinOp::Pow, Box::new(base), Box::new(self.pow()?)));
+        }
+        Ok(base)
+    }
+    fn unary(&mut self) -> Result<Expr, ParseError> {
+        if self.is_op("-") {
+            self.pos += 1;
+            return Ok(Expr::Neg(Box::new(self.unary()?)));
+        }
+        if self.is_op("+") {
+            self.pos += 1;
+        }
+        self.atom()
+    }
+    fn atom(&mut self) -> Result<Expr, ParseError> {
+        match self.next() {
+            Some(Tok::Num(n)) => Ok(Expr::Num(n)),
+            Some(Tok::Str(s)) => Ok(Expr::Str(s)),
+            Some(Tok::Missing) => Ok(Expr::Missing),
+            Some(Tok::Yes) => Ok(Expr::Yes),
+            Some(Tok::No) => Ok(Expr::No),
+            Some(Tok::Op("(")) => {
+                let e = self.expr()?;
+                self.expect_op(")")?;
+                Ok(e)
+            }
+            Some(Tok::Ident(name)) => {
+                if self.is_op("(") {
+                    self.pos += 1;
+                    let mut args = Vec::new();
+                    if !self.is_op(")") {
+                        loop {
+                            args.push(self.expr()?);
+                            if self.is_op(",") {
+                                self.pos += 1;
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+                    self.expect_op(")")?;
+                    Ok(Expr::Call(name.to_ascii_uppercase(), args))
+                } else {
+                    Ok(Expr::Var(name))
+                }
+            }
+            other => {
+                self.pos -= 1;
+                Err(self.err(match other {
+                    Some(t) => format!("expected a value, found {}", describe(&t)),
+                    None => "expected a value, found the end of the program".into(),
+                }))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_a_typical_program() {
+        let src = r#"
+* Oswego outbreak
+READ {Sample.mdb}:Oswego
+DEFINE Incubation NUMERIC
+ASSIGN Incubation = HOURS(TIMESUPPER, DATEONSET)   // hours
+IF AGE < 18 THEN
+    ASSIGN Group = "Child"
+ELSE
+    ASSIGN Group = "Adult"
+END
+RECODE AGE TO AgeGroup
+    LOVALUE - 17 = "0-17"
+    18 - HIVALUE = "18+"
+    ELSE = (.)
+END
+SELECT ILL = (+) AND NOT (SEX = "Male")
+FREQ ILL SEX STRATAVAR=SEX
+TABLES VANILLA ILL
+MEANS AGE ILL
+GRAPH AGE /* not yet */
+TYPEOUT "Done"
+"#;
+        let p = parse(src).unwrap();
+        assert_eq!(p.len(), 11);
+        assert!(matches!(&p[0], Stmt::Read { path, what: Some(w), .. } if path == "Sample.mdb" && w == "Oswego"));
+        assert!(matches!(&p[2], Stmt::Assign { name, expr: Expr::Call(f, a) } if name == "Incubation" && f == "HOURS" && a.len() == 2));
+        assert!(matches!(&p[3], Stmt::If { then, otherwise, .. } if then.len() == 1 && otherwise.len() == 1));
+        assert!(matches!(&p[4], Stmt::Recode { rules, .. } if rules.len() == 3 && rules[0].0 == RecodeFrom::Range(None, Some(Expr::Num(17.0)))));
+        assert!(matches!(&p[6], Stmt::Freq { vars, strata: Some(s) } if vars.len() == 2 && s == "SEX"));
+        assert!(matches!(&p[9], Stmt::Unsupported { command, line: 20 } if command == "GRAPH"));
+    }
+
+    #[test]
+    fn precedence_and_errors() {
+        let p = parse("ASSIGN x = 1 + 2 * 3 ^ 2\n").unwrap();
+        let Stmt::Assign { expr, .. } = &p[0] else { panic!() };
+        // 1 + (2 * (3 ^ 2))
+        assert!(matches!(expr, Expr::Bin(BinOp::Add, _, r) if matches!(**r, Expr::Bin(BinOp::Mul, _, _))));
+        let e = parse("IF x > 1 THEN\n  ASSIGN y = 2\n").unwrap_err();
+        assert_eq!((e.line, e.message.as_str()), (1, "IF ... THEN has no END"));
+        assert_eq!(parse("ASSIGN y = (1 + \n").unwrap_err().to_string(), "line 2: expected a value, found end of line");
+    }
+}

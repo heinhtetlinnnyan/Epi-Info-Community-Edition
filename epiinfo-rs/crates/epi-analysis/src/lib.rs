@@ -3,6 +3,7 @@
 
 pub mod freq;
 pub mod means;
+pub mod program;
 pub mod report;
 pub mod tables;
 mod values;
