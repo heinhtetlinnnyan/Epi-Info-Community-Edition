@@ -251,6 +251,11 @@ impl Session {
                 let r = crate::kmsurvival(&cur, time, Some(group), status, failure, 0.95).map_err(|e| fail(e.to_string()))?;
                 self.say(report::kmsurvival(&r, 0.95));
             }
+            Stmt::CoxPh { time, terms, status, failure, strata, confidence } => {
+                let cur = self.current(line)?;
+                let r = crate::coxph(&cur, time, terms, status, failure, strata, *confidence).map_err(|e| fail(e.to_string()))?;
+                self.say(report::coxph(&r, *confidence));
+            }
             Stmt::Regress { outcome, terms, confidence } => {
                 let cur = self.current(line)?;
                 let r = crate::regress(&cur, outcome, terms, *confidence).map_err(|e| fail(e.to_string()))?;

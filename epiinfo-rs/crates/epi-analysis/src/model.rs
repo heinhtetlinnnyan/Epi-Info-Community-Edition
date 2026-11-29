@@ -46,6 +46,8 @@ pub enum ModelError {
     NoSuchVariable(String),
     /// The outcome is not Yes/No or 0/1.
     OutcomeNotBinary(String),
+    /// COXPH: no record has the failure value.
+    NoFailures(String, String),
     /// REGRESS: the outcome is not a number.
     OutcomeNotNumeric(String),
     /// A term has a single value.
@@ -64,6 +66,7 @@ impl std::fmt::Display for ModelError {
             ModelError::OutcomeNotBinary(v) => {
                 write!(f, "the outcome \"{v}\" must be Yes/No or a number holding only 0 and 1; recode it first")
             }
+            ModelError::NoFailures(v, x) => write!(f, "no record has {v} = {x}, so there are no failures; check the failure value in brackets"),
             ModelError::OutcomeNotNumeric(v) => write!(f, "the outcome \"{v}\" must be a number for REGRESS"),
             ModelError::OneValue(v) => write!(f, "\"{v}\" has only one value among the records used, so it cannot be a term"),
             ModelError::NoTerms => write!(f, "name at least one term after the ="),

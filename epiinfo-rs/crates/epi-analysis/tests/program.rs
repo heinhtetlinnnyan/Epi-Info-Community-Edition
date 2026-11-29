@@ -161,3 +161,14 @@ fn kmsurvival_command() {
     assert_eq!(s.output.matches("Kaplan-Meier Survival: SURVTIME by TREATMENT").count(), 2, "{}", s.output);
     assert!(s.output.contains("Log-Rank"), "{}", s.output);
 }
+
+#[test]
+fn coxph_command() {
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let src = "READ {km_data.csv}\nCOXPH SURVTIME = TREATMENT * CENSORED (0) TIMEUNIT=\"Weeks\" PVALUE=90%\nCOXPH SURVTIME = TREATMENT * RELAPSE (+) WEIGHTVAR=SURVTIME\n";
+    let mut s = epi_analysis::program::Session::new(dir);
+    s.run(&epi_analysis::program::parse(src).unwrap()).unwrap();
+    for want in ["Cox Proportional Hazards: SURVTIME * CENSORED", "TREATMENT (Placebo/6-MP)", "90% C.I.", "COXPH with WEIGHTVAR"] {
+        assert!(s.output.contains(want), "missing {want:?} in\n{}", s.output);
+    }
+}

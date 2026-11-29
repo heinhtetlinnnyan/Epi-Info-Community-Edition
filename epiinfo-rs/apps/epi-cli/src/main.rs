@@ -17,6 +17,8 @@ const USAGE: &str = "usage: epi tables <a> <b> <c> <d> [--conf 0.95]
              (--match: conditional logistic regression for matched sets)
        epi kmsurvival <file> [--form NAME] [--by GROUP] TIME STATUS FAILURE-VALUE
              e.g. epi kmsurvival Sample.mdb --form LEUKEM2 --by TREATMENT SURVTIME CENSORED 0
+       epi coxph <file> [--form NAME] [--conf 0.95] [--strata VAR] TIME STATUS FAILURE-VALUE TERM...
+             e.g. epi coxph Sample.mdb --form Addicts Survival_Time_Days Status 1 Clinic Prison_Record Methadone_dose__mg_day_
        epi regress <file> [--form NAME] [--conf 0.95] OUTCOME TERM...   (linear)
              terms: AGE, (AGEGROUP) for a number as categories, VANILLA*SEX
 
@@ -38,6 +40,7 @@ fn main() -> ExitCode {
         Some("logistic") => model_cmd(&args[1..], false),
         Some("regress") => model_cmd(&args[1..], true),
         Some("kmsurvival") => km_cmd(&args[1..]),
+        Some("coxph") => cox_cmd(&args[1..]),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
@@ -329,6 +332,51 @@ fn km_cmd(args: &[String]) -> ExitCode {
     match epi_analysis::kmsurvival(&data, time, by.as_deref(), status, failure, 0.95) {
         Ok(r) => {
             print!("{}", report::kmsurvival(&r, 0.95));
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn cox_cmd(args: &[String]) -> ExitCode {
+    let mut it = args.iter();
+    let Some(path) = it.next() else {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    };
+    let (mut form, mut conf, mut strata, mut vars) = (None, 0.95, Vec::new(), Vec::new());
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--form" => form = it.next().cloned(),
+            "--strata" => strata.extend(it.next().cloned()),
+            "--conf" => match it.next().and_then(|v| v.parse::<f64>().ok()) {
+                Some(v) if v > 0.0 && v < 1.0 => conf = v,
+                _ => {
+                    eprintln!("--conf needs a number between 0 and 1, e.g. 0.95");
+                    return ExitCode::from(2);
+                }
+            },
+            v => vars.push(v.to_string()),
+        }
+    }
+    let [time, status, failure, terms @ ..] = &vars[..] else {
+        eprintln!("name the time, the status variable, the value meaning failure, then the terms");
+        return ExitCode::from(2);
+    };
+    let terms: Vec<epi_analysis::TermSpec> = terms.iter().map(|t| epi_analysis::TermSpec::parse(t)).collect();
+    let data = match epi_data::open(std::path::Path::new(path), form.as_deref()) {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(1);
+        }
+    };
+    match epi_analysis::coxph(&data, time, &terms, status, failure, &strata, conf) {
+        Ok(r) => {
+            print!("{}", report::coxph(&r, conf));
             ExitCode::SUCCESS
         }
         Err(e) => {

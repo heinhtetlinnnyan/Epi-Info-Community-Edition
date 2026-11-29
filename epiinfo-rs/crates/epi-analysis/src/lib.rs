@@ -1,6 +1,7 @@
 //! Epi Info Analysis commands on datasets: FREQ first, then TABLES, MEANS,
 //! and the rest (see the README's roadmap).
 
+pub mod coxph;
 pub mod freq;
 pub mod kmsurvival;
 pub mod logistic;
@@ -13,6 +14,7 @@ pub mod tables;
 mod values;
 
 pub use freq::{freq, FreqOptions, FreqRow, FreqTable};
+pub use coxph::{coxph, CoxResult};
 pub use kmsurvival::{kmsurvival, KmResult};
 pub use logistic::{logistic, logistic_matched, LogisticResult};
 pub use model::{ModelError, TermSpec};

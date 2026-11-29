@@ -73,6 +73,8 @@ pub enum Stmt {
     Logistic { outcome: String, terms: Vec<crate::TermSpec>, confidence: f64, match_var: Option<String> },
     /// KMSURVIVAL time = group * status (failure value)
     KmSurvival { time: String, group: String, status: String, failure: String },
+    /// COXPH time = terms * status (failure value) [STRATAVAR=...]
+    CoxPh { time: String, terms: Vec<crate::TermSpec>, status: String, failure: String, strata: Vec<String>, confidence: f64 },
     /// REGRESS outcome = terms [PVALUE=95%]
     Regress { outcome: String, terms: Vec<crate::TermSpec>, confidence: f64 },
     List { vars: Vec<String> },
@@ -241,14 +243,9 @@ impl Parser {
         }
         Ok(if cmd == "REGRESS" { Stmt::Regress { outcome, terms, confidence } } else { Stmt::Logistic { outcome, terms, confidence, match_var } })
     }
-    /// KMSURVIVAL SURVTIME = TREATMENT * CENSORED (0) [TIMEUNIT="weeks"] ...
-    fn kmsurvival(&mut self, line: usize) -> Result<Stmt, ParseError> {
-        let time = self.ident("the survival time variable")?;
-        self.expect_op("=")?;
-        let group = self.ident("the group variable")?;
-        self.expect_op("*")?;
-        let status = self.ident("the status (censoring) variable")?;
-        let failure = match self.next() {
+    /// The failure value after a status variable: (1), ("dead"), (+), (-)
+    fn failure_value(&mut self, cmd: &str) -> Result<String, ParseError> {
+        Ok(match self.next() {
             Some(Tok::Yes) => "(+)".to_string(),
             Some(Tok::No) => "(-)".to_string(),
             Some(Tok::Op("(")) => {
@@ -264,8 +261,69 @@ impl Parser {
                 self.expect_op(")")?;
                 v
             }
-            _ => return Err(self.err("KMSURVIVAL needs the failure value in brackets after the status variable, e.g. CENSORED (0)")),
-        };
+            _ => return Err(self.err(format!("{cmd} needs the failure value in brackets after the status variable, e.g. CENSORED (0)"))),
+        })
+    }
+
+    /// COXPH SURVIVAL_TIME = CLINIC (DOSE) PRISON * STATUS (1) [STRATAVAR=CLINIC] [PVALUE=95%]
+    fn coxph(&mut self, line: usize) -> Result<Stmt, ParseError> {
+        let time = self.ident("the survival time variable")?;
+        self.expect_op("=")?;
+        let mut terms = Vec::new();
+        while !self.is_op("*") {
+            if self.at_eol() {
+                return Err(self.err("COXPH needs '*' and the status variable after the terms, e.g. COXPH TIME = AGE * DIED (1)"));
+            }
+            if self.is_op(":") {
+                self.rest_of_line();
+                return Ok(Stmt::Unsupported { command: "COXPH with a time function".into(), line });
+            }
+            terms.push(crate::TermSpec { vars: vec![self.base_term()?] });
+        }
+        self.pos += 1; // '*'
+        let status = self.ident("the status (censoring) variable")?;
+        let failure = self.failure_value("COXPH")?;
+        let (mut strata, mut confidence) = (Vec::new(), 0.95);
+        const OPTS: [&str; 9] = ["STRATAVAR", "PVALUE", "WEIGHTVAR", "TIMEUNIT", "GRAPHTYPE", "OUTTABLE", "GRAPH", "DIALOG", "SHOWOBSERVED"];
+        while !self.at_eol() {
+            if self.is_kw("STRATAVAR") {
+                self.pos += 1;
+                self.expect_op("=")?;
+                while !self.at_eol() && !OPTS.iter().any(|o| self.is_kw(o)) {
+                    strata.push(self.ident("a stratum variable")?);
+                }
+            } else if self.is_kw("PVALUE") {
+                self.pos += 2;
+                let Some(Tok::Num(v)) = self.next() else {
+                    return Err(self.err("PVALUE needs a confidence level, e.g. PVALUE=95%"));
+                };
+                let pct = self.is_op("%");
+                if pct {
+                    self.pos += 1;
+                }
+                confidence = if pct || v > 1.0 { v / 100.0 } else { v };
+            } else if self.is_kw("WEIGHTVAR") {
+                self.rest_of_line();
+                return Ok(Stmt::Unsupported { command: "COXPH with WEIGHTVAR".into(), line });
+            } else {
+                self.pos += 1; // display options
+            }
+        }
+        self.skip_newlines();
+        if terms.is_empty() {
+            return Err(self.err_at(line, "COXPH needs at least one term".into()));
+        }
+        Ok(Stmt::CoxPh { time, terms, status, failure, strata, confidence })
+    }
+
+    /// KMSURVIVAL SURVTIME = TREATMENT * CENSORED (0) [TIMEUNIT="weeks"] ...
+    fn kmsurvival(&mut self, line: usize) -> Result<Stmt, ParseError> {
+        let time = self.ident("the survival time variable")?;
+        self.expect_op("=")?;
+        let group = self.ident("the group variable")?;
+        self.expect_op("*")?;
+        let status = self.ident("the status (censoring) variable")?;
+        let failure = self.failure_value("KMSURVIVAL")?;
         // options: TIMEUNIT, GRAPHTYPE, TITLETEXT only change the display;
         // WEIGHTVAR and OUTTABLE are not run yet
         while !self.at_eol() {
@@ -439,6 +497,7 @@ impl Parser {
             "LOGISTIC" => self.model(line, "LOGISTIC"),
             "REGRESS" => self.model(line, "REGRESS"),
             "KMSURVIVAL" => self.kmsurvival(line),
+            "COXPH" => self.coxph(line),
             "LIST" => {
                 let mut vars = Vec::new();
                 while !self.at_eol() {

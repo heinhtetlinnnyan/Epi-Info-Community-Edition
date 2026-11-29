@@ -1,6 +1,7 @@
 //! Text output for Analysis results, laid out as Epi Info prints them. Used
 //! by the `epi` command line and by programs run with the command language.
 
+use crate::coxph::CoxResult;
 use crate::kmsurvival::KmResult;
 use crate::logistic::LogisticResult;
 use crate::means::MeansResult;
@@ -232,28 +233,49 @@ pub fn means(m: &MeansResult) -> String {
 /// LOGISTIC output: the odds-ratio table, convergence, and the score and
 /// likelihood-ratio tests, as in Epi Info's "Unconditional Logistic Regression".
 pub fn logistic(r: &LogisticResult, confidence: f64) -> String {
+    let title = match &r.matched {
+        Some(m) => format!("Conditional Logistic Regression: {} (matched sets: {m})", r.outcome),
+        None => format!("Unconditional Logistic Regression: {}", r.outcome),
+    };
+    let mut notes = Vec::new();
+    if r.matched.is_some() {
+        notes.push("(records in matched sets with both cases and controls)".to_string());
+    }
+    ratio_fit(&title, "Odds Ratio", &r.fit, confidence, &notes, r.missing)
+}
+
+/// COXPH output, as Epi Info's: hazard ratios, convergence, and the score
+/// and likelihood-ratio tests.
+pub fn coxph(r: &CoxResult, confidence: f64) -> String {
+    let mut title = format!("Cox Proportional Hazards: {} * {}", r.time, r.status);
+    if !r.strata.is_empty() {
+        title.push_str(&format!(" (stratified by {})", r.strata.join(", ")));
+    }
+    let notes = vec![format!("Failures: {}", r.failures), "(ties: Breslow)".to_string()];
+    ratio_fit(&title, "Hazard Ratio", &r.fit, confidence, &notes, r.missing)
+}
+
+/// The table shared by LOGISTIC and COXPH: ratio with limits, coefficient,
+/// S.E., Z and p per term; convergence; score and likelihood-ratio tests.
+fn ratio_fit(title: &str, ratio: &str, f: &epi_stats::logistic::LogisticFit, confidence: f64, notes: &[String], missing: u64) -> String {
     let mut o = String::new();
-    let f = &r.fit;
     let w = f.terms.iter().map(|t| t.name.chars().count()).max().unwrap_or(4).max(8) + 2;
     let pct = format!("{:.0}%", confidence * 100.0);
-    match &r.matched {
-        Some(m) => writeln!(o, "\n  Conditional Logistic Regression: {} (matched sets: {m})", r.outcome).unwrap(),
-        None => writeln!(o, "\n  Unconditional Logistic Regression: {}", r.outcome).unwrap(),
-    }
-    writeln!(o, "\n  {:<w$}{:>11}{:>11}{:>11}{:>13}{:>10}{:>13}{:>14}", "Term", "Odds Ratio", format!("{pct} C.I."), "", "Coefficient", "S. E.", "Z-Statistic", "P-Value").unwrap();
+    writeln!(o, "\n  {title}").unwrap();
+    writeln!(o, "\n  {:<w$}{:>13}{:>11}{:>11}{:>13}{:>10}{:>13}{:>14}", "Term", ratio, format!("{pct} C.I."), "", "Coefficient", "S. E.", "Z-Statistic", "P-Value").unwrap();
     for t in &f.terms {
         let or = |v: f64| if v.is_nan() { "*".to_string() } else { num(v) };
-        writeln!(o, "  {:<w$}{:>11}{:>11}{:>11}{:>13}{:>10}{:>13}{:>14}", t.name, or(t.odds_ratio), or(t.lower), or(t.upper), num(t.coef), num(t.se), num(t.z), p(t.p)).unwrap();
+        writeln!(o, "  {:<w$}{:>13}{:>11}{:>11}{:>13}{:>10}{:>13}{:>14}", t.name, or(t.odds_ratio), or(t.lower), or(t.upper), num(t.coef), num(t.se), num(t.z), p(t.p)).unwrap();
     }
     writeln!(o, "\n  {:<26}{}", "Convergence:", if f.converged { "Converged" } else { "Not converged (estimates are unreliable: check for a term that predicts the outcome perfectly)" }).unwrap();
     writeln!(o, "  {:<26}{}", "Iterations:", f.iterations).unwrap();
     writeln!(o, "  {:<26}{}", "Final -2*Log-Likelihood:", num(-2.0 * f.log_likelihood)).unwrap();
     writeln!(o, "  {:<26}{}", "Cases included:", f.n).unwrap();
-    if r.matched.is_some() {
-        writeln!(o, "  (records in matched sets with both cases and controls)").unwrap();
+    for n in notes {
+        writeln!(o, "  {n}").unwrap();
     }
-    if r.missing > 0 {
-        writeln!(o, "  ({} records with a missing value left out)", r.missing).unwrap();
+    if missing > 0 {
+        writeln!(o, "  ({missing} records with a missing value left out)").unwrap();
     }
     writeln!(o, "\n  {:<20}{:>12}{:>6}{:>14}", "Test", "Statistic", "D.F.", "P-Value").unwrap();
     for (name, (s, df, pv)) in [("Score", f.score), ("Likelihood Ratio", f.likelihood_ratio)] {

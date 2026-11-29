@@ -51,7 +51,7 @@ impl std::error::Error for KmError {}
 
 /// Does the stored value equal the failure value as written in the command:
 /// a number, text (ignoring case), or (+)/(-)/Yes/No for yes/no fields.
-fn is_failure(c: &epi_data::Column, row: usize, failure: &str) -> bool {
+pub(crate) fn is_failure(c: &epi_data::Column, row: usize, failure: &str) -> bool {
     let f = failure.trim().trim_matches('"');
     match (&c.data, key(&c.data, row)) {
         (ColumnData::YesNo(_), Key::Num(v)) => {
