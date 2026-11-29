@@ -59,3 +59,27 @@ fn pick(
         None => Err(DataError::Format(format!("choose a table: {}", tables.join(", ")))),
     }
 }
+
+/// What a file offers to READ: its Epi Info forms, then raw tables (projects),
+/// or its sheets (spreadsheets); empty for a CSV (nothing to choose).
+pub fn parts(path: &Path) -> Result<Vec<String>, DataError> {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    match ext.as_str() {
+        "csv" | "txt" => Ok(Vec::new()),
+        "xlsx" | "xls" | "xlsb" | "xlsm" | "ods" => excel::sheet_names(path),
+        "db" | "sqlite" | "sqlite3" => {
+            let mut v = sqlite::list_forms(path)?;
+            let more: Vec<String> = sqlite::list_tables(path)?.into_iter().filter(|t| !v.contains(t)).collect();
+            v.extend(more);
+            Ok(v)
+        }
+        "mdb" => {
+            let p = MdbProject::open(path)?;
+            let mut v = p.forms()?;
+            let more: Vec<String> = p.tables()?.into_iter().filter(|t| !v.contains(t)).collect();
+            v.extend(more);
+            Ok(v)
+        }
+        _ => Ok(Vec::new()),
+    }
+}

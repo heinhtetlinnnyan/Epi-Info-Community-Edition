@@ -10,7 +10,7 @@ pub mod date;
 pub mod excel;
 pub mod mdb;
 pub mod open;
-pub use open::open;
+pub use open::{open, parts};
 pub mod sqlite;
 
 pub use date::{Date, DateTime};
