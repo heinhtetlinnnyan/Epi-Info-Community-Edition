@@ -168,7 +168,7 @@ pub fn logistic(y: &[f64], x: &[Vec<f64>], names: &[String], confidence: f64) ->
 
 /// Newton–Raphson from `b` with step halving; converged when no
 /// coefficient moves more than 1e-9. Returns (b, ℓ, converged, iterations).
-fn newton(
+pub(crate) fn newton(
     mut b: Vec<f64>,
     mut ll: f64,
     loglik: &dyn Fn(&[f64]) -> f64,

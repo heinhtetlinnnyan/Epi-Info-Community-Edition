@@ -143,3 +143,134 @@ pub fn compare(time: &[f64], event: &[bool], group: &[usize], groups: usize) -> 
     };
     Some((stat(0), stat(1)))
 }
+
+/// A Cox model's results. Same layout as logistic regression: for each
+/// term, `odds_ratio`/`lower`/`upper` hold the **hazard ratio** and its
+/// Wald limits; there is no constant.
+pub type CoxFit = crate::logistic::LogisticFit;
+
+/// Cox proportional-hazards regression (Analysis COXPH), Breslow's method
+/// for tied times as in Epi Info's `BreslowLikelihood`
+/// (`EICoxLikelihood.vb`), equal to R `coxph(ties = "breslow")`.
+/// `strata[i]`, if given, fits a stratified model (separate baseline hazard
+/// per stratum). `n` counts records; the score and likelihood-ratio tests
+/// compare with all coefficients 0.
+pub fn cox(
+    time: &[f64],
+    event: &[bool],
+    x: &[Vec<f64>],
+    names: &[String],
+    strata: Option<&[usize]>,
+    confidence: f64,
+) -> Result<CoxFit, crate::logistic::FitError> {
+    use crate::logistic::{invert, newton, solve, FitError, LogisticFit, Term};
+    let n = time.len();
+    let k = names.len();
+    if n == 0 || k == 0 {
+        return Err(FitError::NoData);
+    }
+    if !event.iter().any(|&e| e) {
+        return Err(FitError::OutcomeConstant);
+    }
+    let st = |i: usize| strata.map_or(0, |s| s[i]);
+    // by stratum, then time descending: risk sets accumulate as we go
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|&a, &b| st(a).cmp(&st(b)).then(time[b].total_cmp(&time[a])));
+
+    let eval = |b: &[f64], derivs: bool| -> (f64, Vec<f64>, Vec<Vec<f64>>) {
+        let eta: Vec<f64> = (0..n).map(|i| x[i].iter().zip(b).map(|(a, c)| a * c).sum()).collect();
+        let m = eta.iter().copied().fold(f64::MIN, f64::max);
+        let (mut ll, mut g, mut h) = (0.0, vec![0.0; k], vec![vec![0.0; k]; k]);
+        let mut j = 0;
+        while j < n {
+            // one stratum
+            let s = st(order[j]);
+            let (mut s0, mut s1, mut s2) = (0.0, vec![0.0; k], vec![vec![0.0; k]; k]);
+            while j < n && st(order[j]) == s {
+                let t = time[order[j]];
+                // everyone tied at t joins the risk set first
+                let start = j;
+                while j < n && st(order[j]) == s && time[order[j]] == t {
+                    let i = order[j];
+                    let r = (eta[i] - m).exp();
+                    s0 += r;
+                    if derivs {
+                        for a in 0..k {
+                            s1[a] += r * x[i][a];
+                            for c in 0..=a {
+                                s2[a][c] += r * x[i][a] * x[i][c];
+                            }
+                        }
+                    }
+                    j += 1;
+                }
+                let deaths: Vec<usize> = order[start..j].iter().copied().filter(|&i| event[i]).collect();
+                if deaths.is_empty() {
+                    continue;
+                }
+                let d = deaths.len() as f64;
+                ll += deaths.iter().map(|&i| eta[i] - m).sum::<f64>() - d * s0.ln();
+                if derivs {
+                    for a in 0..k {
+                        g[a] += deaths.iter().map(|&i| x[i][a]).sum::<f64>() - d * s1[a] / s0;
+                        for c in 0..=a {
+                            h[a][c] += d * (s2[a][c] / s0 - s1[a] * s1[c] / (s0 * s0));
+                        }
+                    }
+                }
+            }
+        }
+        for a in 0..k {
+            for c in a + 1..k {
+                h[a][c] = h[c][a];
+            }
+        }
+        (ll, g, h)
+    };
+    let loglik = |b: &[f64]| eval(b, false).0;
+    let grad_info = |b: &[f64]| {
+        let (_, g, h) = eval(b, true);
+        (g, h)
+    };
+    let b0 = vec![0.0; k];
+    let (ll0, g0, h0) = eval(&b0, true);
+    if invert(&h0).is_none() {
+        return Err(FitError::Singular);
+    }
+    let (b, ll, mut converged, iterations) = newton(b0, ll0, &loglik, &grad_info);
+    let (_, h) = grad_info(&b);
+    let cov = invert(&h).unwrap_or_else(|| {
+        converged = false;
+        vec![vec![f64::NAN; k]; k]
+    });
+    let z_crit = normal_quantile(0.5 + confidence / 2.0);
+    let terms = (0..k)
+        .map(|j| {
+            let se = cov[j][j].abs().sqrt();
+            let z = b[j] / se;
+            Term {
+                name: names[j].clone(),
+                coef: b[j],
+                se,
+                z,
+                p: 2.0 * crate::dist::normal_sf(z.abs()),
+                odds_ratio: b[j].exp(),
+                lower: (b[j] - z_crit * se).exp(),
+                upper: (b[j] + z_crit * se).exp(),
+            }
+        })
+        .collect();
+    let df = k as f64;
+    let lr = -2.0 * (ll0 - ll);
+    let score = solve(&h0, &g0).map_or(f64::NAN, |s| s.iter().zip(&g0).map(|(a, c)| a * c).sum());
+    Ok(LogisticFit {
+        terms,
+        converged,
+        iterations,
+        log_likelihood: ll,
+        log_likelihood_null: ll0,
+        likelihood_ratio: (lr, df, chi2_sf(lr, df)),
+        score: (score, df, chi2_sf(score, df)),
+        n,
+    })
+}
