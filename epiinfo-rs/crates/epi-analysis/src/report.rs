@@ -1,0 +1,256 @@
+//! Text output for Analysis results, laid out as Epi Info prints them. Used
+//! by the `epi` command line and by programs run with the command language.
+
+use crate::means::MeansResult;
+use crate::tables::{CrossTab, StratifiedTables, TableStats};
+use crate::FreqTable;
+use epi_stats::table2x2::Estimate;
+use std::fmt::Write;
+
+pub fn cells(row_var: &str, col_var: &str, rows: &[String], cols: &[String], counts: &[Vec<u64>]) -> String {
+    let mut o = String::new();
+    let w0 = rows.iter().map(|r| r.chars().count()).max().unwrap_or(0).max(row_var.len()).max(5) + 2;
+    let wc = cols.iter().map(|c| c.chars().count()).max().unwrap_or(0).max(6) + 2;
+    writeln!(o).unwrap();
+    writeln!(o, "  {:<w0$}{}", "", col_var).unwrap();
+    write!(o, "  {:<w0$}", row_var).unwrap();
+    for c in cols {
+        write!(o, "{c:>wc$}").unwrap();
+    }
+    writeln!(o, "{:>wc$}", "Total").unwrap();
+    let mut col_tot = vec![0u64; cols.len()];
+    for (r, row) in rows.iter().zip(counts) {
+        write!(o, "  {:<w0$}", r).unwrap();
+        for (j, x) in row.iter().enumerate() {
+            write!(o, "{x:>wc$}").unwrap();
+            col_tot[j] += x;
+        }
+        writeln!(o, "{:>wc$}", row.iter().sum::<u64>()).unwrap();
+    }
+    write!(o, "  {:<w0$}", "Total").unwrap();
+    for x in &col_tot {
+        write!(o, "{x:>wc$}").unwrap();
+    }
+    writeln!(o, "{:>wc$}", col_tot.iter().sum::<u64>()).unwrap();
+    writeln!(o).unwrap();
+    o
+}
+
+pub fn two_by_two(r: &epi_stats::TwoByTwoResults) -> String {
+    let mut o = String::new();
+    let pct = (r.confidence * 100.0).round();
+    writeln!(o, "  {:<32}{:>10}  {:>10}  {:>10}", "", "Estimate", "Lower", "Upper").unwrap();
+    writeln!(o, "  {:<32}{:>34}", "", format!("{pct}% confidence interval")).unwrap();
+    row(&mut o, "Odds ratio (cross product)", &r.odds_ratio, "T");
+    if let Some(e) = r.exact {
+        row(
+            &mut o,
+            "Odds ratio (MLE)",
+            &Estimate { value: Some(e.cmle), lower: Some(e.midp_lower), upper: Some(e.midp_upper) },
+            "M",
+        );
+        row(
+            &mut o,
+            "",
+            &Estimate { value: None, lower: Some(e.fisher_lower), upper: Some(e.fisher_upper) },
+            "F",
+        );
+    }
+    row(&mut o, "Risk ratio (RR)", &r.risk_ratio, "T");
+    row(&mut o, "Risk difference (RD%)", &r.risk_difference, "T");
+    writeln!(o, "  (T = Taylor series; M = mid-p; F = Fisher exact)").unwrap();
+    writeln!(o).unwrap();
+    writeln!(o, "  {:<32}{:>10}  {:>12}  {:>12}", "Statistical tests", "Chi-square", "1-tailed p", "2-tailed p").unwrap();
+    for (name, x) in [
+        ("Chi-square, uncorrected", r.chi_uncorrected),
+        ("Chi-square, Mantel-Haenszel", r.chi_mantel_haenszel),
+        ("Chi-square, corrected (Yates)", r.chi_yates),
+    ] {
+        writeln!(o, "  {:<32}{:>10}  {:>12}  {:>12}", name, num(x.value), "", p(x.p)).unwrap();
+    }
+    if let Some(e) = r.exact {
+        writeln!(o, "  {:<32}{:>10}  {:>12}  {:>12}", "Mid-p exact", "", p(e.midp_one_tailed()), "").unwrap();
+        writeln!(o, 
+            "  {:<32}{:>10}  {:>12}  {:>12}",
+            "Fisher exact", "", p(e.fisher_p_one_tailed()), p(e.fisher_p_two_tailed)
+        ).unwrap();
+    } else {
+        writeln!(o, "  Exact tests: not computed (a row or column is empty)").unwrap();
+    }
+    if r.lowest_expected < 5.0 {
+        writeln!(o).unwrap();
+        writeln!(
+            o,
+            "  Note: an expected cell count is {:.2} (< 5); use the exact results.",
+            r.lowest_expected
+        )
+        .unwrap();
+    }
+    writeln!(o).unwrap();
+    o
+}
+
+pub fn crosstab(t: &CrossTab) -> String {
+    let mut o = String::new();
+    o.push_str(&cells(&t.exposure, &t.outcome, &t.row_labels, &t.col_labels, &t.counts));
+    if t.missing > 0 {
+        writeln!(o, "  ({} records with a missing value left out)\n", t.missing).unwrap();
+    }
+    match t.stats(0.95) {
+        Ok(TableStats::TwoByTwo(r)) => o.push_str(&two_by_two(&r)),
+        Ok(TableStats::Larger { pearson, fisher }) => {
+            writeln!(o, "  {:<24}{:>10}  {:>4}  {:>12}", "", "Chi-square", "df", "p").unwrap();
+            writeln!(o, "  {:<24}{:>10}  {:>4}  {:>12}", "Pearson chi-square", num(pearson.chi_square), pearson.df, p(pearson.p)).unwrap();
+            let how = match fisher.method {
+                epi_stats::mxn::FisherMethod::Exact => "Fisher exact".to_string(),
+                epi_stats::mxn::FisherMethod::Simulated { tables } => format!("Fisher (simulated, {tables} tables)"),
+            };
+            writeln!(o, "  {:<24}{:>10}  {:>4}  {:>12}", how, "", "", p(fisher.p)).unwrap();
+            if pearson.min_expected < 5.0 {
+                writeln!(o, "\n  An expected value is < {}. Chi-square may not be a valid test.", if pearson.min_expected < 1.0 { 1 } else { 5 }).unwrap();
+            }
+            writeln!(o).unwrap();
+        }
+        Err(e) => writeln!(o, "  {e}").unwrap(),
+    }
+    o
+}
+
+pub fn strata(st: &StratifiedTables) -> String {
+    let mut o = String::new();
+    for (label, t) in &st.strata {
+        writeln!(o, "\n  {} = {}", st.strata_var, label).unwrap();
+        o.push_str(&cells(&t.exposure, &t.outcome, &t.row_labels, &t.col_labels, &t.counts));
+        if t.is_two_by_two() {
+            if let Ok(TableStats::TwoByTwo(r)) = t.stats(0.95) {
+                let f = |e: &Estimate| {
+                    let g = |v: Option<f64>| v.map(num).unwrap_or_else(|| "Undefined".into());
+                    format!("{} ({} - {})", g(e.value), g(e.lower), g(e.upper))
+                };
+                writeln!(o, "  Odds ratio {}    Risk ratio {}", f(&r.odds_ratio), f(&r.risk_ratio)).unwrap();
+            }
+        }
+    }
+    if st.strata_missing > 0 {
+        writeln!(o, "\n  ({} records with {} missing left out)", st.strata_missing, st.strata_var).unwrap();
+    }
+    let Some(r) = st.summary(0.95) else {
+        writeln!(o, "\n  (Summary statistics need every stratum to be 2 x 2.)\n").unwrap();
+        return o;
+    };
+    writeln!(o, "\n  SUMMARY: crude and adjusted ({} strata)", st.strata.len()).unwrap();
+    writeln!(o, "  {:<34}{:>10}  {:>10}  {:>10}", "", "Estimate", "Lower", "Upper").unwrap();
+    row(&mut o, "Crude odds ratio (cross product)", &r.crude.odds_ratio, "T");
+    row(&mut o, "Adjusted odds ratio (MH)", &r.mh_odds_ratio, "RGB");
+    if let Some(e) = r.exact {
+        row(&mut o, "Adjusted odds ratio (MLE)", &Estimate { value: Some(e.cmle), lower: Some(e.fisher_lower), upper: Some(e.fisher_upper) }, "exact");
+    }
+    row(&mut o, "Crude risk ratio", &r.crude.risk_ratio, "T");
+    row(&mut o, "Adjusted risk ratio (MH)", &r.mh_risk_ratio, "GR");
+    writeln!(o, "\n  {:<44}{:>10}  {:>3}  {:>12}", "", "Chi-square", "df", "p").unwrap();
+    writeln!(o, "  {:<44}{:>10}  {:>3}  {:>12}", "Mantel-Haenszel summary, uncorrected", num(r.mh_chi.value), 1, p(r.mh_chi.p)).unwrap();
+    writeln!(o, "  {:<44}{:>10}  {:>3}  {:>12}", "Mantel-Haenszel summary, corrected", num(r.mh_chi_corrected.value), 1, p(r.mh_chi_corrected.p)).unwrap();
+    let h = &r.homogeneity;
+    for (name, x) in [
+        ("Homogeneity of OR: Breslow-Day-Tarone", h.breslow_day),
+        ("Homogeneity of OR: Woolf", h.woolf_odds_ratio),
+        ("Homogeneity of RR: Woolf", h.woolf_risk_ratio),
+    ] {
+        writeln!(o, "  {:<44}{:>10}  {:>3}  {:>12}", name, num(x.value), x.df, p(x.p)).unwrap();
+    }
+    writeln!(o).unwrap();
+    o
+}
+
+pub fn freq(t: &FreqTable) -> String {
+    let mut o = String::new();
+    let w = t.rows.iter().map(|r| r.label.chars().count()).max().unwrap_or(0).max(t.variable.len()).max(5);
+    writeln!(o, "\n  {:<w$}  {:>9}  {:>8}  {:>12}", t.variable, "Frequency", "Percent", "Cum. Percent").unwrap();
+    for r in &t.rows {
+        writeln!(o, "  {:<w$}  {:>9}  {:>7.2}%  {:>11.2}%", r.label, r.count, r.percent, r.cum_percent).unwrap();
+    }
+    writeln!(o, "  {:<w$}  {:>9}  {:>7.2}%  {:>11.2}%", "Total", t.total, 100.0, 100.0).unwrap();
+    let method = match t.method {
+        epi_stats::freq::LimitMethod::Exact => "Exact",
+        epi_stats::freq::LimitMethod::Wilson => "Wilson",
+    };
+    writeln!(o, "\n  {method} 95% Conf Limits").unwrap();
+    for r in &t.rows {
+        writeln!(o, "  {:<w$}  {:>7.2}%  {:>7.2}%", r.label, r.lower, r.upper).unwrap();
+    }
+    if t.missing > 0 {
+        writeln!(o, "  ({} missing, not counted)", t.missing).unwrap();
+    }
+    o
+}
+
+pub fn means(m: &MeansResult) -> String {
+    let mut o = String::new();
+    let w = m.groups.iter().map(|(l, _)| l.chars().count()).max().unwrap_or(0).max(m.by.as_deref().unwrap_or("").len()).max(4) + 2;
+    let head = m.by.clone().unwrap_or_default();
+    writeln!(o, "\n  {} {}", m.variable, m.by.as_deref().map(|b| format!("by {b}")).unwrap_or_default()).unwrap();
+    writeln!(o, "\n  {:<w$}{:>8}{:>12}{:>12}{:>12}{:>12}", head, "Obs", "Total", "Mean", "Variance", "Std Dev").unwrap();
+    for (l, d) in &m.groups {
+        writeln!(o, "  {:<w$}{:>8}{:>12}{:>12.4}{:>12.4}{:>12.4}", l, d.obs, d.total, d.mean, d.variance, d.std_dev).unwrap();
+    }
+    writeln!(o, "\n  {:<w$}{:>10}{:>10}{:>10}{:>10}{:>10}{:>10}", head, "Minimum", "25%", "Median", "75%", "Maximum", "Mode").unwrap();
+    for (l, d) in &m.groups {
+        writeln!(o, "  {:<w$}{:>10}{:>10}{:>10}{:>10}{:>10}{:>10}", l, d.min, d.p25, d.median, d.p75, d.max, d.mode).unwrap();
+    }
+    if m.missing > 0 {
+        writeln!(o, "  ({} records with a missing value left out)", m.missing).unwrap();
+    }
+    let Some(t) = m.tests else {
+        let d = &m.groups[0].1;
+        writeln!(o, "\n  T statistic (mean = 0) = {}, df = {}, p = {}\n", num(d.t_zero), d.obs - 1.0, p(d.t_zero_p)).unwrap();
+        return o;
+    };
+    if let Some((pooled, welch)) = t.t_tests {
+        writeln!(o, "\n  T-test (difference in means, first group minus second)").unwrap();
+        writeln!(o, "  {:<15}{:>10}{:>12}{:>12}{:>10}{:>9}{:>14}", "Method", "Mean", "LCL 95%", "UCL 95%", "t", "df", "p").unwrap();
+        for (name, x) in [("Pooled", pooled), ("Satterthwaite", welch)] {
+            writeln!(o, "  {:<15}{:>10.4}{:>12.4}{:>12.4}{:>10.4}{:>9.2}{:>14}", name, x.diff, x.lower, x.upper, x.t, x.df, p(x.p)).unwrap();
+        }
+    }
+    let a = t.anova;
+    writeln!(o, "\n  ANOVA, a parametric test for inequality of population means").unwrap();
+    writeln!(o, "  {:<10}{:>14}{:>6}{:>14}{:>12}{:>14}", "Variation", "SS", "df", "MS", "F", "p").unwrap();
+    writeln!(o, "  {:<10}{:>14.4}{:>6}{:>14.4}{:>12.4}{:>14}", "Between", a.ss_between, a.df_between, a.ms_between, a.f, p(a.p)).unwrap();
+    writeln!(o, "  {:<10}{:>14.4}{:>6}{:>14.4}", "Within", a.ss_within, a.df_within, a.ms_within).unwrap();
+    writeln!(o, "  {:<10}{:>14.4}{:>6}", "Total", a.ss_between + a.ss_within, a.df_between + a.df_within).unwrap();
+    writeln!(o, "\n  Bartlett's test for inequality of population variances").unwrap();
+    writeln!(o, "  chi-square = {}, df = {}, p = {}", num(t.bartlett.statistic), t.bartlett.df, p(t.bartlett.p)).unwrap();
+    let kw = if m.groups.len() == 2 { "Mann-Whitney/Wilcoxon two-sample test (Kruskal-Wallis for two groups)" } else { "Kruskal-Wallis test for inequality of population means" };
+    writeln!(o, "\n  {kw}").unwrap();
+    writeln!(o, "  H = {}, df = {}, p = {}\n", num(t.kruskal_wallis.statistic), t.kruskal_wallis.df, p(t.kruskal_wallis.p)).unwrap();
+    o
+}
+
+fn row(o: &mut String, name: &str, e: &Estimate, method: &str) {
+    let f = |v: Option<f64>| v.map(num).unwrap_or_else(|| "Undefined".into());
+    let value = if name.is_empty() { String::new() } else { f(e.value) };
+    writeln!(*o, "  {:<32}{:>10}  {:>10}  {:>10}  ({method})", name, value, f(e.lower), f(e.upper)).unwrap();
+}
+
+/// A number with 4 decimals; Infinity / Undefined.
+pub fn num(v: f64) -> String {
+    if v.is_infinite() {
+        "Infinity".into()
+    } else if v.is_nan() {
+        "Undefined".into()
+    } else {
+        format!("{v:.4}")
+    }
+}
+
+/// A p-value with 10 decimals (scientific below 1e-10); Undefined for NaN.
+pub fn p(v: f64) -> String {
+    if v.is_nan() {
+        return "Undefined".into();
+    }
+    if v < 1e-10 {
+        format!("{v:.2e}")
+    } else {
+        format!("{v:.10}")
+    }
+}
