@@ -8,6 +8,7 @@ use epi_stats::TwoByTwo;
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: epi tables <a> <b> <c> <d> [--conf 0.95]
+       epi tables <file> [--form NAME] EXPOSURE OUTCOME
        epi freq <file> [--form NAME] [--missing] [--codes] VARIABLE...
 
   freq: file is .csv, .xlsx/.xls/.ods, .db (SQLite / Epi Info) or .mdb;
@@ -31,6 +32,12 @@ fn main() -> ExitCode {
 }
 
 fn tables(args: &[String]) -> ExitCode {
+    // A file name first: cross-tabulate two variables from data.
+    if let Some(first) = args.first() {
+        if first != "--conf" && first.parse::<f64>().is_err() {
+            return tables_data(args);
+        }
+    }
     let mut conf = 0.95;
     let mut cells = Vec::new();
     let mut it = args.iter();
@@ -58,14 +65,48 @@ fn tables(args: &[String]) -> ExitCode {
         return ExitCode::from(2);
     };
     let r = TwoByTwo::new(a, b, c, d).analyze(conf);
-    let pct = (conf * 100.0).round();
+    print_cells(
+        "Exposure",
+        "Outcome",
+        &["Exposed+".into(), "Exposed-".into()],
+        &["Outcome+".into(), "Outcome-".into()],
+        &[vec![a as u64, b as u64], vec![c as u64, d as u64]],
+    );
+    print_two_by_two(&r);
+    ExitCode::SUCCESS
+}
 
+/// Print a table of counts with row and column totals.
+fn print_cells(row_var: &str, col_var: &str, rows: &[String], cols: &[String], counts: &[Vec<u64>]) {
+    let w0 = rows.iter().map(|r| r.chars().count()).max().unwrap_or(0).max(row_var.len()).max(5) + 2;
+    let wc = cols.iter().map(|c| c.chars().count()).max().unwrap_or(0).max(6) + 2;
     println!();
-    println!("                 Outcome+   Outcome-      Total");
-    println!("  Exposed+   {a:>10} {b:>10} {:>10}", a + b);
-    println!("  Exposed-   {c:>10} {d:>10} {:>10}", c + d);
-    println!("  Total      {:>10} {:>10} {:>10}", a + c, b + d, a + b + c + d);
+    println!("  {:<w0$}{}", "", col_var);
+    print!("  {:<w0$}", row_var);
+    for c in cols {
+        print!("{c:>wc$}");
+    }
+    println!("{:>wc$}", "Total");
+    let mut col_tot = vec![0u64; cols.len()];
+    for (r, row) in rows.iter().zip(counts) {
+        print!("  {:<w0$}", r);
+        for (j, x) in row.iter().enumerate() {
+            print!("{x:>wc$}");
+            col_tot[j] += x;
+        }
+        println!("{:>wc$}", row.iter().sum::<u64>());
+    }
+    print!("  {:<w0$}", "Total");
+    for x in &col_tot {
+        print!("{x:>wc$}");
+    }
+    println!("{:>wc$}", col_tot.iter().sum::<u64>());
     println!();
+}
+
+/// The single-table statistics, as StatCalc and Analysis TABLES show them.
+fn print_two_by_two(r: &epi_stats::TwoByTwoResults) {
+    let pct = (r.confidence * 100.0).round();
     println!("  {:<32}{:>10}  {:>10}  {:>10}", "", "Estimate", "Lower", "Upper");
     println!("  {:<32}{:>34}", "", format!("{pct}% confidence interval"));
     row("Odds ratio (cross product)", &r.odds_ratio, "T");
@@ -110,6 +151,57 @@ fn tables(args: &[String]) -> ExitCode {
         );
     }
     println!();
+}
+
+fn tables_data(args: &[String]) -> ExitCode {
+    let mut it = args.iter();
+    let path = it.next().expect("checked by caller");
+    let (mut form, mut vars) = (None, Vec::new());
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--form" => form = it.next().cloned(),
+            v => vars.push(v.to_string()),
+        }
+    }
+    let [exposure, outcome] = &vars[..] else {
+        eprintln!("name an exposure and an outcome, e.g. epi tables oswego.mdb VANILLA ILL");
+        return ExitCode::from(2);
+    };
+    let data = match epi_data::open(std::path::Path::new(path), form.as_deref()) {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(1);
+        }
+    };
+    let t = match epi_analysis::crosstab(&data, exposure, outcome, None) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(1);
+        }
+    };
+    print_cells(&t.exposure, &t.outcome, &t.row_labels, &t.col_labels, &t.counts);
+    if t.missing > 0 {
+        println!("  ({} records with a missing value left out)\n", t.missing);
+    }
+    match t.stats(0.95) {
+        Ok(epi_analysis::TableStats::TwoByTwo(r)) => print_two_by_two(&r),
+        Ok(epi_analysis::TableStats::Larger { pearson, fisher }) => {
+            println!("  {:<24}{:>10}  {:>4}  {:>12}", "", "Chi-square", "df", "p");
+            println!("  {:<24}{:>10}  {:>4}  {:>12}", "Pearson chi-square", num(pearson.chi_square), pearson.df, p(pearson.p));
+            let how = match fisher.method {
+                epi_stats::mxn::FisherMethod::Exact => "Fisher exact".to_string(),
+                epi_stats::mxn::FisherMethod::Simulated { tables } => format!("Fisher (simulated, {tables} tables)"),
+            };
+            println!("  {:<24}{:>10}  {:>4}  {:>12}", how, "", "", p(fisher.p));
+            if pearson.min_expected < 5.0 {
+                println!("\n  An expected value is < {}. Chi-square may not be a valid test.", if pearson.min_expected < 1.0 { 1 } else { 5 });
+            }
+            println!();
+        }
+        Err(e) => eprintln!("{e}"),
+    }
     ExitCode::SUCCESS
 }
 

@@ -53,3 +53,17 @@ fn lyme_value_labels() {
     assert_eq!(rows("ErythemaMigrans", false), [("Yes".to_string(), 436), ("No".to_string(), 124)]);
     assert_eq!(rows("Race", false).last().unwrap(), &("White".to_string(), 878));
 }
+
+/// Oswego case study: of 54 who ate vanilla ice cream 43 were ill and 11 not;
+/// of 21 who did not, 3 were ill and 18 not. Risk ratio 5.57, odds ratio 23.45.
+#[test]
+fn oswego_vanilla_by_ill() {
+    use epi_analysis::{crosstab, TableStats};
+    let Some(d) = project("Sample/Sample.mdb", "Oswego") else { return };
+    let t = crosstab(&d, "VANILLA", "ILL", None).unwrap();
+    assert_eq!((t.row_labels.clone(), t.col_labels.clone()), (vec!["Yes".to_string(), "No".into()], vec!["Yes".to_string(), "No".into()]));
+    assert_eq!(t.counts, [[43, 11], [3, 18]]);
+    let TableStats::TwoByTwo(r) = t.stats(0.95).unwrap() else { panic!() };
+    assert!((r.risk_ratio.value.unwrap() - 5.5741).abs() < 1e-4);
+    assert!((r.odds_ratio.value.unwrap() - 23.4545).abs() < 1e-4);
+}

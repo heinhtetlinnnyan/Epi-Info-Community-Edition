@@ -7,9 +7,9 @@
 //! asked for, and each row gets 95% confidence limits for its percentage:
 //! exact below a total of 300, Wilson from 300 (see `epi_stats::freq`).
 
-use epi_data::{ColumnData, Dataset};
+use crate::values::{key, Key};
+use epi_data::Dataset;
 use epi_stats::freq::{freq_limits, LimitMethod};
-use std::cmp::Ordering;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct FreqRow {
@@ -33,30 +33,6 @@ pub struct FreqTable {
     /// Records with a missing value (not in the table unless included).
     pub missing: u64,
     pub method: LimitMethod,
-}
-
-/// Sort key: the stored value, as Epi Info orders it.
-#[derive(Debug, Clone, PartialEq)]
-enum Key {
-    Missing,
-    Num(f64),
-    Text(String),
-}
-
-impl Key {
-    fn cmp(&self, other: &Key) -> Ordering {
-        match (self, other) {
-            (Key::Missing, Key::Missing) => Ordering::Equal,
-            (Key::Missing, _) => Ordering::Less, // nulls sort first, as in a DataTable
-            (_, Key::Missing) => Ordering::Greater,
-            (Key::Num(a), Key::Num(b)) => a.total_cmp(b),
-            (Key::Text(a), Key::Text(b)) => {
-                a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| a.cmp(b))
-            }
-            (Key::Num(_), Key::Text(_)) => Ordering::Less,
-            (Key::Text(_), Key::Num(_)) => Ordering::Greater,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -92,14 +68,7 @@ pub fn freq(data: &Dataset, variable: &str, opts: &FreqOptions) -> Result<FreqTa
     let include_missing = opts.include_missing;
     let col = data.column(variable).ok_or_else(|| FreqError::NoSuchVariable(variable.into()))?;
     let n = col.data.len();
-    let key_of = |i: usize| -> Key {
-        match &col.data {
-            ColumnData::Number(v) => v[i].map_or(Key::Missing, Key::Num),
-            ColumnData::YesNo(v) => v[i].map_or(Key::Missing, |b| Key::Num(if b { 1.0 } else { 0.0 })),
-            ColumnData::Date(v) => v[i].map_or(Key::Missing, |d| Key::Num(d.days as f64)),
-            ColumnData::Text(v) => v[i].clone().map_or(Key::Missing, Key::Text),
-        }
-    };
+    let key_of = |i: usize| key(&col.data, i);
 
     // Count distinct values.
     let mut groups: Vec<(Key, String, u64)> = Vec::new();
