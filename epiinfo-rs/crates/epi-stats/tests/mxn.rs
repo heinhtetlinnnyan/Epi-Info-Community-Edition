@@ -99,3 +99,31 @@ fn fisher_vs_cdc() {
     assert!(bad.is_empty(), "{} mismatches:\n{}", bad.len(), bad.join("\n"));
     assert!(agree > 130 && cdc_wrong > 0);
 }
+
+/// The simulated p-value agrees with the exact one within Monte Carlo error
+/// (4 standard errors) on every table where the exact test runs, and the
+/// tables over the work limit now get a simulated p-value close to R's exact.
+#[test]
+fn simulated_fisher_agrees_with_exact() {
+    use epi_stats::mxn::{fisher, fisher_simulated, FisherMethod};
+    let b = 4_000;
+    let (mut checked, mut fallback_checked) = (0, 0);
+    let mut bad = Vec::new();
+    for (t, v) in parse(include_str!("fixtures/mxn_r.csv")) {
+        if v[3].is_nan() {
+            continue;
+        }
+        let exact = v[3];
+        let res = fisher(&t);
+        let sim = if res.method == FisherMethod::Exact { fisher_simulated(&t, b, 7) } else { res.p };
+        let n_sim = if res.method == FisherMethod::Exact { b } else { 10_000 };
+        let se = (exact * (1.0 - exact) / n_sim as f64).sqrt().max(1.0 / n_sim as f64);
+        if (sim - exact).abs() > 4.0 * se + 1.0 / n_sim as f64 {
+            bad.push(format!("{t:?}: simulated {sim} vs exact {exact} (se {se:.2e})"));
+        }
+        if res.method == FisherMethod::Exact { checked += 1 } else { fallback_checked += 1 }
+    }
+    println!("simulated vs exact: {checked} tables, plus {fallback_checked} that fell back to simulation");
+    assert!(fallback_checked >= 5);
+    assert!(bad.is_empty(), "{} outside Monte Carlo error:\n{}", bad.len(), bad.join("\n"));
+}

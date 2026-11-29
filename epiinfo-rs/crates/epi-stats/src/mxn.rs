@@ -215,6 +215,88 @@ fn split(caps: &[u64], total: u64, i: usize, x: &mut Vec<u64>, f: &mut impl FnMu
     }
 }
 
+/// How a Fisher p-value was obtained.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FisherMethod {
+    Exact,
+    /// Monte Carlo estimate from this many random tables.
+    Simulated { tables: u32 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FisherResult {
+    pub p: f64,
+    pub method: FisherMethod,
+}
+
+/// Fisher's exact test, falling back to a simulated p-value (as R's
+/// `simulate.p.value = TRUE`, 10,000 tables, fixed seed) when the exact
+/// computation would exceed its work limit.
+pub fn fisher(table: &[Vec<u64>]) -> FisherResult {
+    match fisher_exact(table) {
+        Some(p) => FisherResult { p, method: FisherMethod::Exact },
+        None => {
+            let tables = 10_000;
+            FisherResult { p: fisher_simulated(table, tables, 20261129), method: FisherMethod::Simulated { tables } }
+        }
+    }
+}
+
+/// Monte Carlo Fisher p-value: `b` random tables with the observed margins
+/// (people shuffled between columns within fixed row totals), p = (1 + number
+/// at most as probable as the observed table) / (b + 1), as R. Time is
+/// proportional to b × n; memory is one table.
+pub fn fisher_simulated(table: &[Vec<u64>], b: u32, seed: u64) -> f64 {
+    let r = table.len();
+    let c = table[0].len();
+    let rows: Vec<u64> = table.iter().map(|row| row.iter().sum()).collect();
+    let n: u64 = rows.iter().sum();
+    let lf = LnFact::new(n as usize);
+    // Only Σ −ln x! varies between tables with the same margins.
+    let stat = |t: &[u64]| -t.iter().map(|&x| lf.get(x)).sum::<f64>();
+    let obs = stat(&table.iter().flatten().copied().collect::<Vec<_>>());
+    let cut = obs + (1.0 + 1e-7f64).ln();
+
+    // Column label of each person, shuffled; the first rows[0] go to row 0, etc.
+    let mut people: Vec<usize> =
+        (0..c).flat_map(|j| std::iter::repeat(j).take(table.iter().map(|row| row[j]).sum::<u64>() as usize)).collect();
+    let mut rng = SplitMix64(seed);
+    let mut cells = vec![0u64; r * c];
+    let mut hits = 0u32;
+    for _ in 0..b {
+        // Fisher–Yates shuffle
+        for i in (1..people.len()).rev() {
+            let k = (rng.next() % (i as u64 + 1)) as usize;
+            people.swap(i, k);
+        }
+        cells.iter_mut().for_each(|x| *x = 0);
+        let mut at = 0usize;
+        for (i, &ri) in rows.iter().enumerate() {
+            for &j in &people[at..at + ri as usize] {
+                cells[i * c + j] += 1;
+            }
+            at += ri as usize;
+        }
+        if stat(&cells) <= cut {
+            hits += 1;
+        }
+    }
+    (1.0 + hits as f64) / (b as f64 + 1.0)
+}
+
+/// Small, fast, reproducible random numbers (SplitMix64).
+struct SplitMix64(u64);
+
+impl SplitMix64 {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+}
+
 fn transpose(t: &[Vec<u64>]) -> Vec<Vec<u64>> {
     (0..t[0].len()).map(|j| t.iter().map(|row| row[j]).collect()).collect()
 }
