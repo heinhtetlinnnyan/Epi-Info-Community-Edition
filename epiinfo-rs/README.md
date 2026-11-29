@@ -14,8 +14,8 @@ replaces, and the tests check the Rust results against CDC's own code.
 |---|---|---|
 | `crates/epi-stats` – 2x2 table: OR, RR, RD, chi-square, exact CMLE, Fisher and mid-p limits and p-values | `StatisticsRepository/Table.vb`, `EIExact.vb`, `StatLib.vb` | done, tested |
 | `apps/epi-cli` – `epi tables a b c d` | StatCalc "Tables 2x2" | done |
-| `apps/statcalc` – StatCalc window (egui): Tables (2 x 2), Population survey, Cohort or cross-sectional, Unmatched case-control | `StatCalc/`, `EpiDashboard/StatCalc/{PopulationSurvey,Cohort,UnmatchedCaseControl}.xaml.cs` | done |
-| StatCalc: chi-square for trend, Poisson, binomial, matched pair, 2 x 2 x N strata | `StatCalc/`, `EpiDashboard/Controls/StatCalc*` | next, one at a time |
+| `apps/statcalc` – StatCalc window (egui): Tables (2 x 2), Population survey, Cohort or cross-sectional, Unmatched case-control, Chi square for trend | `StatCalc/`, `EpiDashboard/StatCalc/{PopulationSurvey,Cohort,UnmatchedCaseControl,ChiSquareControl}.xaml.cs` | done |
+| StatCalc: Poisson, binomial, matched pair, 2 x 2 x N strata | `StatCalc/`, `EpiDashboard/Controls/StatCalc*` | next, one at a time |
 | Stratified 2x2 (Mantel-Haenszel, exact), MxN tables | `Strat2X2.vb`, `Epi.Statistics/SingleMxN.cs` | planned |
 | Analysis: data with `polars`; FREQ, MEANS, TABLES, regression, survival | `Epi.Windows.Analysis`, `StatisticsRepository/*` | planned |
 | Projects and data entry: SQLite by default, PostgreSQL for shared use, `.mdb` import | `Epi.Windows.MakeView`, `Epi.Windows.Enter`, `Epi.Data.*` | planned |
@@ -44,8 +44,8 @@ RUSTC=rustc-1.97 cargo-1.97 run -p statcalc -- --screenshot shot.png   # save th
 
 Known differences from Epi Info, all deliberate:
 
-- **Small chi-square p-values.** CDC's `PfromX2` returns exactly 0 below about
-  1e-7. Rust returns the true value, which R confirms (e.g. 7.764e-9 for
+- **Small chi-square p-values** (2x2 table and chi square for trend). CDC's
+  `PfromX2` / `calcP` return exactly 0 below about 1e-7. Rust returns the true value, which R confirms (e.g. 7.764e-9 for
   100,50,50,100).
 - **Population survey at 97, 99 and 99.99%.** CDC finds z by bisection on an
   approximation; Rust uses the exact value. Sizes are identical at 80, 90, 95

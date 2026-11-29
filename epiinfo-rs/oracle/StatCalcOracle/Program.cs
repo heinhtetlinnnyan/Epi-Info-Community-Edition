@@ -3,11 +3,13 @@
 // (which cannot be built on Linux):
 //   CalculateSampleSizes, ANorm, Norm  <- EpiDashboard/StatCalc/PopulationSurvey.xaml.cs
 //   Calculate (cohort)                 <- EpiDashboard/StatCalc/Cohort.xaml.cs
+//   GetChiSquareForTrend, calcP        <- EpiDashboard/StatCalc/ChiSquareControl.xaml.cs
 // Only the lines that wrote to text boxes were changed to return the values.
 //
 //   dotnet run -- popsurvey < "pop,freq,margin,de,clusters"
 //   dotnet run -- cohort    < "alpha,power,ratio,pUnexposed,oddsRatio,pExposed"
 //       (proportions as fractions; oddsRatio 0 means "use pExposed")
+//   dotnet run -- trend     < "score cases controls;score cases controls;..."
 using System.Globalization;
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 
@@ -16,7 +18,8 @@ var header = mode switch
 {
     "popsurvey" => "pop,freq,margin,de,clusters,n80,n90,n95,n97,n99,n999,n9999",
     "cohort" => "alpha,power,ratio,p2,or,p1,kelsey1,kelsey2,kelseyTotal,fleiss1,fleiss2,fleissTotal,fleissCC1,fleissCC2,fleissCCTotal",
-    _ => throw new ArgumentException("mode must be popsurvey or cohort"),
+    "trend" => "rows|chi|p|oddsRatios",
+    _ => throw new ArgumentException("mode must be popsurvey, cohort or trend"),
 };
 Console.WriteLine(header);
 string line;
@@ -24,6 +27,13 @@ while ((line = Console.ReadLine()) != null)
 {
     line = line.Trim();
     if (line.Length == 0 || line.StartsWith("#")) continue;
+    if (mode == "trend")
+    {
+        var rows = line.Split(';').Select(r => r.Trim().Split(' ').Select(v => double.Parse(v, CultureInfo.InvariantCulture)).ToArray()).ToArray();
+        var t = Cdc.GetChiSquareForTrend(rows.Select(r => r[0]).ToArray(), rows.Select(r => r[1]).ToArray(), rows.Select(r => r[2]).ToArray());
+        Console.WriteLine($"{line}|{t.chi.ToString("R", CultureInfo.InvariantCulture)}|{t.p.ToString("R", CultureInfo.InvariantCulture)}|{string.Join(" ", t.ors.Select(o => o.ToString("R", CultureInfo.InvariantCulture)))}");
+        continue;
+    }
     var p = line.Split(',');
     double D(int i) => double.Parse(p[i], CultureInfo.InvariantCulture);
     if (mode == "popsurvey")
@@ -90,6 +100,101 @@ static class Cdc
             Math.Ceiling(vn1), Math.Ceiling(vn1 * vr), Math.Ceiling(vn1) + Math.Ceiling(vn1 * vr),
             Math.Ceiling(vn2), Math.Ceiling(vn2 * vr), Math.Ceiling(vn2) + Math.Ceiling(vn2 * vr),
         };
+    }
+
+    // ChiSquareControl.xaml.cs; ChiSquareResult replaced by a tuple.
+    public static (double chi, double p, double[] ors) GetChiSquareForTrend(double[] col1, double[] col2, double[] col3)
+    {
+        double[] acrude = new double[col1.Length];
+        double[] bcrude = new double[col1.Length];
+        double[] mhORad = new double[col1.Length];
+        double[] mhORbc = new double[col1.Length];
+        double[] oddsRatios = new double[col1.Length];
+        int levels = col1.Length;
+        double ccrude = 0;
+        double dcrude = 0;
+        double ttot;
+        double Vsum = 0;
+        double V1sum = 0;
+        double XMHchisq = 0;
+        double T1 = 0;
+        double T2 = 0;
+        double T3 = 0;
+        double n1 = 0;
+        double n2 = 0;
+        double n = 0;
+        double OR = 1.0;
+        double x, a, b, m;
+        double abase = col2[0];
+        double bbase = col3[0];
+        ccrude += abase;
+        dcrude += bbase;
+        for (int t = 0; t < levels; t++)
+        {
+            x = col1[t];
+            a = col2[t];
+            b = col3[t];
+            acrude[t] += a;
+            bcrude[t] += b;
+            m = a + b;
+            T1 += a * x;
+            T2 += m * x;
+            T3 += m * x * x;
+            n1 += a;
+            n2 += b;
+            n += a + b;
+            OR = (a * bbase) / (b * abase);
+            if (t > 0)
+            {
+                ttot = a + bbase + b + abase;
+                mhORad[t] += a * bbase / ttot;
+                mhORbc[t] += b * abase / ttot;
+            }
+            oddsRatios[t] = OR;
+        }
+        Vsum += (n1 * n2 * (n * T3 - (T2 * T2))) / (n * n * (n - 1));
+        V1sum += T1 - ((n1 / n) * T2);
+        XMHchisq += (V1sum * V1sum) / Vsum;
+        return (XMHchisq, calcP(XMHchisq, 1), oddsRatios);
+    }
+
+    public static double calcP(double q, double df)
+    {
+        double j = 0.0;
+        double k = 0.0;
+        double l = 0.0;
+        double m = 0.0;
+        double pi = Math.PI;
+        double absx = q;
+        if (q < 0)
+            absx = -q;
+        if (q < 0.000000001 || df < 1.0)
+            return 1.0;
+        double rr = 1.0;
+        int ii = (int)(df * 1);
+        while (ii >= 2)
+        {
+            rr = rr * (double)(ii * 1.0);
+            ii = ii - 2;
+        }
+        k = Math.Exp(Math.Floor((df + 1.0) * 0.5) * Math.Log(absx) - q * 0.5) / rr;
+        if (k < 0.00001)
+            return 0.0;
+        if (Math.Floor(df * 0.5) == df * 0.5)
+            j = 1.0;
+        else j = Math.Sqrt(2.0 / q / pi);
+        l = 1.0;
+        m = 1.0;
+        if (!Double.IsNaN(q) && !Double.IsInfinity(q))
+        {
+            while (m >= 0.00000001)
+            {
+                df = df + 2.0;
+                m = m * q / df;
+                l = l + m;
+            }
+        }
+        return 1 - j * k * l;
     }
 
     static double ANorm(double p)

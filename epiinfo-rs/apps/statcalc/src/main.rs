@@ -6,6 +6,7 @@
 mod case_control;
 mod cohort;
 mod population_survey;
+mod trend;
 mod two_by_two;
 mod widgets;
 
@@ -61,7 +62,8 @@ impl Calculator {
     }
 
     fn ready(self) -> bool {
-        matches!(self, Calculator::TwoByTwo | Calculator::PopulationSurvey | Calculator::Cohort | Calculator::UnmatchedCaseControl)
+        matches!(self, Calculator::TwoByTwo | Calculator::PopulationSurvey | Calculator::Cohort | Calculator::UnmatchedCaseControl
+                | Calculator::ChiSquareForTrend)
     }
 }
 
@@ -71,6 +73,7 @@ struct StatCalcApp {
     population_survey: population_survey::PopulationSurveyPanel,
     cohort: cohort::CohortPanel,
     case_control: case_control::CaseControlPanel,
+    trend: trend::TrendPanel,
     shot: Option<Screenshot>,
 }
 
@@ -91,6 +94,7 @@ impl StatCalcApp {
             population_survey: Default::default(),
             cohort: Default::default(),
             case_control: Default::default(),
+            trend: Default::default(),
             shot: shot.map(|path| Screenshot {
                 path,
                 frames: 0,
@@ -100,6 +104,7 @@ impl StatCalcApp {
         };
         if app.shot.is_some() {
             app.two_by_two.fill_example();
+            app.trend.fill_example();
         }
         if let Some(c) = start {
             app.current = c;
@@ -166,6 +171,7 @@ impl eframe::App for StatCalcApp {
                 Calculator::PopulationSurvey => self.population_survey.ui(ui),
                 Calculator::Cohort => self.cohort.ui(ui),
                 Calculator::UnmatchedCaseControl => self.case_control.ui(ui),
+                Calculator::ChiSquareForTrend => self.trend.ui(ui),
                 other => {
                     ui.heading(other.label());
                     ui.label("Not built yet.");
