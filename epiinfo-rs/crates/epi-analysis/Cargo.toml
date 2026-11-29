@@ -1,0 +1,12 @@
+[package]
+name = "epi-analysis"
+description = "Epi Info Analysis commands (FREQ, TABLES, MEANS, ...) on datasets"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+epi-data.workspace = true
+epi-stats.workspace = true

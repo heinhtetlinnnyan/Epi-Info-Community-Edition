@@ -18,7 +18,8 @@ replaces, and the tests check the Rust results against CDC's own code.
 | `epi-stats::stratified` – 2 x 2 x N: crude, Mantel–Haenszel OR (RGB limits) and RR (Greenland–Robins), MH chi-square, exact adjusted OR; on StatCalc's Tables screen | `Strat2X2.vb`, `EpiDashboard/StatCalc/TwoByTwo.xaml.cs` | done |
 | `epi-stats::mxn` – M x N tables: Pearson chi-square, Fisher's exact (network algorithm, memory-capped; simulated p-value fallback) | `Epi.Statistics/SingleMxN.cs` | done (no screen yet: it belongs to Analysis) |
 | `crates/epi-data` – datasets (number, text, yes/no, date; missing values); read CSV, Excel (.xlsx, .xls, .ods), SQLite, Epi Info 7 forms and Access `.mdb` projects (via mdbtools) | `Epi.Data.*`, Analysis `READ` | done |
-| Analysis: FREQ, MEANS, TABLES, regression, survival, command language, window | `Epi.Windows.Analysis`, `Epi.Analysis.Statistics`, `Epi.Core.Interpreter` | next |
+| `crates/epi-analysis` – FREQ (counts, percents, exact/Wilson limits as Epi Info); `epi freq <file> VAR` | `Epi.Analysis.Statistics/Frequency.cs`, `freq.vb` | done |
+| Analysis: value labels, TABLES and MEANS on data, regression, survival, command language, window | `Epi.Windows.Analysis`, `Epi.Analysis.Statistics`, `Epi.Core.Interpreter` | next |
 | Projects and data entry: SQLite by default, PostgreSQL for shared use, `.mdb` import | `Epi.Windows.MakeView`, `Epi.Windows.Enter`, `Epi.Data.*` | planned |
 | Maps: through [RustGIS](https://github.com/opengeos/RustGIS) (egui, Apache-2.0) instead of the discontinued ESRI WPF client | `Epi.Windows.Mapping` | planned |
 
@@ -49,6 +50,7 @@ On Ubuntu: `sudo apt install rustc-1.97 cargo-1.97`, then use `cargo-1.97`.
 ```bash
 cargo test
 cargo run -p epi-cli -- tables 46 29 17 33
+cargo run -p epi-cli -- freq Sample.mdb --form Oswego ILL VANILLA
 RUSTC=rustc-1.97 cargo-1.97 run -p statcalc
 RUSTC=rustc-1.97 cargo-1.97 run -p statcalc -- --screenshot shot.png   # save the window and quit
 RUSTC=rustc-1.97 cargo-1.97 run -p statcalc -- --theme light --screenshot shot.png

@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Rebuilds the reference fixtures the Rust tests compare against.
 # Needs the .NET SDK (CDC's VB code) and R with tidyverse.
+# Run it under a real-memory limit, not ulimit -v (.NET reserves huge virtual
+# memory and crashes under ulimit -v):
+#   systemd-run --user --scope -p MemoryMax=3G oracle/regenerate.sh
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 fx="$here/../crates/epi-stats/tests/fixtures"
@@ -29,4 +32,5 @@ Rscript "$here/r_strata.R" "$here/strata_inputs.csv" > "$fx/strata_r.csv"
 python3 -I "$here/make_mxn_inputs.py" > "$here/mxn_inputs.csv"
 dotnet run --project "$here/StatCalcOracle" -- mxn < "$here/mxn_inputs.csv" 2>/dev/null > "$fx/mxn_oracle.csv"
 Rscript "$here/r_mxn.R" "$here/mxn_inputs.csv" > "$fx/mxn_r.csv"
+dotnet run --project "$here/StatCalcOracle" -- freqci < "$here/freqci_inputs.csv" 2>/dev/null > "$fx/freqci_oracle.csv"
 echo "fixtures written to $fx"

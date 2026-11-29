@@ -8,6 +8,10 @@ use epi_stats::TwoByTwo;
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: epi tables <a> <b> <c> <d> [--conf 0.95]
+       epi freq <file> [--form NAME] [--missing] VARIABLE...
+
+  freq: file is .csv, .xlsx/.xls/.ods, .db (SQLite / Epi Info) or .mdb;
+        --form picks the form, table or sheet; --missing counts (.) too.
 
                 Outcome+  Outcome-
     Exposed+       a         b
@@ -17,6 +21,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("tables") => tables(&args[1..]),
+        Some("freq") => freq_cmd(&args[1..]),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
@@ -128,5 +133,61 @@ fn p(v: f64) -> String {
         format!("{v:.2e}")
     } else {
         format!("{v:.10}")
+    }
+}
+
+fn freq_cmd(args: &[String]) -> ExitCode {
+    let mut it = args.iter();
+    let Some(path) = it.next() else {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    };
+    let (mut form, mut missing, mut vars) = (None, false, Vec::new());
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--form" => form = it.next().cloned(),
+            "--missing" => missing = true,
+            v => vars.push(v.to_string()),
+        }
+    }
+    if vars.is_empty() {
+        eprintln!("name at least one variable, e.g. epi freq data.csv ILL");
+        return ExitCode::from(2);
+    }
+    let data = match epi_data::open(std::path::Path::new(path), form.as_deref()) {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(1);
+        }
+    };
+    println!("\n  {} records, {} variables", data.rows(), data.columns.len());
+    for v in &vars {
+        match epi_analysis::freq(&data, v, missing) {
+            Ok(t) => print_freq(&t),
+            Err(e) => eprintln!("\n  {e}"),
+        }
+    }
+    println!();
+    ExitCode::SUCCESS
+}
+
+fn print_freq(t: &epi_analysis::FreqTable) {
+    let w = t.rows.iter().map(|r| r.label.chars().count()).max().unwrap_or(0).max(t.variable.len()).max(5);
+    println!("\n  {:<w$}  {:>9}  {:>8}  {:>12}", t.variable, "Frequency", "Percent", "Cum. Percent");
+    for r in &t.rows {
+        println!("  {:<w$}  {:>9}  {:>7.2}%  {:>11.2}%", r.label, r.count, r.percent, r.cum_percent);
+    }
+    println!("  {:<w$}  {:>9}  {:>7.2}%  {:>11.2}%", "Total", t.total, 100.0, 100.0);
+    let method = match t.method {
+        epi_stats::freq::LimitMethod::Exact => "Exact",
+        epi_stats::freq::LimitMethod::Wilson => "Wilson",
+    };
+    println!("\n  {method} 95% Conf Limits");
+    for r in &t.rows {
+        println!("  {:<w$}  {:>7.2}%  {:>7.2}%", r.label, r.lower, r.upper);
+    }
+    if t.missing > 0 {
+        println!("  ({} missing, not counted)", t.missing);
     }
 }

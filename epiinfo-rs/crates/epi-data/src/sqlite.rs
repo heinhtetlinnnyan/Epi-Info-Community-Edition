@@ -121,13 +121,19 @@ pub fn read_form(path: &Path, form: &str) -> Result<Dataset, DataError> {
         .query_row("SELECT ViewId FROM metaViews WHERE Name = ?1 COLLATE NOCASE", [form], |r| r.get(0))
         .map_err(|_| DataError::Format(format!("no form called \"{form}\" in this project")))?;
 
+    // Older or hand-made projects may lack DataTableName: then use NULL.
+    let has_dtn = conn
+        .prepare("SELECT 1 FROM pragma_table_info('metaFields') WHERE name = 'DataTableName' COLLATE NOCASE")
+        .and_then(|mut s| s.exists([]))
+        .map_err(sql)?;
+    let dtn = if has_dtn { "f.DataTableName" } else { "NULL" };
     let mut st = conn
-        .prepare(
-            "SELECT f.Name, f.FieldTypeId, f.PageId, f.DataTableName FROM metaFields f
+        .prepare(&format!(
+            "SELECT f.Name, f.FieldTypeId, f.PageId, {dtn} FROM metaFields f
              LEFT JOIN metaPages p ON p.PageId = f.PageId
              WHERE f.ViewId = ?1 AND f.PageId IS NOT NULL
-             ORDER BY p.Position, f.TabIndex, f.FieldId",
-        )
+             ORDER BY p.Position, f.TabIndex, f.FieldId"
+        ))
         .map_err(sql)?;
     let rows: Vec<(String, i64, i64, Option<String>)> = st
         .query_map([view_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
