@@ -74,3 +74,30 @@ fn oswego_matches_the_case_study() {
     let no = v.iter().filter(|x| **x == Some(false)).count();
     assert_eq!((yes, no), (46, 29));
 }
+
+/// Every sample workbook reads, and the .xls and .xlsx copies of the
+/// case-control example give the same dataset.
+#[test]
+fn sample_workbooks() {
+    use epi_data::excel::{read_sheet, sheet_names};
+    let Some(dir) = samples() else { return };
+    let mut books: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .flat_map(|d| std::fs::read_dir(d.path()).into_iter().flatten().flatten())
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("xls") || x.eq_ignore_ascii_case("xlsx")))
+        .collect();
+    books.sort();
+    for b in &books {
+        let sheets = sheet_names(b).unwrap_or_else(|e| panic!("{}: {e}", b.display()));
+        let d = read_sheet(b, None).unwrap_or_else(|e| panic!("{}: {e}", b.display()));
+        let kinds: Vec<String> =
+            d.columns.iter().take(5).map(|c| format!("{}:{:?}", c.name, c.data.kind())).collect();
+        println!("{:<52} {} sheet(s) {:>5} rows {:>3} cols  {}", b.strip_prefix(&dir).unwrap().display(), sheets.len(), d.rows(), d.columns.len(), kinds.join(" "));
+    }
+    let a = read_sheet(&dir.join("Sample/Case Control DatabaseExample.xls"), None).unwrap();
+    let b = read_sheet(&dir.join("Sample/Case Control DatabaseExample.xlsx"), None).unwrap();
+    assert_eq!(a, b);
+    assert!(a.rows() > 0);
+}

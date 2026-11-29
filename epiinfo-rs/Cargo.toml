@@ -13,6 +13,7 @@ rust-version = "1.85"
 epi-stats = { path = "crates/epi-stats" }
 epi-data = { path = "crates/epi-data" }
 csv = "1"
+calamine = "0.30"
 rusqlite = { version = "0.32", features = ["bundled"] }
 libm = "0.2"
 eframe = "0.37"

@@ -7,6 +7,7 @@
 
 pub mod csv_reader;
 pub mod date;
+pub mod excel;
 pub mod mdb;
 pub mod sqlite;
 
