@@ -15,6 +15,7 @@ pub mod mxn;
 pub mod poisson;
 pub mod sample_size;
 pub mod stratified;
+pub mod survival;
 pub mod table2x2;
 pub mod trend;
 
