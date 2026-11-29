@@ -20,7 +20,8 @@ replaces, and the tests check the Rust results against CDC's own code.
 | `crates/epi-data` – datasets (number, text, yes/no, date, date-time; missing values); read CSV, Excel (.xlsx, .xls, .ods), SQLite, Epi Info 7 forms and Access `.mdb` projects (via mdbtools) | `Epi.Data.*`, Analysis `READ` | done |
 | `crates/epi-analysis` – FREQ (counts, percents, exact/Wilson limits as Epi Info, value labels); TABLES (2 x 2 with full statistics, larger tables with chi-square and Fisher, strata with MH, exact and Breslow–Day/Woolf homogeneity); MEANS (descriptives, t-tests, ANOVA, Bartlett, Kruskal–Wallis); `epi freq`, `epi tables <file> [--strata VAR] EXPOSURE OUTCOME`, `epi means <file> VAR [BY]` | `Epi.Analysis.Statistics/Frequency.cs`, `freq.vb` | done |
 | `epi_analysis::program` – the Analysis command language: READ, SELECT, DEFINE, ASSIGN, IF/ELSE, RECODE, FREQ, TABLES, MEANS, LIST, SORT, TYPEOUT, Epi Info functions (HOURS, DAYS, YEARS, ROUND, SUBSTRING, …); `epi run program.pgm` | `Epi.Core.Interpreter` | first set done (other commands are skipped with a note) |
-| Analysis: regression, survival, more commands (GRAPH, LOGISTIC, …), window | `Epi.Windows.Analysis`, `Epi.Analysis.Statistics`, `Epi.Core.Interpreter` | next |
+| `epi_analysis::logistic` – LOGISTIC: unconditional logistic regression with odds ratios, Wald limits, score and likelihood-ratio tests; text and `(VAR)` terms as dummies, Yes/No terms, `A*B` interactions; `epi logistic <file> OUTCOME TERM...` and the LOGISTIC command | `StatisticsRepository/EILogisticRegression.vb`, `EIDummyVariables.vb` | done (MATCHVAR, WEIGHTVAR, NOINTERCEPT next) |
+| Analysis: REGRESS, conditional logistic, survival, GRAPH, window | `Epi.Windows.Analysis`, `Epi.Analysis.Statistics`, `Epi.Core.Interpreter` | next |
 | Projects and data entry: SQLite by default, PostgreSQL for shared use, `.mdb` import | `Epi.Windows.MakeView`, `Epi.Windows.Enter`, `Epi.Data.*` | planned |
 | Maps: through [RustGIS](https://github.com/opengeos/RustGIS) (egui, Apache-2.0) instead of the discontinued ESRI WPF client | `Epi.Windows.Mapping` | planned |
 
@@ -56,6 +57,7 @@ cargo run -p epi-cli -- tables Sample.mdb --form Oswego VANILLA ILL
 cargo run -p epi-cli -- tables Sample.mdb --form Oswego --strata SEX VANILLA ILL
 cargo run -p epi-cli -- means Sample.mdb --form Oswego AGE ILL
 cargo run -p epi-cli -- means Sample.mdb --form Oswego --hours TIMESUPPER DATEONSET   # incubation
+cargo run -p epi-cli -- logistic Sample.mdb --form Oswego ILL VANILLA CHOCOLATE AGE SEX
 cargo run -p epi-cli -- run oswego.pgm   # an Epi Info Analysis program
 RUSTC=rustc-1.97 cargo-1.97 run -p statcalc
 RUSTC=rustc-1.97 cargo-1.97 run -p statcalc -- --screenshot shot.png   # save the window and quit
@@ -129,6 +131,7 @@ Known differences from Epi Info, all deliberate:
   same rows and columns. Breslow–Day is reported with Tarone's correction
   (as Epi Info) and without it (as epiR); CDC's "bdOR"/"bdRR" are Woolf's tests.
 - **MEANS.** Percentiles follow Epi Info's rule (= R's `quantile(type = 2)`).
+- **LOGISTIC.** Matches R `glm(binomial)` to 1e-7 on 150 random datasets and on Oswego. Wald limits use the exact normal quantile (CDC's `ZFROMP` approximates it). A record missing a `(VAR)` term is left out; Epi Info silently counts it in the reference group.
   The Welch t-test uses the exact t-distribution at the fractional
   Satterthwaite df (CDC interpolates between whole-number df). Bartlett's
   test is infinite (p = 0) when some but not all groups have no spread, as R;

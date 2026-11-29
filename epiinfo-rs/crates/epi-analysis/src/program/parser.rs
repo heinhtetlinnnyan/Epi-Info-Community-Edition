@@ -69,6 +69,8 @@ pub enum Stmt {
     Freq { vars: Vec<String>, strata: Option<String> },
     Tables { exposure: String, outcome: String, strata: Option<String> },
     Means { var: String, by: Option<String> },
+    /// LOGISTIC outcome = terms [PVALUE=95%]
+    Logistic { outcome: String, terms: Vec<crate::TermSpec>, confidence: f64 },
     List { vars: Vec<String> },
     Sort { keys: Vec<(String, bool)> },
     Typeout(String),
@@ -181,6 +183,67 @@ impl Parser {
             Err(self.err_at(t.line, format!("unexpected {} at end of command", describe(&t.tok))))
         }
     }
+    /// LOGISTIC ILL = VANILLA (AGEGROUP) VANILLA*SEX PVALUE=95%
+    fn logistic(&mut self, line: usize) -> Result<Stmt, ParseError> {
+        let outcome = self.ident("the outcome variable")?;
+        self.expect_op("=")?;
+        let (mut terms, mut confidence) = (Vec::new(), 0.95);
+        while !self.at_eol() {
+            let opt = ["PVALUE", "NOINTERCEPT", "MATCHVAR", "WEIGHTVAR", "TITLETEXT", "OUTTABLE"]
+                .into_iter()
+                .find(|o| self.is_kw(o) && (*o == "NOINTERCEPT" || matches!(self.toks.get(self.pos + 1), Some(Token { tok: Tok::Op("="), .. }))));
+            match opt {
+                Some("PVALUE") => {
+                    self.pos += 2;
+                    let Some(Tok::Num(v)) = self.next() else {
+                        return Err(self.err("PVALUE needs a confidence level, e.g. PVALUE=95%"));
+                    };
+                    let pct = self.is_op("%");
+                    if pct {
+                        self.pos += 1;
+                    }
+                    confidence = if pct || v > 1.0 { v / 100.0 } else { v };
+                    if !(confidence > 0.0 && confidence < 1.0) {
+                        return Err(self.err("PVALUE must be between 0 and 100%"));
+                    }
+                }
+                Some("TITLETEXT") => {
+                    self.pos += 2;
+                    self.next();
+                }
+                Some(o) => {
+                    // not run yet: skipped with a note, like other commands
+                    self.rest_of_line();
+                    return Ok(Stmt::Unsupported { command: format!("LOGISTIC with {o}"), line });
+                }
+                None => {
+                    let mut parts = vec![self.base_term()?];
+                    while self.is_op("*") {
+                        self.pos += 1;
+                        parts.push(self.base_term()?);
+                    }
+                    terms.push(crate::TermSpec { vars: parts });
+                }
+            }
+        }
+        self.skip_newlines();
+        if terms.is_empty() {
+            return Err(self.err_at(line, "LOGISTIC needs terms after the =, e.g. LOGISTIC ILL = VANILLA AGE".into()));
+        }
+        Ok(Stmt::Logistic { outcome, terms, confidence })
+    }
+    /// VAR, or (VAR) to treat a number as categorical
+    fn base_term(&mut self) -> Result<(String, bool), ParseError> {
+        if self.is_op("(") {
+            self.pos += 1;
+            let v = self.ident("a variable")?;
+            self.expect_op(")")?;
+            Ok((v, true))
+        } else {
+            Ok((self.ident("a term (variable)")?, false))
+        }
+    }
+
     /// Skip the rest of the line (for unsupported commands and options).
     fn rest_of_line(&mut self) {
         while !self.at_eol() {
@@ -325,6 +388,7 @@ impl Parser {
                     _ => Err(self.err_at(line, "MEANS needs a variable and, optionally, a grouping variable".into())),
                 }
             }
+            "LOGISTIC" => self.logistic(line),
             "LIST" => {
                 let mut vars = Vec::new();
                 while !self.at_eol() {

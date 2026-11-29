@@ -237,6 +237,11 @@ impl Session {
                 let m = means(&cur, var, by.as_deref()).map_err(|e| fail(e.to_string()))?;
                 self.say(report::means(&m));
             }
+            Stmt::Logistic { outcome, terms, confidence } => {
+                let cur = self.current(line)?;
+                let r = crate::logistic(&cur, outcome, terms, *confidence).map_err(|e| fail(e.to_string()))?;
+                self.say(report::logistic(&r, *confidence));
+            }
             Stmt::List { vars } => {
                 let cur = self.current(line)?;
                 let cols: Vec<&Column> = if vars.is_empty() {

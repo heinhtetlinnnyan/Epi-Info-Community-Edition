@@ -13,6 +13,8 @@ const USAGE: &str = "usage: epi tables <a> <b> <c> <d> [--conf 0.95]
        epi run <program.pgm>   (Epi Info Analysis commands)
        epi means <file> [--form NAME] VARIABLE [BY]
        epi means <file> [--form NAME] --hours FROM TO [BY]   (hours between two date-times)
+       epi logistic <file> [--form NAME] [--conf 0.95] OUTCOME TERM...
+             terms: AGE, (AGEGROUP) for a number as categories, VANILLA*SEX
 
   freq: file is .csv, .xlsx/.xls/.ods, .db (SQLite / Epi Info) or .mdb;
         --form picks the form, table or sheet; --missing counts (.) too;
@@ -29,6 +31,7 @@ fn main() -> ExitCode {
         Some("freq") => freq_cmd(&args[1..]),
         Some("means") => means_cmd(&args[1..]),
         Some("run") => run_cmd(&args[1..]),
+        Some("logistic") => logistic_cmd(&args[1..]),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
@@ -238,6 +241,50 @@ fn means_cmd(args: &[String]) -> ExitCode {
     };
     print!("{}", report::means(&m));
     ExitCode::SUCCESS
+}
+
+fn logistic_cmd(args: &[String]) -> ExitCode {
+    let mut it = args.iter();
+    let Some(path) = it.next() else {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    };
+    let (mut form, mut conf, mut vars) = (None, 0.95, Vec::new());
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--form" => form = it.next().cloned(),
+            "--conf" => match it.next().and_then(|v| v.parse::<f64>().ok()) {
+                Some(v) if v > 0.0 && v < 1.0 => conf = v,
+                _ => {
+                    eprintln!("--conf needs a number between 0 and 1, e.g. 0.95");
+                    return ExitCode::from(2);
+                }
+            },
+            v => vars.push(v.to_string()),
+        }
+    }
+    let Some((outcome, terms)) = vars.split_first() else {
+        eprintln!("name an outcome and terms, e.g. epi logistic oswego.mdb ILL VANILLA AGE");
+        return ExitCode::from(2);
+    };
+    let terms: Vec<epi_analysis::TermSpec> = terms.iter().map(|t| epi_analysis::TermSpec::parse(t)).collect();
+    let data = match epi_data::open(std::path::Path::new(path), form.as_deref()) {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(1);
+        }
+    };
+    match epi_analysis::logistic(&data, outcome, &terms, conf) {
+        Ok(r) => {
+            print!("{}", report::logistic(&r, conf));
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::from(1)
+        }
+    }
 }
 
 fn run_cmd(args: &[String]) -> ExitCode {

@@ -116,3 +116,17 @@ fn errors_give_the_line() {
     let e = Session::new(&dir).run(&parse("FREQ Age\n").unwrap()).unwrap_err();
     assert_eq!(e.message, "no data: use READ first");
 }
+
+/// LOGISTIC in a program: terms with (VAR) and A*B, PVALUE, and an option
+/// not supported yet skipped with a note.
+#[test]
+fn logistic_command() {
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let src = "READ {logistic_data.csv}\nLOGISTIC Y = GROUP (DOSE) SMOKER*GROUP PVALUE=90%\nLOGISTIC Y = DOSE WEIGHTVAR=DOSE\n";
+    let program = epi_analysis::program::parse(src).unwrap();
+    let mut s = epi_analysis::program::Session::new(dir);
+    s.run(&program).unwrap();
+    for want in ["GROUP (town/city)", "DOSE (9/1)", "SMOKER (Yes/No) * GROUP (rural/city)", "90% C.I.", "LOGISTIC with WEIGHTVAR"] {
+        assert!(s.output.contains(want), "missing {want:?} in\n{}", s.output);
+    }
+}

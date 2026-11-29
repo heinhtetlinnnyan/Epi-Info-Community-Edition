@@ -30,7 +30,7 @@ pub struct LexError {
     pub message: String,
 }
 
-const OPS: [&str; 15] = ["<>", "<=", ">=", "=", "<", ">", "+", "-", "*", "/", "^", "&", ",", ":", ";"];
+const OPS: [&str; 16] = ["<>", "<=", ">=", "=", "<", ">", "+", "-", "*", "/", "^", "&", ",", ":", ";", "%"];
 
 pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
     let chars: Vec<char> = src.chars().collect();
