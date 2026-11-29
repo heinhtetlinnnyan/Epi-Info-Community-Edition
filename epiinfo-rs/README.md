@@ -29,6 +29,15 @@ bottom of its menu (remembered between launches):
 
 ![StatCalc in light mode](docs/statcalc-light.png)
 
+Typography: Poppins SemiBold for headings, Lato for text and numbers (its
+digits are fixed-width, so columns line up), both bundled under the SIL Open
+Font License (`apps/statcalc/assets/fonts`). Other scripts — Burmese, Thai,
+CJK, Arabic — are drawn with the system's fonts through eframe's automatic
+fallback and shaped by harfrust, so stacked Burmese characters render
+correctly (`--font-sample` shows a check screen):
+
+![Font check](docs/statcalc-fonts.png)
+
 ## Build and test
 
 The GUI uses egui 0.37 (the same as RustGIS), which needs Rust 1.95 or newer.

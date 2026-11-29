@@ -6,6 +6,7 @@
 mod binomial;
 mod case_control;
 mod cohort;
+mod fonts;
 mod poisson;
 mod matched_pair;
 mod population_survey;
@@ -76,6 +77,8 @@ struct StatCalcApp {
     binomial: binomial::BinomialPanel,
     matched_pair: matched_pair::MatchedPairPanel,
     shot: Option<Screenshot>,
+    /// `--font-sample`: show the typography check instead of a calculator.
+    font_sample: bool,
 }
 
 /// `--screenshot out.png`: fill the example, save the window as PNG, quit.
@@ -99,6 +102,7 @@ impl StatCalcApp {
             poisson: Default::default(),
             binomial: Default::default(),
             matched_pair: Default::default(),
+            font_sample: false,
             shot: shot.map(|path| Screenshot {
                 path,
                 frames: 0,
@@ -177,6 +181,10 @@ impl eframe::App for StatCalcApp {
         });
 
         egui::CentralPanel::default().show(ui, |ui| {
+            if self.font_sample {
+                fonts::sample(ui);
+                return;
+            }
             egui::ScrollArea::vertical().show(ui, |ui| match self.current {
                 Calculator::TwoByTwo => self.two_by_two.ui(ui),
                 Calculator::PopulationSurvey => self.population_survey.ui(ui),
@@ -197,11 +205,13 @@ fn main() -> eframe::Result {
     let mut start = None;
     let mut strata_example = false;
     let mut theme = None;
+    let mut font_sample = false;
     while let Some(a) = args.next() {
         match a.as_str() {
             "--screenshot" => shot = args.next().map(PathBuf::from),
             // Fill the stratified example on the Tables screen (for screenshots).
             "--strata-example" => strata_example = true,
+            "--font-sample" => font_sample = true,
             // --theme light|dark: force a theme (for screenshots).
             "--theme" => {
                 theme = match args.next().as_deref() {
@@ -223,14 +233,17 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("StatCalc — Epi Info (Rust)")
-            .with_inner_size([980.0, 720.0])
-            .with_min_inner_size([720.0, 520.0]),
+            .with_inner_size([1100.0, 800.0])
+            .with_min_inner_size([820.0, 580.0]),
+        // Screenshot runs use the default size and leave the saved one alone.
+        persist_window: shot.is_none(),
         ..Default::default()
     };
     eframe::run_native(
         "StatCalc",
         options,
         Box::new(move |cc| {
+            fonts::install(&cc.egui_ctx);
             if let Some(t) = theme {
                 cc.egui_ctx.set_theme(t);
             }
@@ -238,6 +251,7 @@ fn main() -> eframe::Result {
             if strata_example {
                 app.two_by_two.fill_strata_example();
             }
+            app.font_sample = font_sample;
             Ok(Box::new(app))
         }),
     )
