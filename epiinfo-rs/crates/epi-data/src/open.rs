@@ -10,6 +10,9 @@ use crate::{csv_reader, excel, sqlite, DataError, Dataset};
 use std::path::Path;
 
 pub fn open(path: &Path, what: Option<&str>) -> Result<Dataset, DataError> {
+    if !path.exists() {
+        return Err(DataError::Format(format!("there is no file at \"{}\"", path.display())));
+    }
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     match ext.as_str() {
         "csv" | "txt" => csv_reader::read_csv_path(path),
@@ -60,9 +63,30 @@ fn pick(
     }
 }
 
+/// A file name as a person types or pastes it, made usable: surrounding
+/// quotes and a `file://` prefix removed, `~` for the home folder, Windows
+/// `\` separators turned round, and a relative name taken from `base`.
+pub fn resolve(base: &Path, written: &str) -> std::path::PathBuf {
+    let mut s = written.trim().trim_matches(|c| c == '"' || c == '\'').trim().to_string();
+    if let Some(rest) = s.strip_prefix("file://") {
+        s = rest.to_string();
+    }
+    let s = s.replace('\\', "/");
+    let expanded = match (s.strip_prefix('~'), std::env::var_os("HOME")) {
+        (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with('/') => {
+            std::path::PathBuf::from(home).join(rest.trim_start_matches('/'))
+        }
+        _ => std::path::PathBuf::from(&s),
+    };
+    if expanded.is_absolute() { expanded } else { base.join(expanded) }
+}
+
 /// What a file offers to READ: its Epi Info forms, then raw tables (projects),
 /// or its sheets (spreadsheets); empty for a CSV (nothing to choose).
 pub fn parts(path: &Path) -> Result<Vec<String>, DataError> {
+    if !path.exists() {
+        return Err(DataError::Format(format!("there is no file at \"{}\"", path.display())));
+    }
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     match ext.as_str() {
         "csv" | "txt" => Ok(Vec::new()),

@@ -57,3 +57,22 @@ fn date_times_are_detected_and_subtract() {
     assert_eq!(h, ColumnData::Number(vec![Some(6.0), None]));
     assert!(d.column("Day").unwrap().data.hours_until(&d.column("Onset").unwrap().data).is_some());
 }
+
+/// File names as people paste them: quotes, file://, ~, relative.
+#[test]
+fn resolve_written_paths() {
+    use std::path::{Path, PathBuf};
+    let base = Path::new("/work/project");
+    assert_eq!(epi_data::resolve(base, "data.csv"), PathBuf::from("/work/project/data.csv"));
+    assert_eq!(epi_data::resolve(base, " \"/data/a b.csv\" "), PathBuf::from("/data/a b.csv"));
+    assert_eq!(epi_data::resolve(base, "file:///data/x.mdb"), PathBuf::from("/data/x.mdb"));
+    assert_eq!(epi_data::resolve(base, "sub\\x.csv"), PathBuf::from("/work/project/sub/x.csv"));
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+    assert_eq!(epi_data::resolve(base, "~/x.csv"), home.join("x.csv"));
+}
+
+#[test]
+fn missing_file_names_the_path() {
+    let e = epi_data::open(std::path::Path::new("/no/such/place/data.csv"), None).unwrap_err().to_string();
+    assert!(e.contains("there is no file at \"/no/such/place/data.csv\""), "{e}");
+}

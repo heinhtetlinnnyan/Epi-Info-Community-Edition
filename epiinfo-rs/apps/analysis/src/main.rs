@@ -284,7 +284,7 @@ impl App {
                 // a READ makes the variables known to the next dialogs at once
                 if let Dialog::Read(r) = &d {
                     let what = (!r.part.is_empty()).then_some(r.part.as_str());
-                    match epi_data::open(std::path::Path::new(r.path.trim()), what) {
+                    match epi_data::open(&epi_data::resolve(&self.base_dir(), &r.path), what) {
                         Ok(data) => {
                             self.vars = vars_of(&data);
                             self.status = format!("{}: {} records, {} variables", r.path.trim(), data.rows(), data.columns.len());

@@ -301,7 +301,8 @@ impl Dialog {
                 ui.horizontal(|ui| {
                     ui.add(egui::TextEdit::singleline(&mut d.path).hint_text(".csv  .xlsx  .db  .mdb").desired_width(320.0));
                     if ui.button("Look inside").on_hover_text("List the forms, tables or sheets").clicked() {
-                        match epi_data::parts(std::path::Path::new(d.path.trim())) {
+                        let here = std::env::current_dir().unwrap_or_default();
+                        match epi_data::parts(&epi_data::resolve(&here, &d.path)) {
                             Ok(p) => {
                                 d.note = if p.is_empty() { "Nothing to choose: the file is one table.".into() } else { format!("{} found", p.len()) };
                                 d.parts = p;

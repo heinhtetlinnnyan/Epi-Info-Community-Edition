@@ -109,7 +109,7 @@ impl Session {
         let fail = |message: String| RunError { line, message };
         match &s.stmt {
             Stmt::Read { path, what, .. } => {
-                let p = self.base_dir.join(path.replace('\\', "/"));
+                let p = epi_data::resolve(&self.base_dir, path);
                 let d = epi_data::open(&p, what.as_deref()).map_err(|e| fail(e.to_string()))?;
                 self.say(format!("\n  READ {}{}: {} records, {} variables\n", path, what.as_ref().map(|w| format!(":{w}")).unwrap_or_default(), d.rows(), d.columns.len()));
                 self.data = Some(d);
