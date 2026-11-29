@@ -16,7 +16,7 @@ replaces, and the tests check the Rust results against CDC's own code.
 | `apps/epi-cli` – `epi tables a b c d` | StatCalc "Tables 2x2" | done |
 | `apps/statcalc` – StatCalc (egui), **all 8 calculators**: population survey, cohort, unmatched case-control, chi square for trend, Tables (2 x 2), Poisson, binomial, matched pair | `StatCalc/`, `EpiDashboard/StatCalc/*`, `Strat2X2.vb`, `Epi.Statistics/pmccTable.cs` | done |
 | `epi-stats::stratified` – 2 x 2 x N: crude, Mantel–Haenszel OR (RGB limits) and RR (Greenland–Robins), MH chi-square, exact adjusted OR; on StatCalc's Tables screen | `Strat2X2.vb`, `EpiDashboard/StatCalc/TwoByTwo.xaml.cs` | done |
-| MxN tables | `Epi.Statistics/SingleMxN.cs` | next |
+| `epi-stats::mxn` – M x N tables: Pearson chi-square, Fisher's exact (network algorithm, memory-capped) | `Epi.Statistics/SingleMxN.cs` | done (no screen yet: it belongs to Analysis) |
 | Analysis: data with `polars`; FREQ, MEANS, TABLES, regression, survival | `Epi.Windows.Analysis`, `StatisticsRepository/*` | planned |
 | Projects and data entry: SQLite by default, PostgreSQL for shared use, `.mdb` import | `Epi.Windows.MakeView`, `Epi.Windows.Enter`, `Epi.Data.*` | planned |
 | Maps: through [RustGIS](https://github.com/opengeos/RustGIS) (egui, Apache-2.0) instead of the discontinued ESRI WPF client | `Epi.Windows.Mapping` | planned |
@@ -82,6 +82,15 @@ Known differences from Epi Info, all deliberate:
   uncorrected one. The exact adjusted odds ratio and limits are solved to full
   precision in log space (CDC: root-finder to 1e-5 on raw products; R's
   `mantelhaen.test(exact = TRUE)` drifts up to 0.3% on large limits).
+- **Fisher's exact test for M x N tables is wrong in Epi Info for some
+  tables.** CDC's C# translation of the FEXACT algorithm gave a different
+  p-value from R's `fisher.test` (the same algorithm in its original form) on
+  22 of 161 test tables, by up to 0.045 and in both directions (e.g.
+  [[5,2,1],[1,4,6],[2,2,3]]: CDC 0.17403, R and Rust 0.17696, also confirmed
+  by enumerating every table). Rust matches R on all 143 tables R computed.
+  Rust gives up on large 4 x 4 and 5 x 5 tables (10 of 153) after a few
+  seconds and about 200 MB, as Epi Info's "Could not compute Fisher's Exact";
+  making those faster is a later step.
 - **Confidence levels other than 90/95/99%.** CDC's fallback `ZFROMP(P)` returns
   a negative one-sided z. Rust uses the correct two-sided z. 90/95/99% keep
   CDC's rounded 1.64/1.96/2.58 so results match exactly.

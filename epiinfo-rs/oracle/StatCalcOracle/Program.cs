@@ -15,6 +15,8 @@
 //   dotnet run -- poisson   < "observed,expected"
 //   dotnet run -- binomial  < "total,numerator,expectedPercent"
 //   dotnet run -- matched   < "X,Y"  (X = case exposed & control not, Y = the reverse)
+//   dotnet run -- mxn       < "row;row;..." each row "n n n" (SingleMxN.CalcChiSq / CalcFisher,
+//       non-classic layout as the Dashboard crosstab; df and p as Analysis TABLES)
 //   dotnet run -- strata    < "a b c d;a b c d;..."  (summary of StatCalc's 2 x 2 x N,
 //       same calls and zero-cell branches as EpiDashboard/StatCalc/TwoByTwo.xaml.cs)
 using System.Globalization;
@@ -28,9 +30,10 @@ var header = mode switch
     "trend" => "rows|chi|p|oddsRatios",
     "poisson" => "observed,expected,lt,le,eq,ge,gt",
     "binomial" => "n,x,pct,lt,le,eq,ge,gt,p2,lcl,ucl",
+    "mxn" => "rows|chi|flag|df|p|fisherP",
     "strata" => "rows|mhOR|mhORlo|mhORhi|mhRR|mhRRlo|mhRRhi|cmle|exactLo|exactHi|chiUnc|pUnc|chiCor|pCor",
     "matched" => "X,Y,or,orLower,orUpper,fisherLower,fisherUpper,mcnUnc,mcnUncP,mcnCor,mcnCorP,fisherP,fisher2P",
-    _ => throw new ArgumentException("mode must be popsurvey, cohort, trend, poisson, binomial, matched or strata"),
+    _ => throw new ArgumentException("mode must be popsurvey, cohort, trend, poisson, binomial, matched, strata or mxn"),
 };
 Console.WriteLine(header);
 string line;
@@ -38,6 +41,27 @@ while ((line = Console.ReadLine()) != null)
 {
     line = line.Trim();
     if (line.Length == 0 || line.StartsWith("#")) continue;
+    if (mode == "mxn")
+    {
+        var t = line.Split(';').Select(r => r.Trim().Split(' ').Select(v => int.Parse(v)).ToArray()).ToArray();
+        var dt = new System.Data.DataTable();
+        dt.Columns.Add("Label");
+        for (int j = 0; j < t[0].Length; j++) dt.Columns.Add("C" + j, typeof(double));
+        for (int i = 0; i < t.Length; i++)
+        {
+            var dr = dt.NewRow(); dr[0] = "R" + i;
+            for (int j = 0; j < t[i].Length; j++) dr[j + 1] = (double)t[i][j];
+            dt.Rows.Add(dr);
+        }
+        var rowsArr = dt.Select();
+        double[] chi = Epi.Statistics.SingleMxN.CalcChiSq(rowsArr, false);
+        double df = (t.Length - 1) * (t[0].Length - 1);
+        double pchi = Epi.Statistics.SharedResources.PValFromChiSq(chi[0], df);
+        double fp = double.NaN;
+        try { fp = Epi.Statistics.SingleMxN.CalcFisher(rowsArr, false); } catch { }
+        Console.WriteLine($"{line}|{string.Join("|", new[] { chi[0], chi[1], df, pchi, fp }.Select(v => v.ToString("R", CultureInfo.InvariantCulture)))}");
+        continue;
+    }
     if (mode == "strata")
     {
         var t = line.Split(';').Select(r => r.Trim().Split(' ').Select(v => double.Parse(v, CultureInfo.InvariantCulture)).ToArray()).ToArray();

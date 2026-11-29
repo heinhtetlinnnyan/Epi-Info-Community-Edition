@@ -7,8 +7,10 @@
     <ImplicitUsings>disable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
-    <!-- Only the self-contained files (SharedResources, pmccTable); the rest of Epi.Statistics needs R.NET and Epi.Core. -->
+    <!-- Only the self-contained files (SharedResources, pmccTable, SingleMxN); the rest of Epi.Statistics needs R.NET and Epi.Core. -->
     <Compile Include="../../../Epi.Statistics/SharedResources.cs" Link="SharedResources.cs" />
     <Compile Include="../../../Epi.Statistics/pmccTable.cs" Link="pmccTable.cs" />
+    <Compile Include="../../../Epi.Statistics/SingleMxN.cs" Link="SingleMxN.cs" />
+    <Compile Include="RDotNetShim.cs" />
   </ItemGroup>
 </Project>

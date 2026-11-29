@@ -7,6 +7,7 @@ pub mod binomial;
 pub mod dist;
 pub mod exact;
 pub mod matched;
+pub mod mxn;
 pub mod poisson;
 pub mod sample_size;
 pub mod stratified;
