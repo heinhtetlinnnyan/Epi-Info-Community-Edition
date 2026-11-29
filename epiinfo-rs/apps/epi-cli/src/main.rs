@@ -10,6 +10,7 @@ use std::process::ExitCode;
 const USAGE: &str = "usage: epi tables <a> <b> <c> <d> [--conf 0.95]
        epi tables <file> [--form NAME] [--strata VAR] EXPOSURE OUTCOME
        epi freq <file> [--form NAME] [--missing] [--codes] VARIABLE...
+       epi run <program.pgm>   (Epi Info Analysis commands)
        epi means <file> [--form NAME] VARIABLE [BY]
        epi means <file> [--form NAME] --hours FROM TO [BY]   (hours between two date-times)
 
@@ -27,6 +28,7 @@ fn main() -> ExitCode {
         Some("tables") => tables(&args[1..]),
         Some("freq") => freq_cmd(&args[1..]),
         Some("means") => means_cmd(&args[1..]),
+        Some("run") => run_cmd(&args[1..]),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
@@ -236,4 +238,40 @@ fn means_cmd(args: &[String]) -> ExitCode {
     };
     print!("{}", report::means(&m));
     ExitCode::SUCCESS
+}
+
+fn run_cmd(args: &[String]) -> ExitCode {
+    let [path] = args else {
+        eprintln!("usage: epi run <program.pgm>");
+        return ExitCode::from(2);
+    };
+    let path = std::path::Path::new(path);
+    let src = match std::fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("{}: {e}", path.display());
+            return ExitCode::from(1);
+        }
+    };
+    let program = match epi_analysis::program::parse(&src) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("{}: {e}", path.display());
+            return ExitCode::from(1);
+        }
+    };
+    let dir = path.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+    let mut session = epi_analysis::program::Session::new(dir);
+    let result = session.run(&program);
+    print!("{}", session.output);
+    match result {
+        Ok(()) => {
+            println!();
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("\n{}: {e}", path.display());
+            ExitCode::from(1)
+        }
+    }
 }

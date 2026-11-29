@@ -123,3 +123,40 @@ fn oswego_incubation_hours() {
     assert_eq!((s.obs, s.min, s.median, s.max), (22.0, 3.0, 4.0, 7.0));
     assert!((s.mean - 4.2955).abs() < 1e-4);
 }
+
+/// The Oswego analysis as an Epi Info program: incubation via ASSIGN HOURS(),
+/// SELECT the ill, MEANS; TABLES; RECODE age bands.
+#[test]
+fn oswego_program() {
+    use epi_analysis::program::{parse, Session};
+    let Some(dir) = std::env::var_os("EPI_SAMPLES").map(PathBuf::from) else { return };
+    if !epi_data::mdb::mdbtools_available() {
+        return;
+    }
+    let program = parse(r#"
+* Oswego church supper, April 1940
+READ {Sample.mdb}:Oswego
+DEFINE Incubation NUMERIC
+ASSIGN Incubation = HOURS(TIMESUPPER, DATEONSET)
+RECODE AGE TO AgeGroup
+    LOVALUE - 19 = "0-19"
+    20 - 39 = "20-39"
+    40 - HIVALUE = "40+"
+END
+TABLES VANILLA ILL
+SELECT ILL = (+)
+MEANS Incubation
+FREQ AgeGroup
+"#)
+    .unwrap();
+    let mut s = Session::new(dir.join("Sample"));
+    s.run(&program).unwrap_or_else(|e| panic!("{e}\n{}", s.output));
+    let out = &s.output;
+    assert!(out.contains("READ Sample.mdb:Oswego: 75 records"));
+    assert!(out.contains("SELECT: 46 of 75 records"));
+    // TABLES before SELECT: the full case-study table
+    assert!(out.contains("Risk ratio (RR)                     5.5741"), "{out}");
+    // MEANS Incubation among the ill: 22 with both times, median 4
+    let row = out.lines().skip_while(|l| !l.contains("Minimum")).nth(1).unwrap();
+    assert_eq!(row.split_whitespace().collect::<Vec<_>>(), ["3", "3", "4", "6", "7", "3"]);
+}

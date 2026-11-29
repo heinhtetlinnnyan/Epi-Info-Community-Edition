@@ -1,0 +1,687 @@
+//! Run Analysis programs on a dataset.
+//!
+//! Semantics follow Epi Info: arithmetic with a missing value is missing; a
+//! comparison with a missing value is false, except `x = (.)` / `x <> (.)`;
+//! text comparisons ignore case; SELECT narrows the current selection and
+//! SELECT alone cancels it; ASSIGN and RECODE change only selected records
+//! (and, inside IF, only the records of that branch). One leniency: ASSIGN to
+//! a variable that was never DEFINEd creates it (Epi Info stops instead).
+
+use super::parser::{BinOp, Expr, Located, RecodeFrom, Stmt};
+use crate::report;
+use crate::{crosstab, crosstab_strata, freq, means, FreqOptions};
+use epi_data::{Column, ColumnData, Dataset, Date, DateTime};
+use std::path::PathBuf;
+
+/// A value during evaluation.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Val {
+    Missing,
+    Num(f64),
+    Text(String),
+    Bool(bool),
+    Date(Date),
+    DateTime(DateTime),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunError {
+    pub line: usize,
+    pub message: String,
+}
+
+impl std::fmt::Display for RunError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "line {}: {}", self.line, self.message)
+    }
+}
+
+/// The state of an Analysis session.
+#[derive(Debug, Default)]
+pub struct Session {
+    /// Folder that relative READ paths start from (the program's folder).
+    pub base_dir: PathBuf,
+    pub data: Option<Dataset>,
+    /// Selected records; `None` = all.
+    pub selected: Option<Vec<bool>>,
+    /// Record order after SORT; `None` = as read.
+    pub order: Option<Vec<usize>>,
+    /// Kinds declared with DEFINE but not yet assigned.
+    defined: Vec<(String, Option<String>)>,
+    /// Text output so far.
+    pub output: String,
+}
+
+impl Session {
+    pub fn new(base_dir: impl Into<PathBuf>) -> Session {
+        Session { base_dir: base_dir.into(), ..Default::default() }
+    }
+
+    /// Run statements; stops at the first error.
+    pub fn run(&mut self, program: &[Located]) -> Result<(), RunError> {
+        for s in program {
+            let all = self.selection();
+            self.exec(s, &all)?;
+        }
+        Ok(())
+    }
+
+    fn data(&self, line: usize) -> Result<&Dataset, RunError> {
+        self.data.as_ref().ok_or(RunError { line, message: "no data: use READ first".into() })
+    }
+
+    fn rows(&self) -> usize {
+        self.data.as_ref().map_or(0, Dataset::rows)
+    }
+
+    /// The current selection as a mask.
+    fn selection(&self) -> Vec<bool> {
+        self.selected.clone().unwrap_or_else(|| vec![true; self.rows()])
+    }
+
+    /// Selected records in output order, as a dataset of their own.
+    fn current(&self, line: usize) -> Result<Dataset, RunError> {
+        let d = self.data(line)?;
+        let sel = self.selection();
+        let order: Vec<usize> = match &self.order {
+            Some(o) => o.clone(),
+            None => (0..d.rows()).collect(),
+        };
+        let rows: Vec<usize> = order.into_iter().filter(|&i| sel[i]).collect();
+        Ok(subset(d, &rows))
+    }
+
+    fn say(&mut self, text: impl AsRef<str>) {
+        self.output.push_str(text.as_ref());
+    }
+
+    fn exec(&mut self, s: &Located, mask: &[bool]) -> Result<(), RunError> {
+        let line = s.line;
+        let fail = |message: String| RunError { line, message };
+        match &s.stmt {
+            Stmt::Read { path, what, .. } => {
+                let p = self.base_dir.join(path.replace('\\', "/"));
+                let d = epi_data::open(&p, what.as_deref()).map_err(|e| fail(e.to_string()))?;
+                self.say(format!("\n  READ {}{}: {} records, {} variables\n", path, what.as_ref().map(|w| format!(":{w}")).unwrap_or_default(), d.rows(), d.columns.len()));
+                self.data = Some(d);
+                self.selected = None;
+                self.order = None;
+                self.defined.clear();
+            }
+            Stmt::Select(None) => {
+                self.selected = None;
+                self.say(format!("\n  SELECT cancelled: {} records\n", self.rows()));
+            }
+            Stmt::Select(Some(e)) => {
+                let d = self.data(line)?;
+                let mut sel = self.selection();
+                for (i, keep) in sel.iter_mut().enumerate() {
+                    if *keep {
+                        *keep = truthy(&eval(e, d, i).map_err(|m| fail(m))?);
+                    }
+                }
+                let n = sel.iter().filter(|x| **x).count();
+                self.selected = Some(sel);
+                self.say(format!("\n  SELECT: {n} of {} records\n", self.rows()));
+            }
+            Stmt::Define { name, kind } => {
+                self.data(line)?;
+                if self.data.as_ref().is_some_and(|d| d.column(name).is_some()) {
+                    return Err(fail(format!("\"{name}\" already exists")));
+                }
+                self.defined.retain(|(n, _)| !n.eq_ignore_ascii_case(name));
+                self.defined.push((name.clone(), kind.clone()));
+                // an empty column of the declared kind
+                let n = self.rows();
+                let data = empty_column(kind.as_deref(), n);
+                self.data.as_mut().expect("checked").set_column(Column::new(name.clone(), data));
+            }
+            Stmt::Assign { name, expr } => {
+                let d = self.data(line)?;
+                let sel = self.selection();
+                let mut vals: Vec<Option<Val>> = vec![None; d.rows()];
+                for i in 0..d.rows() {
+                    if sel[i] && mask[i] {
+                        vals[i] = Some(eval(expr, d, i).map_err(|m| fail(m))?);
+                    }
+                }
+                self.store(name, vals).map_err(|m| fail(m))?;
+            }
+            Stmt::If { cond, then, otherwise } => {
+                let d = self.data(line)?;
+                let mut t_mask = vec![false; d.rows()];
+                let mut f_mask = vec![false; d.rows()];
+                for i in 0..d.rows() {
+                    if mask[i] {
+                        if truthy(&eval(cond, d, i).map_err(|m| fail(m))?) {
+                            t_mask[i] = true;
+                        } else {
+                            f_mask[i] = true;
+                        }
+                    }
+                }
+                for (block, m) in [(then, &t_mask), (otherwise, &f_mask)] {
+                    for st in block {
+                        if !matches!(st.stmt, Stmt::Assign { .. } | Stmt::If { .. } | Stmt::Recode { .. } | Stmt::Define { .. }) {
+                            return Err(RunError { line: st.line, message: "only ASSIGN, RECODE, DEFINE and IF can go inside IF".into() });
+                        }
+                        self.exec(st, m)?;
+                    }
+                }
+            }
+            Stmt::Recode { from, to, rules } => {
+                let d = self.data(line)?;
+                let col = d.column(from).ok_or_else(|| fail(format!("there is no variable called \"{from}\"")))?;
+                let sel = self.selection();
+                let same = from.eq_ignore_ascii_case(to);
+                let mut vals: Vec<Option<Val>> = vec![None; d.rows()];
+                for i in 0..d.rows() {
+                    if !(sel[i] && mask[i]) {
+                        continue;
+                    }
+                    let v = value_of(&col.data, i);
+                    let mut out = None;
+                    for (lhs, rhs) in rules {
+                        let hit = match lhs {
+                            RecodeFrom::Else => !matches!(v, Val::Missing),
+                            RecodeFrom::Value(e) => equal(&v, &eval(e, d, i).map_err(|m| fail(m))?).unwrap_or(false),
+                            RecodeFrom::Range(lo, hi) => {
+                                let ge = match lo { Some(e) => compare(&v, &eval(e, d, i).map_err(|m| fail(m))?).is_some_and(|o| o.is_ge()), None => !matches!(v, Val::Missing) };
+                                let le = match hi { Some(e) => compare(&v, &eval(e, d, i).map_err(|m| fail(m))?).is_some_and(|o| o.is_le()), None => !matches!(v, Val::Missing) };
+                                ge && le
+                            }
+                        };
+                        if hit {
+                            out = Some(eval(rhs, d, i).map_err(|m| fail(m))?);
+                            break;
+                        }
+                    }
+                    // Unmatched values stay as they were when recoding in place.
+                    vals[i] = Some(out.unwrap_or(if same { v } else { Val::Missing }));
+                }
+                self.store(to, vals).map_err(|m| fail(m))?;
+            }
+            Stmt::Freq { vars, strata } => {
+                let cur = self.current(line)?;
+                let names: Vec<String> = if vars.is_empty() || vars.iter().any(|v| v == "*") {
+                    cur.names().iter().map(|s| s.to_string()).collect()
+                } else {
+                    vars.clone()
+                };
+                let groups = strata_groups(&cur, strata.as_deref()).map_err(|m| fail(m))?;
+                for (label, part) in groups {
+                    if let Some(l) = label {
+                        self.say(format!("\n  {} = {}\n", strata.as_deref().unwrap_or(""), l));
+                    }
+                    for v in &names {
+                        let t = freq(&part, v, &FreqOptions::default()).map_err(|e| fail(e.to_string()))?;
+                        self.say(report::freq(&t));
+                    }
+                }
+            }
+            Stmt::Tables { exposure, outcome, strata } => {
+                let cur = self.current(line)?;
+                match strata {
+                    Some(sv) => {
+                        let st = crosstab_strata(&cur, exposure, outcome, sv).map_err(|e| fail(e.to_string()))?;
+                        self.say(report::strata(&st));
+                    }
+                    None => {
+                        let t = crosstab(&cur, exposure, outcome, None).map_err(|e| fail(e.to_string()))?;
+                        self.say(report::crosstab(&t));
+                    }
+                }
+            }
+            Stmt::Means { var, by } => {
+                let cur = self.current(line)?;
+                let m = means(&cur, var, by.as_deref()).map_err(|e| fail(e.to_string()))?;
+                self.say(report::means(&m));
+            }
+            Stmt::List { vars } => {
+                let cur = self.current(line)?;
+                let cols: Vec<&Column> = if vars.is_empty() {
+                    cur.columns.iter().collect()
+                } else {
+                    vars.iter()
+                        .map(|v| cur.column(v).ok_or_else(|| fail(format!("there is no variable called \"{v}\""))))
+                        .collect::<Result<_, _>>()?
+                };
+                let text: Vec<Vec<String>> = (0..cur.rows())
+                    .map(|i| cols.iter().map(|c| c.label(i).unwrap_or_else(|| "(.)".into())).collect())
+                    .collect();
+                let w: Vec<usize> = cols
+                    .iter()
+                    .enumerate()
+                    .map(|(j, c)| text.iter().map(|r| r[j].chars().count()).max().unwrap_or(0).max(c.name.chars().count()))
+                    .collect();
+                let mut out = String::from("\n  ");
+                for (c, w) in cols.iter().zip(&w) {
+                    out += &format!("{:<w$}  ", c.name);
+                }
+                out = out.trim_end().to_string() + "\n";
+                for r in &text {
+                    out += "  ";
+                    for (v, w) in r.iter().zip(&w) {
+                        out += &format!("{v:<w$}  ");
+                    }
+                    out = out.trim_end().to_string() + "\n";
+                }
+                self.say(out);
+            }
+            Stmt::Sort { keys } => {
+                let d = self.data(line)?;
+                let cols: Vec<(&Column, bool)> = keys
+                    .iter()
+                    .map(|(k, desc)| d.column(k).map(|c| (c, *desc)).ok_or_else(|| fail(format!("there is no variable called \"{k}\""))))
+                    .collect::<Result<_, _>>()?;
+                let mut order: Vec<usize> = (0..d.rows()).collect();
+                order.sort_by(|&a, &b| {
+                    for (c, desc) in &cols {
+                        let o = order_key(&c.data, a, b);
+                        let o = if *desc { o.reverse() } else { o };
+                        if o.is_ne() {
+                            return o;
+                        }
+                    }
+                    std::cmp::Ordering::Equal
+                });
+                self.order = Some(order);
+            }
+            Stmt::Typeout(t) => self.say(format!("\n  {t}\n")),
+            Stmt::Unsupported { command, .. } => {
+                self.say(format!("\n  ({command} is not supported yet; skipped)\n"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Write values into variable `name` (creating it if needed). `None`
+    /// entries keep the current value.
+    fn store(&mut self, name: &str, vals: Vec<Option<Val>>) -> Result<(), String> {
+        let d = self.data.as_mut().expect("checked by caller");
+        let existing = d.column(name).cloned();
+        let declared = self.defined.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).and_then(|(_, k)| k.clone());
+        let n = d.rows();
+        let current = |i: usize| existing.as_ref().map_or(Val::Missing, |c| value_of(&c.data, i));
+        let merged: Vec<Val> = vals.into_iter().enumerate().map(|(i, v)| v.unwrap_or_else(|| current(i))).collect();
+        // The column's kind: as declared, else as it was, else from the values.
+        let kind = match (&existing, declared.as_deref()) {
+            (_, Some(k)) if kind_from_define(k).is_some() => kind_from_define(k).unwrap(),
+            (Some(c), _) if !matches!(c.data, ColumnData::Text(_)) || merged.iter().all(|v| matches!(v, Val::Missing | Val::Text(_))) => c.data.kind(),
+            _ => merged.iter().find(|v| !matches!(v, Val::Missing)).map_or(epi_data::Kind::Text, val_kind),
+        };
+        let data = build(kind, &merged).map_err(|e| format!("\"{name}\": {e}"))?;
+        let labels = existing.and_then(|c| c.labels);
+        d.set_column(Column { name: name.to_string(), data, labels });
+        debug_assert_eq!(d.column(name).unwrap().data.len(), n);
+        Ok(())
+    }
+}
+
+fn subset(d: &Dataset, rows: &[usize]) -> Dataset {
+    fn pick<T: Clone>(v: &[T], rows: &[usize]) -> Vec<T> {
+        rows.iter().map(|&i| v[i].clone()).collect()
+    }
+    Dataset {
+        columns: d
+            .columns
+            .iter()
+            .map(|c| Column {
+                name: c.name.clone(),
+                labels: c.labels.clone(),
+                data: match &c.data {
+                    ColumnData::Number(v) => ColumnData::Number(pick(v, rows)),
+                    ColumnData::Text(v) => ColumnData::Text(pick(v, rows)),
+                    ColumnData::YesNo(v) => ColumnData::YesNo(pick(v, rows)),
+                    ColumnData::Date(v) => ColumnData::Date(pick(v, rows)),
+                    ColumnData::DateTime(v) => ColumnData::DateTime(pick(v, rows)),
+                },
+            })
+            .collect(),
+    }
+}
+
+/// (stratum label, records) for FREQ ... STRATAVAR=.
+fn strata_groups(d: &Dataset, strata: Option<&str>) -> Result<Vec<(Option<String>, Dataset)>, String> {
+    let Some(sv) = strata else { return Ok(vec![(None, d.clone())]) };
+    let col = d.column(sv).ok_or_else(|| format!("there is no variable called \"{sv}\""))?;
+    let t = freq(d, sv, &FreqOptions::default()).map_err(|e| e.to_string())?;
+    Ok(t.rows
+        .iter()
+        .map(|r| {
+            let rows: Vec<usize> = (0..d.rows()).filter(|&i| col.label(i).as_deref() == Some(r.label.as_str())).collect();
+            (Some(r.label.clone()), subset(d, &rows))
+        })
+        .collect())
+}
+
+fn empty_column(kind: Option<&str>, n: usize) -> ColumnData {
+    match kind.and_then(kind_from_define) {
+        Some(epi_data::Kind::Number) => ColumnData::Number(vec![None; n]),
+        Some(epi_data::Kind::YesNo) => ColumnData::YesNo(vec![None; n]),
+        Some(epi_data::Kind::Date) => ColumnData::Date(vec![None; n]),
+        Some(epi_data::Kind::DateTime) => ColumnData::DateTime(vec![None; n]),
+        _ => ColumnData::Text(vec![None; n]),
+    }
+}
+
+/// DEFINE types (Epi Info names).
+fn kind_from_define(k: &str) -> Option<epi_data::Kind> {
+    use epi_data::Kind;
+    match k.to_ascii_uppercase().as_str() {
+        "NUMERIC" | "NUMBER" => Some(Kind::Number),
+        "TEXTINPUT" | "TEXT" | "STRING" => Some(Kind::Text),
+        "YN" | "BOOLEAN" | "YESNO" => Some(Kind::YesNo),
+        "DATEFORMAT" | "DATE" => Some(Kind::Date),
+        "DATETIMEFORMAT" | "DATETIME" | "TIMEFORMAT" => Some(Kind::DateTime),
+        _ => None,
+    }
+}
+
+fn val_kind(v: &Val) -> epi_data::Kind {
+    use epi_data::Kind;
+    match v {
+        Val::Num(_) => Kind::Number,
+        Val::Bool(_) => Kind::YesNo,
+        Val::Date(_) => Kind::Date,
+        Val::DateTime(_) => Kind::DateTime,
+        Val::Text(_) | Val::Missing => Kind::Text,
+    }
+}
+
+fn build(kind: epi_data::Kind, vals: &[Val]) -> Result<ColumnData, String> {
+    use epi_data::Kind;
+    let bad = |v: &Val| format!("cannot store {} in a {kind:?} variable", show(v));
+    Ok(match kind {
+        Kind::Number => ColumnData::Number(vals.iter().map(|v| match v {
+            Val::Missing => Ok(None),
+            Val::Num(x) => Ok(Some(*x)),
+            Val::Bool(b) => Ok(Some(if *b { 1.0 } else { 0.0 })),
+            other => Err(bad(other)),
+        }).collect::<Result<_, _>>()?),
+        Kind::YesNo => ColumnData::YesNo(vals.iter().map(|v| match v {
+            Val::Missing => Ok(None),
+            Val::Bool(b) => Ok(Some(*b)),
+            Val::Num(x) => Ok(Some(*x != 0.0)),
+            other => Err(bad(other)),
+        }).collect::<Result<_, _>>()?),
+        Kind::Date => ColumnData::Date(vals.iter().map(|v| match v {
+            Val::Missing => Ok(None),
+            Val::Date(d) => Ok(Some(*d)),
+            Val::DateTime(t) => Ok(Some(t.date())),
+            other => Err(bad(other)),
+        }).collect::<Result<_, _>>()?),
+        Kind::DateTime => ColumnData::DateTime(vals.iter().map(|v| match v {
+            Val::Missing => Ok(None),
+            Val::DateTime(t) => Ok(Some(*t)),
+            Val::Date(d) => Ok(DateTime::new(*d, 0, 0, 0)),
+            other => Err(bad(other)),
+        }).collect::<Result<_, _>>()?),
+        Kind::Text => ColumnData::Text(vals.iter().map(|v| match v {
+            Val::Missing => None,
+            other => Some(show(other)),
+        }).collect()),
+    })
+}
+
+/// How a value prints (as Epi Info: Yes/No, ISO dates).
+pub fn show(v: &Val) -> String {
+    match v {
+        Val::Missing => "(.)".into(),
+        Val::Num(x) => {
+            if x.fract() == 0.0 && x.abs() < 1e15 { format!("{}", *x as i64) } else { format!("{x}") }
+        }
+        Val::Text(s) => s.clone(),
+        Val::Bool(b) => if *b { "Yes" } else { "No" }.into(),
+        Val::Date(d) => d.to_string(),
+        Val::DateTime(t) => t.to_string(),
+    }
+}
+
+fn value_of(c: &ColumnData, i: usize) -> Val {
+    match c {
+        ColumnData::Number(v) => v[i].map_or(Val::Missing, Val::Num),
+        ColumnData::Text(v) => v[i].clone().map_or(Val::Missing, Val::Text),
+        ColumnData::YesNo(v) => v[i].map_or(Val::Missing, Val::Bool),
+        ColumnData::Date(v) => v[i].map_or(Val::Missing, Val::Date),
+        ColumnData::DateTime(v) => v[i].map_or(Val::Missing, Val::DateTime),
+    }
+}
+
+fn order_key(c: &ColumnData, a: usize, b: usize) -> std::cmp::Ordering {
+    use std::cmp::Ordering::*;
+    match (value_of(c, a), value_of(c, b)) {
+        (Val::Missing, Val::Missing) => Equal,
+        (Val::Missing, _) => Less,
+        (_, Val::Missing) => Greater,
+        (x, y) => compare(&x, &y).unwrap_or(Equal),
+    }
+}
+
+fn truthy(v: &Val) -> bool {
+    match v {
+        Val::Bool(b) => *b,
+        Val::Num(x) => *x != 0.0,
+        _ => false,
+    }
+}
+
+fn num(v: &Val) -> Option<f64> {
+    match v {
+        Val::Num(x) => Some(*x),
+        Val::Bool(b) => Some(if *b { 1.0 } else { 0.0 }),
+        _ => None,
+    }
+}
+
+fn as_datetime(v: &Val) -> Option<DateTime> {
+    match v {
+        Val::DateTime(t) => Some(*t),
+        Val::Date(d) => DateTime::new(*d, 0, 0, 0),
+        Val::Text(s) => DateTime::parse(s),
+        _ => None,
+    }
+}
+
+/// Order of two non-missing values (numbers, text ignoring case, dates).
+fn compare(a: &Val, b: &Val) -> Option<std::cmp::Ordering> {
+    match (a, b) {
+        (Val::Text(x), Val::Text(y)) => Some(x.to_lowercase().cmp(&y.to_lowercase())),
+        (Val::Date(_) | Val::DateTime(_), _) | (_, Val::Date(_) | Val::DateTime(_)) => {
+            Some(as_datetime(a)?.cmp(&as_datetime(b)?))
+        }
+        _ => num(a)?.partial_cmp(&num(b)?),
+    }
+}
+
+/// Equality; `x = (.)` asks whether x is missing.
+fn equal(a: &Val, b: &Val) -> Option<bool> {
+    match (a, b) {
+        (Val::Missing, Val::Missing) => Some(true),
+        (Val::Missing, _) | (_, Val::Missing) => Some(false),
+        (Val::Bool(x), Val::Bool(y)) => Some(x == y),
+        _ => compare(a, b).map(|o| o.is_eq()),
+    }
+}
+
+/// Evaluate an expression for record `i`.
+pub fn eval(e: &Expr, d: &Dataset, i: usize) -> Result<Val, String> {
+    Ok(match e {
+        Expr::Num(x) => Val::Num(*x),
+        Expr::Str(s) => Val::Text(s.clone()),
+        Expr::Missing => Val::Missing,
+        Expr::Yes => Val::Bool(true),
+        Expr::No => Val::Bool(false),
+        Expr::Var(name) => {
+            let c = d.column(name).ok_or_else(|| format!("there is no variable called \"{name}\""))?;
+            value_of(&c.data, i)
+        }
+        Expr::Neg(x) => match eval(x, d, i)? {
+            Val::Missing => Val::Missing,
+            v => Val::Num(-num(&v).ok_or_else(|| format!("cannot negate {}", show(&v)))?),
+        },
+        Expr::Not(x) => match eval(x, d, i)? {
+            Val::Missing => Val::Missing,
+            v => Val::Bool(!truthy(&v)),
+        },
+        Expr::Bin(op, l, r) => {
+            let (a, b) = (eval(l, d, i)?, eval(r, d, i)?);
+            binary(*op, a, b)?
+        }
+        Expr::Call(f, args) => {
+            let vals: Vec<Val> = args.iter().map(|a| eval(a, d, i)).collect::<Result<_, _>>()?;
+            call(f, &vals)?
+        }
+    })
+}
+
+fn binary(op: BinOp, a: Val, b: Val) -> Result<Val, String> {
+    use BinOp::*;
+    Ok(match op {
+        Eq => Val::Bool(equal(&a, &b).unwrap_or(false)),
+        Ne => Val::Bool(!equal(&a, &b).unwrap_or(false)),
+        Lt | Le | Gt | Ge => {
+            if matches!(a, Val::Missing) || matches!(b, Val::Missing) {
+                return Ok(Val::Bool(false));
+            }
+            let o = compare(&a, &b).ok_or_else(|| format!("cannot compare {} with {}", show(&a), show(&b)))?;
+            Val::Bool(match op {
+                Lt => o.is_lt(),
+                Le => o.is_le(),
+                Gt => o.is_gt(),
+                _ => o.is_ge(),
+            })
+        }
+        And => Val::Bool(truthy(&a) && truthy(&b)),
+        Or => Val::Bool(truthy(&a) || truthy(&b)),
+        Xor => Val::Bool(truthy(&a) != truthy(&b)),
+        Concat => {
+            if matches!(a, Val::Missing) && matches!(b, Val::Missing) {
+                Val::Missing
+            } else {
+                let s = |v: &Val| if matches!(v, Val::Missing) { String::new() } else { show(v) };
+                Val::Text(s(&a) + &s(&b))
+            }
+        }
+        _ if matches!(a, Val::Missing) || matches!(b, Val::Missing) => Val::Missing,
+        // date arithmetic: date - date = days; date ± days
+        Sub if matches!((&a, &b), (Val::Date(_) | Val::DateTime(_), Val::Date(_) | Val::DateTime(_))) => {
+            let (x, y) = (as_datetime(&a).unwrap(), as_datetime(&b).unwrap());
+            Val::Num((x.seconds - y.seconds) as f64 / 86_400.0)
+        }
+        Add | Sub if matches!(a, Val::Date(_)) && num(&b).is_some() => {
+            let Val::Date(dt) = a else { unreachable!() };
+            let k = num(&b).unwrap().round() as i32;
+            Val::Date(Date { days: dt.days + if op == Add { k } else { -k } })
+        }
+        Add | Sub if matches!(a, Val::DateTime(_)) && num(&b).is_some() => {
+            let Val::DateTime(t) = a else { unreachable!() };
+            let s = (num(&b).unwrap() * 86_400.0).round() as i64;
+            Val::DateTime(DateTime { seconds: t.seconds + if op == Add { s } else { -s } })
+        }
+        _ => {
+            let x = num(&a).ok_or_else(|| format!("{} is not a number", show(&a)))?;
+            let y = num(&b).ok_or_else(|| format!("{} is not a number", show(&b)))?;
+            let v = match op {
+                Add => x + y,
+                Sub => x - y,
+                Mul => x * y,
+                Div => x / y,
+                Pow => x.powf(y),
+                Mod => x % y,
+                _ => unreachable!(),
+            };
+            if v.is_finite() { Val::Num(v) } else { Val::Missing }
+        }
+    })
+}
+
+/// Epi Info functions.
+fn call(f: &str, a: &[Val]) -> Result<Val, String> {
+    let argc = |n: usize| if a.len() == n { Ok(()) } else { Err(format!("{f}() takes {n} value{}", if n == 1 { "" } else { "s" })) };
+    if a.iter().any(|v| matches!(v, Val::Missing)) && f != "SYSTEMDATE" {
+        return Ok(Val::Missing);
+    }
+    let n = |v: &Val| num(v).ok_or_else(|| format!("{f}(): {} is not a number", show(v)));
+    let dt = |v: &Val| as_datetime(v).ok_or_else(|| format!("{f}(): {} is not a date", show(v)));
+    Ok(match f {
+        "HOURS" | "MINUTES" | "SECONDS" | "DAYS" => {
+            argc(2)?;
+            let s = (dt(&a[1])?.seconds - dt(&a[0])?.seconds) as f64;
+            Val::Num(match f {
+                "HOURS" => s / 3600.0,
+                "MINUTES" => s / 60.0,
+                "SECONDS" => s,
+                _ => (s / 86_400.0).floor(),
+            })
+        }
+        "MONTHS" | "YEARS" => {
+            argc(2)?;
+            let (from, to) = (dt(&a[0])?, dt(&a[1])?);
+            let ((y1, m1, d1), (y2, m2, d2)) = (from.date().ymd(), to.date().ymd());
+            let mut months = (y2 - y1) * 12 + m2 as i32 - m1 as i32;
+            if d2 < d1 {
+                months -= 1; // completed months only
+            }
+            Val::Num(if f == "MONTHS" { months as f64 } else { (months.div_euclid(12)) as f64 })
+        }
+        "YEAR" | "MONTH" | "DAY" => {
+            argc(1)?;
+            let (y, m, d) = dt(&a[0])?.date().ymd();
+            Val::Num(match f { "YEAR" => y as f64, "MONTH" => m as f64, _ => d as f64 })
+        }
+        "ROUND" => {
+            argc(1)?;
+            Val::Num(n(&a[0])?.round())
+        }
+        "TRUNC" => {
+            argc(1)?;
+            Val::Num(n(&a[0])?.trunc())
+        }
+        "ABS" => {
+            argc(1)?;
+            Val::Num(n(&a[0])?.abs())
+        }
+        "EXP" => {
+            argc(1)?;
+            Val::Num(n(&a[0])?.exp())
+        }
+        "LN" | "LOG" | "SQRT" => {
+            argc(1)?;
+            let x = n(&a[0])?;
+            let v = match f { "LN" => x.ln(), "LOG" => x.log10(), _ => x.sqrt() };
+            if v.is_finite() { Val::Num(v) } else { Val::Missing }
+        }
+        "UPPERCASE" => {
+            argc(1)?;
+            Val::Text(show(&a[0]).to_uppercase())
+        }
+        "LOWERCASE" => {
+            argc(1)?;
+            Val::Text(show(&a[0]).to_lowercase())
+        }
+        "SUBSTRING" => {
+            argc(3)?;
+            let s: Vec<char> = show(&a[0]).chars().collect();
+            let start = (n(&a[1])? as usize).max(1) - 1;
+            let len = n(&a[2])?.max(0.0) as usize;
+            Val::Text(s.iter().skip(start).take(len).collect())
+        }
+        "TXTTONUM" => {
+            argc(1)?;
+            show(&a[0]).trim().parse::<f64>().map_or(Val::Missing, Val::Num)
+        }
+        "NUMTODATE" => {
+            argc(3)?;
+            Date::from_ymd(n(&a[0])? as i32, n(&a[1])? as u32, n(&a[2])? as u32).map_or(Val::Missing, Val::Date)
+        }
+        "SYSTEMDATE" => {
+            let secs = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            Val::Date(Date { days: secs.div_euclid(86_400) as i32 })
+        }
+        other => return Err(format!("{other}() is not a function this version knows")),
+    })
+}

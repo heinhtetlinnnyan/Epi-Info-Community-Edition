@@ -19,7 +19,8 @@ replaces, and the tests check the Rust results against CDC's own code.
 | `epi-stats::mxn` – M x N tables: Pearson chi-square, Fisher's exact (network algorithm, memory-capped; simulated p-value fallback) | `Epi.Statistics/SingleMxN.cs` | done (no screen yet: it belongs to Analysis) |
 | `crates/epi-data` – datasets (number, text, yes/no, date, date-time; missing values); read CSV, Excel (.xlsx, .xls, .ods), SQLite, Epi Info 7 forms and Access `.mdb` projects (via mdbtools) | `Epi.Data.*`, Analysis `READ` | done |
 | `crates/epi-analysis` – FREQ (counts, percents, exact/Wilson limits as Epi Info, value labels); TABLES (2 x 2 with full statistics, larger tables with chi-square and Fisher, strata with MH, exact and Breslow–Day/Woolf homogeneity); MEANS (descriptives, t-tests, ANOVA, Bartlett, Kruskal–Wallis); `epi freq`, `epi tables <file> [--strata VAR] EXPOSURE OUTCOME`, `epi means <file> VAR [BY]` | `Epi.Analysis.Statistics/Frequency.cs`, `freq.vb` | done |
-| Analysis: regression, survival, command language, window | `Epi.Windows.Analysis`, `Epi.Analysis.Statistics`, `Epi.Core.Interpreter` | next |
+| `epi_analysis::program` – the Analysis command language: READ, SELECT, DEFINE, ASSIGN, IF/ELSE, RECODE, FREQ, TABLES, MEANS, LIST, SORT, TYPEOUT, Epi Info functions (HOURS, DAYS, YEARS, ROUND, SUBSTRING, …); `epi run program.pgm` | `Epi.Core.Interpreter` | first set done (other commands are skipped with a note) |
+| Analysis: regression, survival, more commands (GRAPH, LOGISTIC, …), window | `Epi.Windows.Analysis`, `Epi.Analysis.Statistics`, `Epi.Core.Interpreter` | next |
 | Projects and data entry: SQLite by default, PostgreSQL for shared use, `.mdb` import | `Epi.Windows.MakeView`, `Epi.Windows.Enter`, `Epi.Data.*` | planned |
 | Maps: through [RustGIS](https://github.com/opengeos/RustGIS) (egui, Apache-2.0) instead of the discontinued ESRI WPF client | `Epi.Windows.Mapping` | planned |
 
@@ -55,6 +56,7 @@ cargo run -p epi-cli -- tables Sample.mdb --form Oswego VANILLA ILL
 cargo run -p epi-cli -- tables Sample.mdb --form Oswego --strata SEX VANILLA ILL
 cargo run -p epi-cli -- means Sample.mdb --form Oswego AGE ILL
 cargo run -p epi-cli -- means Sample.mdb --form Oswego --hours TIMESUPPER DATEONSET   # incubation
+cargo run -p epi-cli -- run oswego.pgm   # an Epi Info Analysis program
 RUSTC=rustc-1.97 cargo-1.97 run -p statcalc
 RUSTC=rustc-1.97 cargo-1.97 run -p statcalc -- --screenshot shot.png   # save the window and quit
 RUSTC=rustc-1.97 cargo-1.97 run -p statcalc -- --theme light --screenshot shot.png
@@ -131,6 +133,9 @@ Known differences from Epi Info, all deliberate:
   Satterthwaite df (CDC interpolates between whole-number df). Bartlett's
   test is infinite (p = 0) when some but not all groups have no spread, as R;
   CDC's code silently resets its sums in that case.
+- **Command language.** ASSIGN to a variable that was not DEFINEd creates it
+  (typed from its values); Epi Info stops with an error. Commands not yet
+  supported are skipped with a note instead of stopping the program.
 - **Confidence levels other than 90/95/99%.** CDC's fallback `ZFROMP(P)` returns
   a negative one-sided z. Rust uses the correct two-sided z. 90/95/99% keep
   CDC's rounded 1.64/1.96/2.58 so results match exactly.

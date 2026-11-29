@@ -1,0 +1,118 @@
+//! Whole programs run by the interpreter on a small dataset.
+
+use epi_analysis::program::{parse, Session};
+use epi_data::ColumnData;
+use std::path::PathBuf;
+
+fn setup(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("epi-prog-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("outbreak.csv"),
+        "ID,Age,Sex,Ill,Supper,Onset\n\
+         1,8,F,Yes,4/18/1940 18:00,4/18/1940 22:00\n\
+         2,35,M,Yes,4/18/1940 19:00,4/19/1940 01:00\n\
+         3,52,F,No,4/18/1940 19:00,\n\
+         4,,M,No,,\n\
+         5,70,F,Yes,4/18/1940 20:00,4/18/1940 23:30\n",
+    )
+    .unwrap();
+    dir
+}
+
+fn run(dir: &PathBuf, src: &str) -> Session {
+    let mut s = Session::new(dir);
+    s.run(&parse(src).unwrap()).unwrap_or_else(|e| panic!("{e}\n{}", s.output));
+    s
+}
+
+fn numbers(s: &Session, var: &str) -> Vec<Option<f64>> {
+    match &s.data.as_ref().unwrap().column(var).unwrap().data {
+        ColumnData::Number(v) => v.clone(),
+        other => panic!("{var} is {:?}", other.kind()),
+    }
+}
+
+fn texts(s: &Session, var: &str) -> Vec<Option<String>> {
+    let c = s.data.as_ref().unwrap().column(var).unwrap();
+    (0..c.data.len()).map(|i| c.label(i)).collect()
+}
+
+#[test]
+fn assign_if_recode_and_missing() {
+    let dir = setup("a");
+    let s = run(&dir, r#"
+READ {outbreak.csv}
+DEFINE Incubation NUMERIC
+ASSIGN Incubation = HOURS(Supper, Onset)
+IF Age < 18 THEN
+    ASSIGN Group = "Child"
+ELSE
+    ASSIGN Group = "Adult"
+END
+RECODE Age TO AgeBand
+    LOVALUE - 17 = "0-17"
+    18 - 59 = "18-59"
+    60 - HIVALUE = "60+"
+END
+ASSIGN AgeNext = Age + 1
+ASSIGN NoAge = (Age = (.))
+"#);
+    assert_eq!(numbers(&s, "Incubation"), [Some(4.0), Some(6.0), None, None, Some(3.5)]);
+    // Age missing: "Age < 18" is false, so the ELSE branch (as Epi Info).
+    assert_eq!(texts(&s, "Group"), [Some("Child".into()), Some("Adult".into()), Some("Adult".into()), Some("Adult".into()), Some("Adult".into())]);
+    assert_eq!(texts(&s, "AgeBand"), [Some("0-17".into()), Some("18-59".into()), Some("18-59".into()), None, Some("60+".into())]);
+    assert_eq!(numbers(&s, "AgeNext"), [Some(9.0), Some(36.0), Some(53.0), None, Some(71.0)]);
+    assert_eq!(texts(&s, "NoAge"), [Some("No".into()), Some("No".into()), Some("No".into()), Some("Yes".into()), Some("No".into())]);
+}
+
+#[test]
+fn select_narrows_and_assign_only_touches_selected() {
+    let dir = setup("b");
+    let s = run(&dir, r#"
+READ {outbreak.csv}
+SELECT Ill = (+)
+SELECT Sex = "f"
+ASSIGN Flag = 1
+FREQ Sex
+SELECT
+"#);
+    assert_eq!(numbers(&s, "Flag"), [Some(1.0), None, None, None, Some(1.0)]);
+    assert!(s.output.contains("SELECT: 3 of 5 records"));
+    assert!(s.output.contains("SELECT: 2 of 5 records")); // text compare ignores case
+    assert!(s.output.contains("SELECT cancelled: 5 records"));
+    let f_row = s.output.lines().find(|l| l.trim_start().starts_with("F ")).unwrap();
+    assert_eq!(f_row.split_whitespace().take(3).collect::<Vec<_>>(), ["F", "2", "100.00%"]);
+}
+
+#[test]
+fn analysis_commands_and_unsupported() {
+    let dir = setup("c");
+    let s = run(&dir, r#"
+READ {outbreak.csv}
+TABLES Sex Ill
+MEANS Age Ill
+SORT Age DESCENDING
+LIST ID Age
+GRAPH Age
+TYPEOUT "done"
+"#);
+    let out = &s.output;
+    assert!(out.contains("Odds ratio (cross product)"));
+    assert!(out.contains("ANOVA"));
+    let list = out.split("ID  Age").nth(1).unwrap();
+    let ids: Vec<&str> = list.lines().skip(1).take(5).map(|l| l.split_whitespace().next().unwrap()).collect();
+    assert_eq!(ids, ["5", "3", "2", "1", "4"]); // missing sorts first ascending, so last descending
+    assert!(out.contains("(GRAPH is not supported yet; skipped)") && out.contains("done"));
+}
+
+#[test]
+fn errors_give_the_line() {
+    let dir = setup("d");
+    let mut s = Session::new(&dir);
+    let e = s.run(&parse("READ {outbreak.csv}\n\nASSIGN x = Age + Sex\n").unwrap()).unwrap_err();
+    assert_eq!(e.line, 3);
+    assert!(e.message.contains("is not a number"), "{}", e.message);
+    let e = Session::new(&dir).run(&parse("FREQ Age\n").unwrap()).unwrap_err();
+    assert_eq!(e.message, "no data: use READ first");
+}

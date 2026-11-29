@@ -49,6 +49,13 @@ pub enum RecodeFrom {
     Else,
 }
 
+/// A statement with the source line it starts on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Located {
+    pub line: usize,
+    pub stmt: Stmt,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Stmt {
     /// READ {file}:form   (`what` = form, table or sheet)
@@ -57,7 +64,7 @@ pub enum Stmt {
     Select(Option<Expr>),
     Define { name: String, kind: Option<String> },
     Assign { name: String, expr: Expr },
-    If { cond: Expr, then: Vec<Stmt>, otherwise: Vec<Stmt> },
+    If { cond: Expr, then: Vec<Located>, otherwise: Vec<Located> },
     Recode { from: String, to: String, rules: Vec<(RecodeFrom, Expr)> },
     Freq { vars: Vec<String>, strata: Option<String> },
     Tables { exposure: String, outcome: String, strata: Option<String> },
@@ -87,7 +94,7 @@ impl From<LexError> for ParseError {
     }
 }
 
-pub fn parse(src: &str) -> Result<Vec<Stmt>, ParseError> {
+pub fn parse(src: &str) -> Result<Vec<Located>, ParseError> {
     let toks = lex(src)?;
     let mut p = Parser { toks, pos: 0 };
     let stmts = p.statements(&[])?;
@@ -183,11 +190,12 @@ impl Parser {
     }
 
     /// Statements until one of `stop` (e.g. ELSE, END) or the end.
-    fn statements(&mut self, stop: &[&str]) -> Result<Vec<Stmt>, ParseError> {
+    fn statements(&mut self, stop: &[&str]) -> Result<Vec<Located>, ParseError> {
         let mut out = Vec::new();
         self.skip_newlines();
         while self.peek().is_some() && !stop.iter().any(|s| self.is_kw(s)) {
-            out.push(self.statement()?);
+            let line = self.line();
+            out.push(Located { line, stmt: self.statement()? });
             self.skip_newlines();
         }
         Ok(out)
@@ -564,18 +572,18 @@ TYPEOUT "Done"
 "#;
         let p = parse(src).unwrap();
         assert_eq!(p.len(), 11);
-        assert!(matches!(&p[0], Stmt::Read { path, what: Some(w), .. } if path == "Sample.mdb" && w == "Oswego"));
-        assert!(matches!(&p[2], Stmt::Assign { name, expr: Expr::Call(f, a) } if name == "Incubation" && f == "HOURS" && a.len() == 2));
-        assert!(matches!(&p[3], Stmt::If { then, otherwise, .. } if then.len() == 1 && otherwise.len() == 1));
-        assert!(matches!(&p[4], Stmt::Recode { rules, .. } if rules.len() == 3 && rules[0].0 == RecodeFrom::Range(None, Some(Expr::Num(17.0)))));
-        assert!(matches!(&p[6], Stmt::Freq { vars, strata: Some(s) } if vars.len() == 2 && s == "SEX"));
-        assert!(matches!(&p[9], Stmt::Unsupported { command, line: 20 } if command == "GRAPH"));
+        assert!(matches!(&p[0].stmt, Stmt::Read { path, what: Some(w), .. } if path == "Sample.mdb" && w == "Oswego"));
+        assert!(matches!(&p[2].stmt, Stmt::Assign { name, expr: Expr::Call(f, a) } if name == "Incubation" && f == "HOURS" && a.len() == 2));
+        assert!(matches!(&p[3].stmt, Stmt::If { then, otherwise, .. } if then.len() == 1 && otherwise.len() == 1));
+        assert!(matches!(&p[4].stmt, Stmt::Recode { rules, .. } if rules.len() == 3 && rules[0].0 == RecodeFrom::Range(None, Some(Expr::Num(17.0)))));
+        assert!(matches!(&p[6].stmt, Stmt::Freq { vars, strata: Some(s) } if vars.len() == 2 && s == "SEX"));
+        assert!(matches!(&p[9].stmt, Stmt::Unsupported { command, line: 20 } if command == "GRAPH"));
     }
 
     #[test]
     fn precedence_and_errors() {
         let p = parse("ASSIGN x = 1 + 2 * 3 ^ 2\n").unwrap();
-        let Stmt::Assign { expr, .. } = &p[0] else { panic!() };
+        let Stmt::Assign { expr, .. } = &p[0].stmt else { panic!() };
         // 1 + (2 * (3 ^ 2))
         assert!(matches!(expr, Expr::Bin(BinOp::Add, _, r) if matches!(**r, Expr::Bin(BinOp::Mul, _, _))));
         let e = parse("IF x > 1 THEN\n  ASSIGN y = 2\n").unwrap_err();
