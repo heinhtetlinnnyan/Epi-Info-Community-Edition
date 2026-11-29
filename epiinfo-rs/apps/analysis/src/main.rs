@@ -10,7 +10,7 @@
 //! (`epi_analysis::program`). Run with Ctrl+Enter.
 //!
 //!   epi-analysis [program.pgm] [--run] [--theme light|dark] [--screenshot out.png]
-//!                [--dialog COMMAND]   (open a command's dialog at start, e.g. LOGISTIC)
+//!                [--dialog COMMAND]   (open a command's dialog at start, e.g. LOGISTIC; SAVE: the save box)
 //!                [--save-output]      (with --run: also save the output as a web page)
 
 use eframe::egui;
@@ -99,6 +99,8 @@ struct App {
     session: Option<Session>,
     /// Filter for the variables list.
     var_filter: String,
+    /// The "Save as web page" box, open with this file name.
+    save_as: Option<String>,
     shot: Option<Screenshot>,
 }
 
@@ -128,6 +130,7 @@ impl App {
             vars: Vars::default(),
             session: None,
             var_filter: String::new(),
+            save_as: None,
             shot: shot.map(|path| Screenshot { path, frames: 0, requested: false, done: Arc::new(AtomicBool::new(false)) }),
         };
         if let Some(f) = file {
@@ -257,18 +260,79 @@ impl App {
 
     /// Save the output (results and graphs) as a web page that opens in any
     /// browser and prints: next to the program, or in the working folder.
-    fn save_output(&mut self) {
+    /// Where to suggest saving the output: next to the program, or in
+    /// ~/Documents/EpiInfo when there is none (never the program's source tree).
+    fn suggested_output_path(&self) -> String {
+        let stem = PathBuf::from(self.path.trim()).file_stem().map(|s| s.to_string_lossy().to_string()).filter(|s| !s.is_empty());
+        match stem {
+            Some(st) => self.base_dir().join(format!("{st}-output.html")).display().to_string(),
+            None => "~/Documents/EpiInfo/analysis-output.html".into(),
+        }
+    }
+
+    /// Save the output as a web page at `written` (as typed: ~ allowed,
+    /// ".html" added when missing, folders created).
+    fn save_output_to(&mut self, written: &str) -> bool {
         if self.output.is_empty() {
             self.status = "Nothing to save yet: run something first.".into();
-            return;
+            return false;
         }
-        let stem = PathBuf::from(self.path.trim()).file_stem().map(|s| s.to_string_lossy().to_string()).filter(|s| !s.is_empty());
-        let file = self.base_dir().join(format!("{}-output.html", stem.as_deref().unwrap_or("analysis")));
-        let title = stem.as_deref().unwrap_or("Analysis output").to_string();
+        let file = output_file(&self.base_dir(), written);
+        if let Some(dir) = file.parent() {
+            if let Err(e) = std::fs::create_dir_all(dir) {
+                self.status = format!("Could not make the folder {}: {e}", dir.display());
+                return false;
+            }
+        }
+        let title = file.file_stem().map(|s| s.to_string_lossy().trim_end_matches("-output").to_string()).unwrap_or_else(|| "Analysis output".into());
         let html = output_html(&title, &self.output, &self.graphs, &self.program);
         match std::fs::write(&file, html) {
-            Ok(()) => self.status = format!("Output saved to {}", file.display()),
-            Err(e) => self.status = format!("Could not save the output: {e}"),
+            Ok(()) => {
+                self.status = format!("Output saved to {}", file.display());
+                true
+            }
+            Err(e) => {
+                self.status = format!("Could not save the output: {e}");
+                false
+            }
+        }
+    }
+
+    /// The "Save as web page" box: an editable file name, Save / Cancel.
+    fn save_window(&mut self, ctx: &egui::Context) {
+        let Some(mut written) = self.save_as.take() else { return };
+        let (mut keep, mut save) = (true, false);
+        egui::Window::new("Save as web page")
+            .collapsible(false)
+            .resizable(false)
+            .min_width(520.0)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, -40.0])
+            .show(ctx, |ui| {
+                ui.label("File name (results, graphs and the program in one .html):");
+                let r = ui.add(egui::TextEdit::singleline(&mut written).desired_width(500.0));
+                if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    save = true;
+                }
+                let file = output_file(&self.base_dir(), &written);
+                ui.label(egui::RichText::new(format!("Saves to {}", file.display())).small().weak());
+                if file.exists() {
+                    ui.label(egui::RichText::new("A file with this name exists and will be replaced.").small().color(ui.visuals().warn_fg_color));
+                }
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui.add_enabled(!written.trim().is_empty(), egui::Button::new("Save")).clicked() {
+                        save = true;
+                    }
+                    if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                        keep = false;
+                    }
+                });
+            });
+        if save && !written.trim().is_empty() {
+            keep = !self.save_output_to(&written); // stay open if it failed
+        }
+        if keep {
+            self.save_as = Some(written);
         }
     }
 
@@ -417,6 +481,14 @@ fn selected_lines(program: &str, a: usize, b: usize) -> Option<(String, String)>
     let count = lines.split('\n').count();
     let label = if count == 1 { format!("line {}", first + 1) } else { format!("lines {}–{}", first + 1, first + count) };
     Some((format!("{}{lines}", "\n".repeat(first)), label))
+}
+
+/// The output file for a typed name: ~ expanded, relative to `base`, and
+/// ".html" added unless it already ends in .html/.htm.
+fn output_file(base: &std::path::Path, written: &str) -> PathBuf {
+    let p = epi_data::resolve(base, written);
+    let ext = p.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
+    if matches!(ext.as_deref(), Some("html") | Some("htm")) { p } else { PathBuf::from(format!("{}.html", p.display())) }
 }
 
 /// The output as a standalone web page: results, graphs (light theme) and
@@ -595,13 +667,14 @@ impl eframe::App for App {
         });
 
         self.dialog_window(&ctx);
+        self.save_window(&ctx);
 
         egui::CentralPanel::default().show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("Output");
                 if !self.output.is_empty() {
                     if ui.small_button("Save as web page").on_hover_text("Results and graphs as an .html file, next to the program").clicked() {
-                        self.save_output();
+                        self.save_as = Some(self.suggested_output_path());
                     }
                     if ui.small_button("Clear").clicked() {
                         self.output.clear();
@@ -677,8 +750,12 @@ fn main() -> eframe::Result {
             }
             let mut app = App::new(file, run, shot);
             app.dialog = dialog.as_deref().and_then(Dialog::for_command);
+            if dialog.as_deref() == Some("SAVE") {
+                app.save_as = Some(app.suggested_output_path());
+            }
             if save_output {
-                app.save_output();
+                let p = app.suggested_output_path();
+                app.save_output_to(&p);
                 eprintln!("{}", app.status);
             }
             Ok(Box::new(app))
@@ -724,6 +801,15 @@ mod tests {
     fn blank_line_runs_nothing() {
         let at = PROG.find("\n\n").unwrap() + 1;
         assert!(selected_lines(PROG, at, at).is_none());
+    }
+
+    #[test]
+    fn output_file_names() {
+        let base = std::path::Path::new("/work");
+        assert_eq!(output_file(base, "report"), PathBuf::from("/work/report.html"));
+        assert_eq!(output_file(base, "out/Oswego.HTML"), PathBuf::from("/work/out/Oswego.HTML"));
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+        assert_eq!(output_file(base, "~/Documents/EpiInfo/a"), home.join("Documents/EpiInfo/a.html"));
     }
 
     #[test]
