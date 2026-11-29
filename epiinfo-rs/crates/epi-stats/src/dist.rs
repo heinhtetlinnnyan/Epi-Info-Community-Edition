@@ -91,6 +91,9 @@ pub fn chi2_sf(x: f64, df: f64) -> f64 {
     if x <= 0.0 || df < 1.0 {
         return 1.0;
     }
+    if x == f64::INFINITY {
+        return 0.0;
+    }
     if df == 1.0 {
         return libm::erfc((x / 2.0).sqrt());
     }
@@ -225,6 +228,49 @@ fn beta_cf(a: f64, b: f64, x: f64) -> f64 {
         }
     }
     h
+}
+
+/// Two-sided p-value for Student's t: P(|T| > |t|) with `df` degrees of
+/// freedom (df may be fractional, e.g. Welch–Satterthwaite).
+pub fn t_two_sided(t: f64, df: f64) -> f64 {
+    if t.is_nan() || df.is_nan() || df <= 0.0 {
+        return f64::NAN;
+    }
+    if t.is_infinite() {
+        return 0.0;
+    }
+    beta_inc(df / 2.0, 0.5, df / (df + t * t))
+}
+
+/// The t value with P(T > t) = p (upper tail), e.g. p = 0.025 for a 95% interval.
+pub fn t_quantile_upper(p: f64, df: f64) -> f64 {
+    let (mut lo, mut hi) = (0.0_f64, 1.0_f64);
+    while t_two_sided(hi, df) / 2.0 > p {
+        hi *= 2.0;
+        if hi > 1e12 {
+            return f64::INFINITY;
+        }
+    }
+    for _ in 0..200 {
+        let mid = 0.5 * (lo + hi);
+        if t_two_sided(mid, df) / 2.0 > p {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    0.5 * (lo + hi)
+}
+
+/// Upper tail of the F distribution, P(F > f).
+pub fn f_upper(f: f64, df1: f64, df2: f64) -> f64 {
+    if f.is_nan() || df1 <= 0.0 || df2 <= 0.0 {
+        return f64::NAN;
+    }
+    if f <= 0.0 {
+        return 1.0;
+    }
+    beta_inc(df2 / 2.0, df1 / 2.0, df2 / (df2 + df1 * f))
 }
 
 /// ln C(n, k).

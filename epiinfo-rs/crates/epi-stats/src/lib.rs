@@ -8,6 +8,7 @@ pub mod dist;
 pub mod exact;
 pub mod freq;
 pub mod matched;
+pub mod means;
 pub mod mxn;
 pub mod poisson;
 pub mod sample_size;
