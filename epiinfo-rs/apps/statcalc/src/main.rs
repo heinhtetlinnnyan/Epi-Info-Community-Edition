@@ -3,9 +3,11 @@
 //! Replaces `StatCalc/` (WinForms + WPF menu). The menu lists the same eight
 //! calculators as Epi Info 7; they are filled in one at a time.
 
+mod case_control;
 mod cohort;
 mod population_survey;
 mod two_by_two;
+mod widgets;
 
 use eframe::egui;
 use std::path::PathBuf;
@@ -59,7 +61,7 @@ impl Calculator {
     }
 
     fn ready(self) -> bool {
-        matches!(self, Calculator::TwoByTwo | Calculator::PopulationSurvey | Calculator::Cohort)
+        matches!(self, Calculator::TwoByTwo | Calculator::PopulationSurvey | Calculator::Cohort | Calculator::UnmatchedCaseControl)
     }
 }
 
@@ -68,6 +70,7 @@ struct StatCalcApp {
     two_by_two: two_by_two::TwoByTwoPanel,
     population_survey: population_survey::PopulationSurveyPanel,
     cohort: cohort::CohortPanel,
+    case_control: case_control::CaseControlPanel,
     shot: Option<Screenshot>,
 }
 
@@ -87,6 +90,7 @@ impl StatCalcApp {
             two_by_two: Default::default(),
             population_survey: Default::default(),
             cohort: Default::default(),
+            case_control: Default::default(),
             shot: shot.map(|path| Screenshot {
                 path,
                 frames: 0,
@@ -161,6 +165,7 @@ impl eframe::App for StatCalcApp {
                 Calculator::TwoByTwo => self.two_by_two.ui(ui),
                 Calculator::PopulationSurvey => self.population_survey.ui(ui),
                 Calculator::Cohort => self.cohort.ui(ui),
+                Calculator::UnmatchedCaseControl => self.case_control.ui(ui),
                 other => {
                     ui.heading(other.label());
                     ui.label("Not built yet.");

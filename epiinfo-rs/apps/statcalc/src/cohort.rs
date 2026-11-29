@@ -4,12 +4,9 @@
 //! As in Epi Info, the effect can be typed as a risk ratio, an odds ratio or
 //! the % outcome in the exposed group; the other two follow.
 
-use eframe::egui::{self, Align, Layout, RichText};
-use epi_stats::sample_size::{
-    odds_ratio, p1_from_odds_ratio, p1_from_risk_ratio, GroupSizes, TwoProportions,
-};
-
-const CONFIDENCE: [f64; 6] = [0.80, 0.90, 0.95, 0.99, 0.999, 0.9999];
+use crate::widgets::{confidence_row, input, parse, ready, short, sizes_table};
+use eframe::egui::{self, RichText};
+use epi_stats::sample_size::{odds_ratio, p1_from_odds_ratio, p1_from_risk_ratio, TwoProportions};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Effect {
@@ -45,16 +42,6 @@ impl Default for CohortPanel {
         p.sync_effects();
         p
     }
-}
-
-fn parse(s: &str) -> Option<f64> {
-    s.trim().parse::<f64>().ok().filter(|v| v.is_finite())
-}
-
-fn short(v: f64) -> String {
-    let s = format!("{v:.4}");
-    let s = s.trim_end_matches('0').trim_end_matches('.');
-    s.to_string()
 }
 
 impl CohortPanel {
@@ -107,15 +94,7 @@ impl CohortPanel {
         let mut changed: Option<Effect> = None;
         let mut p2_changed = false;
         egui::Grid::new("cohort_inputs").spacing([16.0, 8.0]).show(ui, |ui| {
-            ui.label("Two-sided confidence level");
-            egui::ComboBox::from_id_salt("cohort_conf")
-                .selected_text(level(self.confidence))
-                .show_ui(ui, |ui| {
-                    for c in CONFIDENCE {
-                        ui.selectable_value(&mut self.confidence, c, level(c));
-                    }
-                });
-            ui.end_row();
+            confidence_row(ui, "cohort_conf", &mut self.confidence);
 
             input(ui, "Power", "Chance of detecting the difference if it is real. 80% is usual.", &mut self.power, "%");
             input(ui, "Ratio (unexposed : exposed)", "1 for equal groups; 2 means twice as many unexposed.", &mut self.ratio, "");
@@ -148,31 +127,18 @@ impl CohortPanel {
         }
         ui.add_space(16.0);
 
-        let s = match self.inputs() {
-            Ok(s) => s,
-            Err(msg) if msg.is_empty() => {
-                ui.label(RichText::new("Fill in every field to see results.").weak());
-                return;
-            }
-            Err(msg) => {
-                ui.colored_label(ui.visuals().error_fg_color, msg);
-                return;
-            }
-        };
+        let Some(s) = ready(ui, self.inputs()) else { return };
         let r = s.sizes();
 
         ui.label(RichText::new("Sample size").heading().size(16.0));
         ui.add_space(4.0);
-        egui::Grid::new("cohort_results").striped(true).spacing([32.0, 6.0]).min_col_width(90.0).show(ui, |ui| {
-            ui.label("");
-            right(ui, RichText::new("Exposed").strong());
-            right(ui, RichText::new("Unexposed").strong());
-            right(ui, RichText::new("Total").strong());
-            ui.end_row();
-            row(ui, "Kelsey", &r.kelsey, false);
-            row(ui, "Fleiss", &r.fleiss, false);
-            row(ui, "Fleiss with CC", &r.fleiss_cc, true);
-        });
+        sizes_table(
+            ui,
+            "cohort_results",
+            "Exposed",
+            "Unexposed",
+            [("Kelsey", &r.kelsey), ("Fleiss", &r.fleiss), ("Fleiss with CC", &r.fleiss_cc)],
+        );
         ui.add_space(12.0);
         ui.label(
             RichText::new(
@@ -182,43 +148,4 @@ impl CohortPanel {
             .weak(),
         );
     }
-}
-
-/// A labelled text field; returns true if the user changed it this frame.
-fn input(ui: &mut egui::Ui, label: &str, help: &str, value: &mut String, unit: &str) -> bool {
-    let l = ui.label(label);
-    if !help.is_empty() {
-        l.on_hover_text(help);
-    }
-    let changed = ui
-        .horizontal(|ui| {
-            let r = ui.add(
-                egui::TextEdit::singleline(value).desired_width(100.0).align(egui::Align2::RIGHT_CENTER),
-            );
-            ui.label(RichText::new(unit).weak());
-            r.changed()
-        })
-        .inner;
-    ui.end_row();
-    changed
-}
-
-fn row(ui: &mut egui::Ui, name: &str, g: &GroupSizes, bold: bool) {
-    let t = |s: String| if bold { RichText::new(s).strong() } else { RichText::new(s) };
-    ui.label(t(name.to_string()));
-    right(ui, t(g.n1.to_string()));
-    right(ui, t(g.n2.to_string()));
-    right(ui, t(g.total.to_string()));
-    ui.end_row();
-}
-
-fn level(c: f64) -> String {
-    let p = c * 100.0;
-    if (p - p.round()).abs() < 1e-9 { format!("{p:.0}%") } else { format!("{}%", short(p)) }
-}
-
-fn right(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) {
-    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-        ui.label(text);
-    });
 }

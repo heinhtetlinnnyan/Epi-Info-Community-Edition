@@ -96,6 +96,29 @@ mod tests {
         // Epi Info shows 1512 at 99.99% because its z is approximate (see tests/popsurvey.rs).
         assert_eq!(got, vec![164, 270, 384, 471, 663, 1082, 1511]);
     }
+
+    /// Unmatched case-control uses the same code as cohort, with p1 = % of
+    /// cases exposed and p2 = % of controls exposed. Expected values are CDC's.
+    #[test]
+    fn unmatched_case_control_examples() {
+        let size = |p2: f64, or: f64| {
+            TwoProportions {
+                confidence: 0.95,
+                power: 0.80,
+                ratio: 1.0,
+                p1: p1_from_odds_ratio(p2, or),
+                p2,
+            }
+            .sizes()
+        };
+        // The example left in CDC's source (UnmatchedCaseControl(0.05, 80, 1, 0.4, 10, ...)).
+        let s = size(0.40, 10.0);
+        assert_eq!((s.kelsey.n1, s.fleiss.n1, s.fleiss_cc.n1), (17, 16, 20));
+        // 30% of controls exposed, OR 2.
+        let s = size(0.30, 2.0);
+        assert_eq!((s.kelsey.n1, s.fleiss.n1, s.fleiss_cc.n1), (142, 141, 153));
+        assert_eq!(s.fleiss_cc.total, 306);
+    }
 }
 
 /// Sample size to compare two proportions: a cohort or cross-sectional
