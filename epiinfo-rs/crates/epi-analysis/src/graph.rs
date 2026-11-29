@@ -73,6 +73,8 @@ pub enum GraphError {
     /// An epidemic curve needs a date, date-time or number.
     NotTimeLike(String),
     NoData,
+    /// A scatter needs numbers.
+    NotNumeric(String),
     /// Too many intervals to draw (the interval is too short).
     TooManyIntervals(usize),
 }
@@ -82,6 +84,7 @@ impl std::fmt::Display for GraphError {
         match self {
             GraphError::NoSuchVariable(v) => write!(f, "there is no variable called \"{v}\""),
             GraphError::NotTimeLike(v) => write!(f, "an epidemic curve needs a date, date-time or number; \"{v}\" is none of these"),
+            GraphError::NotNumeric(v) => write!(f, "a scatter needs numbers; \"{v}\" is text"),
             GraphError::NoData => write!(f, "no records with a value to graph"),
             GraphError::TooManyIntervals(n) => write!(f, "that makes {n} intervals; choose a longer INTERVAL"),
         }
@@ -279,6 +282,64 @@ pub fn columns(data: &Dataset, var: &str, by: Option<&str>, stacked: bool) -> Re
     })
 }
 
+/// The graph types counted like columns (records per value of `var`,
+/// optionally per value of `by`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CountChart {
+    Column,
+    StackedColumn,
+    /// Horizontal bars.
+    Bar,
+    Line,
+    Area,
+    Pie,
+}
+
+/// Records per value of `var` drawn as `chart`. A pie shows the values of
+/// `var` alone (Epi Info allows no second variable for a pie).
+pub fn counts(data: &Dataset, var: &str, by: Option<&str>, chart: CountChart) -> Result<Graph, GraphError> {
+    let by = if chart == CountChart::Pie { None } else { by };
+    let mut g = columns(data, var, by, chart == CountChart::StackedColumn)?;
+    let Kind::Columns { categories, series, .. } = g.chart.kind.clone() else { unreachable!("columns() makes columns") };
+    g.chart.kind = match chart {
+        CountChart::Column | CountChart::StackedColumn => return Ok(g),
+        CountChart::Bar => {
+            g.chart.x_title = "Count".into();
+            g.chart.y_title = String::new();
+            Kind::Bars { categories, series }
+        }
+        CountChart::Line => Kind::Lines { categories, series, area: false },
+        CountChart::Area => Kind::Lines { categories, series, area: true },
+        CountChart::Pie => {
+            g.chart.x_title = String::new();
+            g.chart.y_title = String::new();
+            Kind::Pie { slices: categories.into_iter().zip(series[0].values.iter().copied()).collect() }
+        }
+    };
+    Ok(g)
+}
+
+/// Scatter of two numeric variables (records missing either are left out).
+pub fn scatter(data: &Dataset, x: &str, y: &str) -> Result<(Chart, u64), GraphError> {
+    let num = |n: &str| -> Result<Vec<Option<f64>>, GraphError> {
+        let c = data.column(n).ok_or_else(|| GraphError::NoSuchVariable(n.into()))?;
+        match &c.data {
+            ColumnData::Number(v) => Ok(v.clone()),
+            ColumnData::Date(v) => Ok(v.iter().map(|d| d.map(|d| d.days as f64)).collect()),
+            ColumnData::DateTime(v) => Ok(v.iter().map(|d| d.map(|d| d.seconds as f64 / 86_400.0)).collect()),
+            ColumnData::YesNo(v) => Ok(v.iter().map(|b| b.map(|b| if b { 1.0 } else { 0.0 })).collect()),
+            ColumnData::Text(_) => Err(GraphError::NotNumeric(c.name.clone())),
+        }
+    };
+    let (xs, ys) = (num(x)?, num(y)?);
+    let points: Vec<(f64, f64)> = xs.iter().zip(&ys).filter_map(|(a, b)| Some(((*a)?, (*b)?))).collect();
+    if points.is_empty() {
+        return Err(GraphError::NoData);
+    }
+    let missing = (xs.len() - points.len()) as u64;
+    Ok((Chart { title: format!("{y} by {x}"), x_title: x.to_string(), y_title: y.to_string(), kind: Kind::Scatter { points } }, missing))
+}
+
 /// The Kaplan–Meier curves of a KMSURVIVAL result: survival steps from 1 at
 /// time 0, censored records as ticks.
 pub fn km_chart(r: &KmResult) -> Chart {
@@ -304,8 +365,21 @@ pub fn km_chart(r: &KmResult) -> Chart {
 pub fn table(g: &Graph) -> String {
     use std::fmt::Write;
     let series = match &g.chart.kind {
-        Kind::EpiCurve { series, .. } | Kind::Columns { series, .. } => series,
-        Kind::Steps { .. } => return String::new(),
+        Kind::EpiCurve { series, .. } | Kind::Columns { series, .. } | Kind::Bars { series, .. } | Kind::Lines { series, .. } => series,
+        Kind::Pie { slices } => {
+            use std::fmt::Write as _;
+            let total: f64 = slices.iter().map(|s| s.1).sum();
+            let w = slices.iter().map(|s| s.0.chars().count()).max().unwrap_or(4).max(8) + 2;
+            let mut o = format!("\n  {:<w$}{:>10}{:>10}\n", "", "Count", "Percent");
+            for (n, v) in slices {
+                writeln!(o, "  {n:<w$}{v:>10}{:>9.1}%", v / total * 100.0).unwrap();
+            }
+            if g.missing > 0 {
+                writeln!(o, "  ({} records with a missing value left out)", g.missing).unwrap();
+            }
+            return o;
+        }
+        Kind::Steps { .. } | Kind::Scatter { .. } => return String::new(),
     };
     let w = g.labels.iter().map(|l| l.chars().count()).max().unwrap_or(4).max(8) + 2;
     let mut o = String::new();

@@ -19,7 +19,7 @@ const USAGE: &str = "usage: epi tables <a> <b> <c> <d> [--conf 0.95]
              e.g. epi kmsurvival Sample.mdb --form LEUKEM2 --by TREATMENT SURVTIME CENSORED 0
        epi coxph <file> [--form NAME] [--conf 0.95] [--strata VAR] TIME STATUS FAILURE-VALUE TERM...
              e.g. epi coxph Sample.mdb --form Addicts Survival_Time_Days Status 1 Clinic Prison_Record Methadone_dose__mg_day_
-       epi graph <file> [--form NAME] [--type epicurve|column|stacked] [--by VAR]
+       epi graph <file> [--form NAME] [--type epicurve|column|stacked|bar|line|area|pie|scatter] [--by VAR]
                  [--interval '6 hours'] [--start '1940-04-18 18:00'] [--theme dark] [--out FILE.svg] VARIABLE
              (an epidemic curve by default; prints the counts and writes the SVG)
        epi regress <file> [--form NAME] [--conf 0.95] OUTCOME TERM...   (linear)
@@ -417,9 +417,13 @@ fn graph_cmd(args: &[String]) -> ExitCode {
             v => vars.push(v.to_string()),
         }
     }
-    let [var] = &vars[..] else {
-        eprintln!("name one variable to graph, e.g. epi graph Sample.mdb --form Oswego --by ILL DATEONSET");
-        return ExitCode::from(2);
+    let (var, y) = match &vars[..] {
+        [v] => (v, None),
+        [x, y] if kind == "scatter" => (x, Some(y.clone())),
+        _ => {
+            eprintln!("name one variable to graph (two for a scatter), e.g. epi graph Sample.mdb --form Oswego --by ILL DATEONSET");
+            return ExitCode::from(2);
+        }
     };
     let data = match epi_data::open(std::path::Path::new(path), form.as_deref()) {
         Ok(d) => d,
@@ -428,12 +432,24 @@ fn graph_cmd(args: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
+    use graph::CountChart as C;
     let g = match kind.as_str() {
         "epicurve" | "epi" => graph::epi_curve(&data, var, by.as_deref(), interval, start.as_deref()),
-        "column" | "bar" => graph::columns(&data, var, by.as_deref(), false),
-        "stacked" => graph::columns(&data, var, by.as_deref(), true),
+        "column" => graph::counts(&data, var, by.as_deref(), C::Column),
+        "stacked" => graph::counts(&data, var, by.as_deref(), C::StackedColumn),
+        "bar" => graph::counts(&data, var, by.as_deref(), C::Bar),
+        "line" => graph::counts(&data, var, by.as_deref(), C::Line),
+        "area" => graph::counts(&data, var, by.as_deref(), C::Area),
+        "pie" => graph::counts(&data, var, None, C::Pie),
+        "scatter" => {
+            let Some(y) = &y else {
+                eprintln!("a scatter needs two variables: X Y");
+                return ExitCode::from(2);
+            };
+            graph::scatter(&data, var, y).map(|(chart, missing)| graph::Graph { chart, labels: vec![], missing })
+        }
         other => {
-            eprintln!("unknown --type {other:?}; use epicurve, column or stacked");
+            eprintln!("unknown --type {other:?}; use epicurve, column, stacked, bar, line, area, pie or scatter");
             return ExitCode::from(2);
         }
     };

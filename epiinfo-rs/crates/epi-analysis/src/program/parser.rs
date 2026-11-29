@@ -90,6 +90,8 @@ pub enum Stmt {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct GraphSpec {
     pub var: String,
+    /// Further main variables (a scatter's y).
+    pub more: Vec<String>,
     /// `* VAR`: split each bar (stacked parts / side-by-side columns).
     pub by: Option<String>,
     /// As written: "Epi Curve", "Column", "Bar", "Pie", ...
@@ -287,13 +289,13 @@ impl Parser {
     /// GRAPH DATEONSET * ILL GRAPHTYPE="Epi Curve" INTERVAL="1 Hours" STRATAVAR=SEX TITLETEXT="..."
     fn graph(&mut self, line: usize) -> Result<Stmt, ParseError> {
         let mut g = GraphSpec { var: self.ident("the variable to graph")?, ..Default::default() };
-        // further variables before '*' (several series) are not drawn yet
-        while matches!(self.peek(), Some(Token { tok: Tok::Ident(s), .. }) if !s.eq_ignore_ascii_case("GRAPHTYPE")) {
+        // further main variables (GRAPH AGE DOSE GRAPHTYPE="Scatter")
+        while let Some(Token { tok: Tok::Ident(s), .. }) = self.peek() {
             if matches!(self.toks.get(self.pos + 1), Some(Token { tok: Tok::Op("="), .. })) {
                 break;
             }
-            self.rest_of_line();
-            return Ok(Stmt::Unsupported { command: "GRAPH of several variables".into(), line });
+            g.more.push(s.clone());
+            self.pos += 1;
         }
         if self.is_op("*") {
             self.pos += 1;

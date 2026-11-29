@@ -263,8 +263,39 @@ impl Session {
             }
             Stmt::Graph(g) => {
                 let cur = self.current(line)?;
+                use crate::graph::CountChart;
                 let kind = g.kind.to_ascii_lowercase().replace([' ', '-'], "");
-                if !matches!(kind.as_str(), "epicurve" | "column" | "bar" | "histogram") {
+                let count_chart = match kind.as_str() {
+                    "column" => Some(CountChart::Column),
+                    "stackedcolumn" => Some(CountChart::StackedColumn),
+                    "bar" => Some(CountChart::Bar),
+                    "line" => Some(CountChart::Line),
+                    "area" => Some(CountChart::Area),
+                    "pie" => Some(CountChart::Pie),
+                    _ => None,
+                };
+                if kind == "scatter" {
+                    let y = g.more.first().or(g.by.as_ref()).ok_or_else(|| fail("a scatter needs two variables, e.g. GRAPH AGE WEIGHT GRAPHTYPE=\"Scatter\"".into()))?;
+                    let (mut chart, missing) = crate::graph::scatter(&cur, &g.var, y).map_err(|e| fail(e.to_string()))?;
+                    if let Some(t) = &g.title {
+                        chart.title = t.clone();
+                    }
+                    if let Some(t) = &g.x_title {
+                        chart.x_title = t.clone();
+                    }
+                    if let Some(t) = &g.y_title {
+                        chart.y_title = t.clone();
+                    }
+                    let n = match &chart.kind {
+                        epi_graph::Kind::Scatter { points } => points.len(),
+                        _ => 0,
+                    };
+                    let note = if missing > 0 { format!(" ({missing} with a missing value left out)") } else { String::new() };
+                    self.say(format!("\n  {}\n  {n} records plotted{note}\n", chart.title));
+                    self.add_graph(chart);
+                    return Ok(());
+                }
+                if count_chart.is_none() && !matches!(kind.as_str(), "epicurve" | "histogram") {
                     self.say(format!("\n  (GRAPH type \"{}\" is not drawn yet; skipped)\n", g.kind));
                     return Ok(());
                 }
@@ -293,7 +324,7 @@ impl Session {
                     let made = if matches!(kind.as_str(), "epicurve" | "histogram") {
                         crate::graph::epi_curve(&d, &g.var, g.by.as_deref(), interval, g.start.as_deref())
                     } else {
-                        crate::graph::columns(&d, &g.var, g.by.as_deref(), false)
+                        crate::graph::counts(&d, &g.var, g.by.as_deref(), count_chart.expect("checked"))
                     };
                     let mut gr = made.map_err(|e| fail(e.to_string()))?;
                     if let Some(t) = &g.title {

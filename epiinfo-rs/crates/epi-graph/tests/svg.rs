@@ -48,3 +48,41 @@ fn nice_axes() {
     assert_eq!(nice_axis(46.0, 6), (10.0, 50.0));
     assert_eq!(nice_axis(0.0, 6), (1.0, 1.0));
 }
+
+fn chart(kind: Kind) -> Chart {
+    Chart { title: "T".into(), x_title: "x".into(), y_title: "y".into(), kind }
+}
+
+#[test]
+fn pie_ring_shares_and_legend() {
+    let s = svg(&chart(Kind::Pie { slices: vec![("Female".into(), 44.0), ("Male".into(), 31.0)] }), Theme::Light, 900.0, 480.0);
+    assert!(s.contains("Female: 44 (58.7%)") && s.contains("Male: 31 (41.3%)"));
+    assert!(s.contains(">75<")); // total in the middle
+    // the larger slice takes the long way round
+    assert!(s.contains(" 0 1 1 "));
+    // a single slice is a full ring, not a degenerate arc
+    let one = svg(&chart(Kind::Pie { slices: vec![("All".into(), 5.0)] }), Theme::Light, 900.0, 480.0);
+    assert!(one.contains("<circle") && one.contains("All: 5 (100.0%)"));
+}
+
+#[test]
+fn bars_lines_area_scatter() {
+    let cats = vec!["a".to_string(), "b".to_string()];
+    let two = vec![Series { name: "s1".into(), values: vec![3.0, 1.0] }, Series { name: "s2".into(), values: vec![2.0, 2.0] }];
+    let bars = svg(&chart(Kind::Bars { categories: cats.clone(), series: two.clone() }), Theme::Light, 900.0, 480.0);
+    assert_eq!(bars.matches("<path").count(), 4);
+    assert!(bars.contains("a · s1: 3"));
+    let line = svg(&chart(Kind::Lines { categories: cats.clone(), series: two.clone(), area: false }), Theme::Light, 900.0, 480.0);
+    assert_eq!(line.matches("<circle").count(), 4);
+    assert!(!line.contains("fill-opacity"));
+    let area = svg(&chart(Kind::Lines { categories: cats, series: two, area: true }), Theme::Light, 900.0, 480.0);
+    assert_eq!(area.matches(r#"fill-opacity="0.85""#).count(), 2); // stacked areas
+    let sc = svg(&chart(Kind::Scatter { points: vec![(-2.0, 5.0), (3.0, 7.5)] }), Theme::Dark, 900.0, 480.0);
+    assert!(sc.contains("<title>(-2, 5)</title>") && sc.contains("#1a1a19"));
+}
+
+#[test]
+fn nice_ranges() {
+    assert_eq!(epi_graph::nice_range(-2.0, 3.0, 5), (-2.0, 1.0, 3.0));
+    assert_eq!(epi_graph::nice_range(21.0, 89.0, 6), (20.0, 20.0, 100.0));
+}

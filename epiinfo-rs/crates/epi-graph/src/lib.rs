@@ -12,6 +12,8 @@
 //!   ("Column"/"Bar").
 //! * [`Kind::Steps`] – step functions such as Kaplan–Meier curves, with
 //!   censoring ticks.
+//! * [`Kind::Bars`] (horizontal), [`Kind::Lines`] (line or stacked area),
+//!   [`Kind::Pie`] (a ring with shares) and [`Kind::Scatter`].
 
 use std::fmt::Write;
 
@@ -45,6 +47,15 @@ pub enum Kind {
     Columns { categories: Vec<String>, series: Vec<Series>, stacked: bool },
     /// Step functions on a numeric x axis (y from 0).
     Steps { series: Vec<StepSeries>, y_max: Option<f64> },
+    /// Horizontal bars, one per category (series side by side).
+    Bars { categories: Vec<String>, series: Vec<Series> },
+    /// Lines through the categories in order; `area` fills under them
+    /// (stacked when there are several series).
+    Lines { categories: Vec<String>, series: Vec<Series>, area: bool },
+    /// Parts of a whole, as a ring (donut) with each share labelled.
+    Pie { slices: Vec<(String, f64)> },
+    /// Points on two numeric axes.
+    Scatter { points: Vec<(f64, f64)> },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -113,6 +124,20 @@ pub fn nice_axis(max: f64, target: usize) -> (f64, f64) {
     (step, (max / step).ceil() * step)
 }
 
+/// A "nice" range covering lo..hi: (start, step, end).
+pub fn nice_range(lo: f64, hi: f64, target: usize) -> (f64, f64, f64) {
+    if !(lo.is_finite() && hi.is_finite()) {
+        return (0.0, 1.0, 1.0);
+    }
+    if hi - lo < 1e-12 {
+        return nice_range(lo - 1.0, hi + 1.0, target);
+    }
+    let raw = (hi - lo) / target as f64;
+    let mag = 10f64.powf(raw.log10().floor());
+    let step = [1.0, 2.0, 2.5, 5.0, 10.0].iter().map(|m| m * mag).find(|s| *s >= raw).unwrap_or(10.0 * mag);
+    ((lo / step).floor() * step, step, (hi / step).ceil() * step)
+}
+
 fn fmt_tick(v: f64) -> String {
     if (v - v.round()).abs() < 1e-9 {
         format!("{}", v.round() as i64)
@@ -141,6 +166,50 @@ fn top_rounded(o: &mut String, x: f64, y: f64, w: f64, h: f64, r: f64, fill: &st
     .unwrap();
 }
 
+/// A horizontal bar rounded at its right (data) end.
+fn right_rounded(o: &mut String, x: f64, y: f64, w: f64, h: f64, r: f64, fill: &str, tip: &str) {
+    let r = r.min(h / 2.0).min(w);
+    if h <= 0.0 || w <= 0.0 {
+        return;
+    }
+    writeln!(
+        o,
+        r#"<path d="M{x:.2},{y:.2}H{x1:.2}Q{xr:.2},{y:.2} {xr:.2},{y1:.2}V{y2:.2}Q{xr:.2},{yb:.2} {x1:.2},{yb:.2}H{x:.2}Z" fill="{fill}"><title>{tip}</title></path>"#,
+        x1 = x + w - r,
+        xr = x + w,
+        y1 = y + r,
+        y2 = y + h - r,
+        yb = y + h,
+        tip = esc(tip)
+    )
+    .unwrap();
+}
+
+/// Title and (for two or more series) legend; returns the y where the plot
+/// may start.
+fn header(o: &mut String, c: &Chart, p: &Palette, width: f64, names: &[String]) -> f64 {
+    let font = r#"font-family="Lato, 'Noto Sans', 'Noto Sans Myanmar', sans-serif""#;
+    let mut top = 20.0;
+    if !c.title.is_empty() {
+        writeln!(o, r#"<text x="16" y="30" font-family="Poppins, Lato, sans-serif" font-weight="600" font-size="18" fill="{}">{}</text>"#, p.ink, esc(&c.title)).unwrap();
+        top = 44.0;
+    }
+    if names.len() >= 2 {
+        let mut x = 16.0;
+        let y = top + 6.0;
+        for (i, n) in names.iter().enumerate() {
+            let w = text_w(n, 12.0) + 30.0;
+            if x + w > width - 16.0 {
+                break;
+            }
+            writeln!(o, r#"<rect x="{x}" y="{}" width="12" height="12" rx="3" fill="{}"/><text x="{}" y="{}" {font} font-size="12" fill="{}">{}</text>"#, y - 10.0, colour(p, i), x + 18.0, y, p.ink2, esc(n)).unwrap();
+            x += w;
+        }
+        top += 22.0;
+    }
+    top
+}
+
 fn plain_rect(o: &mut String, x: f64, y: f64, w: f64, h: f64, fill: &str, tip: &str) {
     if h <= 0.0 || w <= 0.0 {
         return;
@@ -165,35 +234,17 @@ impl Frame {
 }
 
 /// Title, legend, y grid with ticks, axis titles. Returns the plot frame.
-fn chrome(o: &mut String, c: &Chart, p: &Palette, width: f64, height: f64, y_top: f64, y_step: f64, names: &[String], percent: bool) -> Frame {
+fn chrome(o: &mut String, c: &Chart, p: &Palette, width: f64, height: f64, y_lo: f64, y_top: f64, y_step: f64, names: &[String], percent: bool) -> Frame {
     let font = r#"font-family="Lato, 'Noto Sans', 'Noto Sans Myanmar', sans-serif""#;
-    let mut top = 20.0;
-    if !c.title.is_empty() {
-        writeln!(o, r#"<text x="16" y="30" font-family="Poppins, Lato, sans-serif" font-weight="600" font-size="18" fill="{}">{}</text>"#, p.ink, esc(&c.title)).unwrap();
-        top = 44.0;
-    }
-    // legend for two or more series (identity never by colour alone: names beside swatches)
-    if names.len() >= 2 {
-        let mut x = 16.0;
-        let y = top + 6.0;
-        for (i, n) in names.iter().enumerate() {
-            let w = text_w(n, 12.0) + 30.0;
-            if x + w > width - 16.0 {
-                break;
-            }
-            writeln!(o, r#"<rect x="{x}" y="{}" width="12" height="12" rx="3" fill="{}"/><text x="{}" y="{}" {font} font-size="12" fill="{}">{}</text>"#, y - 10.0, colour(p, i), x + 18.0, y, p.ink2, esc(n)).unwrap();
-            x += w;
-        }
-        top += 22.0;
-    }
-    let ticks: Vec<f64> = (0..).map(|k| k as f64 * y_step).take_while(|v| *v <= y_top + 1e-9).collect();
+    let top = header(o, c, p, width, names);
+    let ticks: Vec<f64> = (0..).map(|k| y_lo + k as f64 * y_step).take_while(|v| *v <= y_top + 1e-9).collect();
     let tick_label = |v: f64| if percent { format!("{}%", fmt_tick(v * 100.0)) } else { fmt_tick(v) };
     let label_w = ticks.iter().map(|v| text_w(&tick_label(*v), 11.0)).fold(0.0, f64::max);
     let left = 16.0 + if c.y_title.is_empty() { 0.0 } else { 20.0 } + label_w + 8.0;
     let f = Frame { left, top: top + 10.0, right: width - 20.0, bottom: height - if c.x_title.is_empty() { 44.0 } else { 62.0 } };
     for v in &ticks {
-        let y = f.bottom - v / y_top * f.h();
-        let line = if *v == 0.0 { p.axis } else { p.grid };
+        let y = f.bottom - (v - y_lo) / (y_top - y_lo) * f.h();
+        let line = if v.abs() < 1e-12 || *v == y_lo { p.axis } else { p.grid };
         writeln!(o, r#"<line x1="{:.2}" x2="{:.2}" y1="{y:.2}" y2="{y:.2}" stroke="{line}" stroke-width="1"/>"#, f.left, f.right).unwrap();
         writeln!(o, r#"<text x="{:.2}" y="{:.2}" text-anchor="end" {font} font-size="11" fill="{}">{}</text>"#, f.left - 6.0, y + 4.0, p.muted, tick_label(*v)).unwrap();
     }
@@ -232,7 +283,7 @@ pub fn svg(c: &Chart, theme: Theme, width: f64, height: f64) -> String {
             let totals: Vec<f64> = (0..bins.len()).map(|i| series.iter().map(|s| s.values[i]).sum()).collect();
             let (step, top) = nice_axis(totals.iter().copied().fold(0.0, f64::max), 6);
             let names: Vec<String> = series.iter().map(|s| s.name.clone()).collect();
-            let f = chrome(&mut o, c, p, width, height, top, step, &names, false);
+            let f = chrome(&mut o, c, p, width, height, 0.0, top, step, &names, false);
             let slot = f.w() / bins.len().max(1) as f64;
             let gap = if slot > 6.0 { 2.0 } else { 0.0 };
             for (i, bin) in bins.iter().enumerate() {
@@ -266,7 +317,7 @@ pub fn svg(c: &Chart, theme: Theme, width: f64, height: f64) -> String {
             };
             let (step, top) = nice_axis(max, 6);
             let names: Vec<String> = series.iter().map(|s| s.name.clone()).collect();
-            let f = chrome(&mut o, c, p, width, height, top, step, &names, false);
+            let f = chrome(&mut o, c, p, width, height, 0.0, top, step, &names, false);
             let slot = f.w() / n as f64;
             let bars = if *stacked { 1 } else { series.len().max(1) };
             // ≤ 24px per bar; the rest of the slot is air
@@ -302,7 +353,7 @@ pub fn svg(c: &Chart, theme: Theme, width: f64, height: f64) -> String {
             let (ystep, ytop) = if (ymax - 1.0).abs() < 1e-12 { (0.25, 1.0) } else { nice_axis(ymax, 5) };
             let names: Vec<String> = series.iter().map(|s| s.name.clone()).collect();
             let percent = (ytop - 1.0).abs() < 1e-12;
-            let f = chrome(&mut o, c, p, width, height, ytop, ystep, &names, percent);
+            let f = chrome(&mut o, c, p, width, height, 0.0, ytop, ystep, &names, percent);
             let xmax = series.iter().flat_map(|s| s.points.iter().chain(&s.marks).map(|q| q.0)).fold(0.0, f64::max);
             let (xstep, xtop) = nice_axis(xmax, 8);
             let sx = |x: f64| f.left + x / xtop * f.w();
@@ -323,6 +374,144 @@ pub fn svg(c: &Chart, theme: Theme, width: f64, height: f64) -> String {
                 for &(x, y) in &s.marks {
                     writeln!(o, r#"<line x1="{0:.2}" x2="{0:.2}" y1="{1:.2}" y2="{2:.2}" stroke="{3}" stroke-width="2" stroke-linecap="round"><title>{4}: censored at {5}</title></line>"#, sx(x), sy(y) - 5.0, sy(y) + 5.0, colour(p, i), esc(&s.name), fmt_tick(x)).unwrap();
                 }
+            }
+        }
+        Kind::Bars { categories, series } => {
+            let names: Vec<String> = series.iter().map(|s| s.name.clone()).collect();
+            let font = r#"font-family="Lato, 'Noto Sans', 'Noto Sans Myanmar', sans-serif""#;
+            let max = series.iter().flat_map(|s| s.values.iter().copied()).fold(0.0, f64::max);
+            let (step, top) = nice_axis(max, 6);
+            // title and legend; then category labels on the left, values along the bottom
+            let head = header(&mut o, c, p, width, &names);
+            let label_w = categories.iter().map(|l| text_w(l, 12.0)).fold(0.0, f64::max).min(width * 0.35);
+            let f = Frame { left: 16.0 + label_w + 10.0, top: head + 6.0, right: width - 24.0, bottom: height - if c.x_title.is_empty() { 34.0 } else { 52.0 } };
+            for k in (0..).map(|k| k as f64 * step).take_while(|v| *v <= top + 1e-9) {
+                let x = f.left + k / top * f.w();
+                let line = if k == 0.0 { p.axis } else { p.grid };
+                writeln!(o, r#"<line x1="{x:.2}" x2="{x:.2}" y1="{:.2}" y2="{:.2}" stroke="{line}" stroke-width="1"/>"#, f.top, f.bottom).unwrap();
+                writeln!(o, r#"<text x="{x:.2}" y="{:.2}" text-anchor="middle" {font} font-size="11" fill="{}">{}</text>"#, f.bottom + 16.0, p.muted, fmt_tick(k)).unwrap();
+            }
+            if !c.x_title.is_empty() {
+                writeln!(o, r#"<text x="{:.2}" y="{:.2}" text-anchor="middle" {font} font-size="12" fill="{}">{}</text>"#, f.left + f.w() / 2.0, height - 14.0, p.ink2, esc(&c.x_title)).unwrap();
+            }
+            let slot = f.h() / categories.len().max(1) as f64;
+            let bars = series.len().max(1) as f64;
+            let bh = ((slot * 0.7 - 2.0 * (bars - 1.0)) / bars).min(24.0).max(1.0);
+            let group = bh * bars + 2.0 * (bars - 1.0);
+            for (i, cat) in categories.iter().enumerate() {
+                let y0 = f.top + slot * i as f64 + (slot - group) / 2.0;
+                writeln!(o, r#"<text x="{:.2}" y="{:.2}" text-anchor="end" {font} font-size="12" fill="{}">{}</text>"#, f.left - 8.0, y0 + group / 2.0 + 4.0, p.ink2, esc(cat)).unwrap();
+                for (k, s) in series.iter().enumerate() {
+                    let w = s.values[i] / top * f.w();
+                    let tip = if series.len() > 1 { format!("{cat} · {}: {}", s.name, fmt_tick(s.values[i])) } else { format!("{cat}: {}", fmt_tick(s.values[i])) };
+                    right_rounded(&mut o, f.left, y0 + k as f64 * (bh + 2.0), w, bh, 4.0, colour(p, k), &tip);
+                }
+            }
+        }
+        Kind::Lines { categories, series, area } => {
+            let n = categories.len();
+            let stacked = *area && series.len() > 1;
+            let max = if stacked {
+                (0..n).map(|i| series.iter().map(|s| s.values[i]).sum::<f64>()).fold(0.0, f64::max)
+            } else {
+                series.iter().flat_map(|s| s.values.iter().copied()).fold(0.0, f64::max)
+            };
+            let (step, top) = nice_axis(max, 6);
+            let names: Vec<String> = series.iter().map(|s| s.name.clone()).collect();
+            let f = chrome(&mut o, c, p, width, height, 0.0, top, step, &names, false);
+            let slot = f.w() / n.max(1) as f64;
+            let sx = |i: usize| f.left + slot * (i as f64 + 0.5);
+            let sy = |v: f64| f.bottom - v / top * f.h();
+            let mut below = vec![0.0; n];
+            for (k, s) in series.iter().enumerate() {
+                let tops: Vec<f64> = (0..n).map(|i| if stacked { below[i] + s.values[i] } else { s.values[i] }).collect();
+                if *area {
+                    let mut d = format!("M{:.2},{:.2}", sx(0), sy(tops[0]));
+                    for i in 1..n {
+                        write!(d, "L{:.2},{:.2}", sx(i), sy(tops[i])).unwrap();
+                    }
+                    for i in (0..n).rev() {
+                        write!(d, "L{:.2},{:.2}", sx(i), sy(if stacked { below[i] } else { 0.0 })).unwrap();
+                    }
+                    let opacity = if stacked { 0.85 } else { 0.25 };
+                    writeln!(o, r#"<path d="{d}Z" fill="{}" fill-opacity="{opacity}"/>"#, colour(p, k)).unwrap();
+                }
+                let mut d = String::new();
+                for i in 0..n {
+                    write!(d, "{}{:.2},{:.2}", if i == 0 { "M" } else { "L" }, sx(i), sy(tops[i])).unwrap();
+                }
+                writeln!(o, r#"<path d="{d}" fill="none" stroke="{}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>"#, colour(p, k)).unwrap();
+                // points with a surface ring; the tooltip carries the value
+                if n <= 60 {
+                    for i in 0..n {
+                        let tip = if series.len() > 1 { format!("{} · {}: {}", categories[i], s.name, fmt_tick(s.values[i])) } else { format!("{}: {}", categories[i], fmt_tick(s.values[i])) };
+                        writeln!(o, r#"<circle cx="{:.2}" cy="{:.2}" r="4" fill="{}" stroke="{}" stroke-width="2"><title>{}</title></circle>"#, sx(i), sy(tops[i]), colour(p, k), p.surface, esc(&tip)).unwrap();
+                    }
+                }
+                if stacked {
+                    below = tops;
+                }
+            }
+            x_labels(&mut o, &f, p, categories, slot);
+        }
+        Kind::Pie { slices } => {
+            let font = r#"font-family="Lato, 'Noto Sans', 'Noto Sans Myanmar', sans-serif""#;
+            let names: Vec<String> = Vec::new(); // the list beside the ring is the legend
+            let head = header(&mut o, c, p, width, &names);
+            let total: f64 = slices.iter().map(|s| s.1).sum();
+            let r = ((height - head - 30.0) / 2.0).min(width * 0.25).max(20.0);
+            let (cx, cy) = (24.0 + r, head + 10.0 + r);
+            let inner = r * 0.58;
+            let mut a0 = -std::f64::consts::FRAC_PI_2;
+            for (k, (name, v)) in slices.iter().enumerate() {
+                if *v <= 0.0 || total <= 0.0 {
+                    continue;
+                }
+                let sweep = v / total * std::f64::consts::TAU;
+                let a1 = a0 + sweep;
+                let tip = format!("{name}: {} ({:.1}%)", fmt_tick(*v), v / total * 100.0);
+                if sweep >= std::f64::consts::TAU - 1e-9 {
+                    writeln!(o, r#"<circle cx="{cx:.2}" cy="{cy:.2}" r="{:.2}" fill="none" stroke="{}" stroke-width="{:.2}"><title>{}</title></circle>"#, (r + inner) / 2.0, colour(p, k), r - inner, esc(&tip)).unwrap();
+                } else {
+                    let pt = |rad: f64, a: f64| (cx + rad * a.cos(), cy + rad * a.sin());
+                    let large = if sweep > std::f64::consts::PI { 1 } else { 0 };
+                    let (x0, y0) = pt(r, a0);
+                    let (x1, y1) = pt(r, a1);
+                    let (x2, y2) = pt(inner, a1);
+                    let (x3, y3) = pt(inner, a0);
+                    // a 2px surface-coloured edge separates neighbouring slices
+                    writeln!(o, r#"<path d="M{x0:.2},{y0:.2}A{r:.2},{r:.2} 0 {large} 1 {x1:.2},{y1:.2}L{x2:.2},{y2:.2}A{inner:.2},{inner:.2} 0 {large} 0 {x3:.2},{y3:.2}Z" fill="{}" stroke="{}" stroke-width="2" stroke-linejoin="round"><title>{}</title></path>"#, colour(p, k), p.surface, esc(&tip)).unwrap();
+                }
+                a0 = a1;
+            }
+            writeln!(o, r#"<text x="{cx:.2}" y="{:.2}" text-anchor="middle" font-family="Poppins, Lato, sans-serif" font-weight="600" font-size="20" fill="{}">{}</text>"#, cy + 2.0, p.ink, fmt_tick(total)).unwrap();
+            writeln!(o, r#"<text x="{cx:.2}" y="{:.2}" text-anchor="middle" {font} font-size="11" fill="{}">total</text>"#, cy + 18.0, p.muted).unwrap();
+            // legend with counts and shares, so identity is never colour alone
+            let lx = cx + r + 36.0;
+            for (k, (name, v)) in slices.iter().enumerate() {
+                let y = head + 22.0 + k as f64 * 24.0;
+                let share = if total > 0.0 { v / total * 100.0 } else { 0.0 };
+                writeln!(o, r#"<rect x="{lx:.2}" y="{:.2}" width="12" height="12" rx="3" fill="{}"/><text x="{:.2}" y="{y:.2}" {font} font-size="13" fill="{}">{}</text><text x="{:.2}" y="{y:.2}" {font} font-size="13" fill="{}">{} ({share:.1}%)</text>"#, y - 10.0, colour(p, k), lx + 20.0, p.ink, esc(name), lx + 20.0 + text_w(name, 13.0) + 12.0, p.ink2, fmt_tick(*v)).unwrap();
+            }
+        }
+        Kind::Scatter { points } => {
+            let xs = points.iter().map(|q| q.0);
+            let ys = points.iter().map(|q| q.1);
+            let (xlo, xhi) = (xs.clone().fold(f64::INFINITY, f64::min), xs.fold(f64::NEG_INFINITY, f64::max));
+            let (ylo, yhi) = (ys.clone().fold(f64::INFINITY, f64::min), ys.fold(f64::NEG_INFINITY, f64::max));
+            let (x0, xstep, x1) = nice_range(xlo, xhi, 8);
+            let (y0, ystep, y1) = nice_range(ylo, yhi, 6);
+            let f = chrome(&mut o, c, p, width, height, y0, y1, ystep, &[], false);
+            let font = r#"font-family="Lato, 'Noto Sans', 'Noto Sans Myanmar', sans-serif""#;
+            let sx = |x: f64| f.left + (x - x0) / (x1 - x0) * f.w();
+            let sy = |y: f64| f.bottom - (y - y0) / (y1 - y0) * f.h();
+            for k in (0..).map(|k| x0 + k as f64 * xstep).take_while(|v| *v <= x1 + 1e-9) {
+                writeln!(o, r#"<text x="{:.2}" y="{:.2}" text-anchor="middle" {font} font-size="11" fill="{}">{}</text>"#, sx(k), f.bottom + 16.0, p.muted, fmt_tick(k)).unwrap();
+            }
+            // many points: smaller and translucent so overlaps show
+            let (r, op) = if points.len() > 500 { (3.0, 0.5) } else { (4.0, 0.85) };
+            for &(x, y) in points {
+                writeln!(o, r#"<circle cx="{:.2}" cy="{:.2}" r="{r}" fill="{}" fill-opacity="{op}" stroke="{}" stroke-width="1.5"><title>({}, {})</title></circle>"#, sx(x), sy(y), colour(p, 0), p.surface, fmt_tick(x), fmt_tick(y)).unwrap();
             }
         }
     }

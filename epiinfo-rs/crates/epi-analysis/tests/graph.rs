@@ -8,7 +8,7 @@ use std::path::PathBuf;
 fn series(g: &epi_analysis::graph::Graph) -> Vec<(String, Vec<f64>)> {
     match &g.chart.kind {
         Kind::EpiCurve { series, .. } | Kind::Columns { series, .. } => series.iter().map(|s| (s.name.clone(), s.values.clone())).collect(),
-        Kind::Steps { .. } => vec![],
+        _ => vec![],
     }
 }
 
@@ -59,4 +59,21 @@ fn oswego_hourly_curve() {
     let s = series(&g);
     assert_eq!(s.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["Female", "Male"]);
     assert_eq!(s.iter().map(|x| x.1.iter().sum::<f64>()).sum::<f64>(), 46.0);
+}
+
+#[test]
+fn count_chart_kinds_and_scatter() {
+    use epi_analysis::graph::{counts, scatter, CountChart};
+    let d = epi_data::open(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/km_data.csv"), None).unwrap();
+    let pie = counts(&d, "TREATMENT", Some("RELAPSE"), CountChart::Pie).unwrap();
+    let Kind::Pie { slices } = &pie.chart.kind else { panic!() };
+    assert_eq!(slices, &[("6-MP".to_string(), 21.0), ("Placebo".to_string(), 21.0)]);
+    assert!(epi_analysis::graph::table(&pie).contains("50.0%"));
+    assert!(matches!(counts(&d, "TREATMENT", None, CountChart::Bar).unwrap().chart.kind, Kind::Bars { .. }));
+    assert!(matches!(counts(&d, "TREATMENT", None, CountChart::Area).unwrap().chart.kind, Kind::Lines { area: true, .. }));
+    let (sc, missing) = scatter(&d, "SURVTIME", "CENSORED").unwrap();
+    assert_eq!(missing, 1);
+    let Kind::Scatter { points } = sc.kind else { panic!() };
+    assert_eq!(points.len(), 41);
+    assert!(scatter(&d, "TREATMENT", "SURVTIME").is_err());
 }
