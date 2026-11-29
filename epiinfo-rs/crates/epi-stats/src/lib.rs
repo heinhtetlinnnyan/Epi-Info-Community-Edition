@@ -6,6 +6,7 @@
 pub mod binomial;
 pub mod dist;
 pub mod exact;
+pub mod freq;
 pub mod matched;
 pub mod mxn;
 pub mod poisson;

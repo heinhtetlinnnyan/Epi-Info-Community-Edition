@@ -15,6 +15,7 @@
     <Compile Include="../../../StatisticsRepository/Table.vb" Link="Table.vb" />
     <Compile Include="../../../StatisticsRepository/StatLib.vb" Link="StatLib.vb" />
     <Compile Include="../../../StatisticsRepository/EIExact.vb" Link="EIExact.vb" />
+    <Compile Include="../../../StatisticsRepository/freq.vb" Link="freq.vb" />
     <Compile Include="Compat.vb" />
   </ItemGroup>
   <ItemGroup>

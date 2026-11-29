@@ -17,6 +17,8 @@
 //   dotnet run -- matched   < "X,Y"  (X = case exposed & control not, Y = the reverse)
 //   dotnet run -- mxn       < "row;row;..." each row "n n n" (SingleMxN.CalcChiSq / CalcFisher,
 //       non-classic layout as the Dashboard crosstab; df and p as Analysis TABLES)
+//   dotnet run -- freqci    < "count,total"  (cFreq.ExactCI and cFreq.WILSON from freq.vb,
+//       the limits Analysis FREQ prints; it uses exact below n = 300, Wilson from 300)
 //   dotnet run -- strata    < "a b c d;a b c d;..."  (summary of StatCalc's 2 x 2 x N,
 //       same calls and zero-cell branches as EpiDashboard/StatCalc/TwoByTwo.xaml.cs)
 using System.Globalization;
@@ -31,16 +33,38 @@ var header = mode switch
     "poisson" => "observed,expected,lt,le,eq,ge,gt",
     "binomial" => "n,x,pct,lt,le,eq,ge,gt,p2,lcl,ucl",
     "mxn" => "rows|chi|flag|df|p|fisherP",
+    "freqci" => "count,total,exactLower,exactUpper,wilsonLower,wilsonUpper",
     "strata" => "rows|mhOR|mhORlo|mhORhi|mhRR|mhRRlo|mhRRhi|cmle|exactLo|exactHi|chiUnc|pUnc|chiCor|pCor",
     "matched" => "X,Y,or,orLower,orUpper,fisherLower,fisherUpper,mcnUnc,mcnUncP,mcnCor,mcnCorP,fisherP,fisher2P",
-    _ => throw new ArgumentException("mode must be popsurvey, cohort, trend, poisson, binomial, matched, strata or mxn"),
+    _ => throw new ArgumentException("mode must be popsurvey, cohort, trend, poisson, binomial, matched, strata, mxn or freqci"),
 };
 Console.WriteLine(header);
 string line;
+int hung = 0;
 while ((line = Console.ReadLine()) != null)
 {
     line = line.Trim();
     if (line.Length == 0 || line.StartsWith("#")) continue;
+    if (mode == "freqci")
+    {
+        var pc = line.Split(',');
+        double a = double.Parse(pc[0], CultureInfo.InvariantCulture), m = double.Parse(pc[1], CultureInfo.InvariantCulture);
+        var f = new StatisticsRepository.cFreq();
+        double el = double.NaN, eu = double.NaN, wl = 0, wu = 0;
+        // FREQ only calls ExactCI below n = 300 (Wilson above); ExactCI also
+        // loops forever for large n (e.g. 1 of 1000). Below 300, give it 2 s
+        // on a background thread and record NaN if it does not return.
+        if (m >= 300) { f.WILSON(a, m, 1.96, ref wl, ref wu); Console.WriteLine($"{line},NaN,NaN,{wl.ToString("R", CultureInfo.InvariantCulture)},{wu.ToString("R", CultureInfo.InvariantCulture)}"); continue; }
+        var t = new System.Threading.Thread(() => { double l = 0, u = 0; f.ExactCI(a, m, 95.0, ref l, ref u); el = l; eu = u; }) { IsBackground = true };
+        t.Start();
+        bool done = t.Join(2000);
+        if (!done) { el = double.NaN; eu = double.NaN; hung++; }
+        f.WILSON(a, m, 1.96, ref wl, ref wu);
+        Console.WriteLine($"{line},{string.Join(",", new[] { el, eu, wl, wu }.Select(v => v.ToString("R", CultureInfo.InvariantCulture)))}");
+        Console.Out.Flush();
+        if (hung >= 20) { Console.Error.WriteLine("too many hung ExactCI calls; stopping"); break; }
+        continue;
+    }
     if (mode == "mxn")
     {
         var t = line.Split(';').Select(r => r.Trim().Split(' ').Select(v => int.Parse(v)).ToArray()).ToArray();

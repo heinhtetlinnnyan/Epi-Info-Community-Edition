@@ -51,6 +51,15 @@ fn lower(n: u64, k: u64, p: f64) -> f64 {
     }
 }
 
+/// Exact (Clopper–Pearson) limits for the proportion x / n:
+/// P(X ≥ x | pL) = α/2 and P(X ≤ x | pU) = α/2.
+pub fn clopper_pearson(n: u64, x: u64, confidence: f64) -> (f64, f64) {
+    let a2 = (1.0 - confidence) / 2.0;
+    let lo = if x == 0 { 0.0 } else { solve(|q| upper(n, x, q), a2) };
+    let hi = if x == n { 1.0 } else { solve(|q| upper(n, x + 1, q), 1.0 - a2) };
+    (lo, hi)
+}
+
 /// Solve f(p) = target for f increasing in p on (0, 1).
 fn solve(f: impl Fn(f64) -> f64, target: f64) -> f64 {
     let (mut lo, mut hi) = (0.0_f64, 1.0_f64);
@@ -78,9 +87,7 @@ pub fn binomial(n: u64, x: u64, p: f64) -> BinomialResult {
     let less = if x == 0 { 0.0 } else { lower(n, x - 1, p) };
     let p_two_tailed = (2.0 * less_equal.min(greater_equal)).min(1.0);
 
-    // Clopper–Pearson: P(X ≥ x | pL) = 0.025, P(X ≤ x | pU) = 0.025.
-    let ci_lower = if x == 0 { 0.0 } else { solve(|q| upper(n, x, q), 0.025) };
-    let ci_upper = if x == n { 1.0 } else { solve(|q| upper(n, x + 1, q), 0.975) };
+    let (ci_lower, ci_upper) = clopper_pearson(n, x, 0.95);
 
     BinomialResult { less, less_equal, equal, greater_equal, greater, p_two_tailed, ci_lower, ci_upper }
 }
