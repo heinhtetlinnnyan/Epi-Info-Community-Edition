@@ -6,4 +6,4 @@ pub mod tables;
 mod values;
 
 pub use freq::{freq, FreqOptions, FreqRow, FreqTable};
-pub use tables::{crosstab, CrossTab, TableStats};
+pub use tables::{crosstab, crosstab_strata, CrossTab, StratifiedTables, TableStats};

@@ -8,7 +8,7 @@ use epi_stats::TwoByTwo;
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: epi tables <a> <b> <c> <d> [--conf 0.95]
-       epi tables <file> [--form NAME] EXPOSURE OUTCOME
+       epi tables <file> [--form NAME] [--strata VAR] EXPOSURE OUTCOME
        epi freq <file> [--form NAME] [--missing] [--codes] VARIABLE...
 
   freq: file is .csv, .xlsx/.xls/.ods, .db (SQLite / Epi Info) or .mdb;
@@ -156,10 +156,11 @@ fn print_two_by_two(r: &epi_stats::TwoByTwoResults) {
 fn tables_data(args: &[String]) -> ExitCode {
     let mut it = args.iter();
     let path = it.next().expect("checked by caller");
-    let (mut form, mut vars) = (None, Vec::new());
+    let (mut form, mut strata, mut vars) = (None, None, Vec::new());
     while let Some(a) = it.next() {
         match a.as_str() {
             "--form" => form = it.next().cloned(),
+            "--strata" => strata = it.next().cloned(),
             v => vars.push(v.to_string()),
         }
     }
@@ -174,6 +175,9 @@ fn tables_data(args: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
+    if let Some(sv) = strata {
+        return tables_strata(&data, exposure, outcome, &sv);
+    }
     let t = match epi_analysis::crosstab(&data, exposure, outcome, None) {
         Ok(t) => t,
         Err(e) => {
@@ -222,6 +226,9 @@ fn num(v: f64) -> String {
 }
 
 fn p(v: f64) -> String {
+    if v.is_nan() {
+        return "Undefined".into();
+    }
     if v < 1e-10 {
         format!("{v:.2e}")
     } else {
@@ -285,4 +292,56 @@ fn print_freq(t: &epi_analysis::FreqTable) {
     if t.missing > 0 {
         println!("  ({} missing, not counted)", t.missing);
     }
+}
+
+fn tables_strata(data: &epi_data::Dataset, exposure: &str, outcome: &str, strata_var: &str) -> ExitCode {
+    let st = match epi_analysis::crosstab_strata(data, exposure, outcome, strata_var) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(1);
+        }
+    };
+    for (label, t) in &st.strata {
+        println!("\n  {} = {}", st.strata_var, label);
+        print_cells(&t.exposure, &t.outcome, &t.row_labels, &t.col_labels, &t.counts);
+        if t.is_two_by_two() {
+            if let Ok(epi_analysis::TableStats::TwoByTwo(r)) = t.stats(0.95) {
+                let f = |e: &Estimate| {
+                    let g = |v: Option<f64>| v.map(num).unwrap_or_else(|| "Undefined".into());
+                    format!("{} ({} - {})", g(e.value), g(e.lower), g(e.upper))
+                };
+                println!("  Odds ratio {}    Risk ratio {}", f(&r.odds_ratio), f(&r.risk_ratio));
+            }
+        }
+    }
+    if st.strata_missing > 0 {
+        println!("\n  ({} records with {} missing left out)", st.strata_missing, st.strata_var);
+    }
+    let Some(r) = st.summary(0.95) else {
+        println!("\n  (Summary statistics need every stratum to be 2 x 2.)\n");
+        return ExitCode::SUCCESS;
+    };
+    println!("\n  SUMMARY: crude and adjusted ({} strata)", st.strata.len());
+    println!("  {:<34}{:>10}  {:>10}  {:>10}", "", "Estimate", "Lower", "Upper");
+    row("Crude odds ratio (cross product)", &r.crude.odds_ratio, "T");
+    row("Adjusted odds ratio (MH)", &r.mh_odds_ratio, "RGB");
+    if let Some(e) = r.exact {
+        row("Adjusted odds ratio (MLE)", &Estimate { value: Some(e.cmle), lower: Some(e.fisher_lower), upper: Some(e.fisher_upper) }, "exact");
+    }
+    row("Crude risk ratio", &r.crude.risk_ratio, "T");
+    row("Adjusted risk ratio (MH)", &r.mh_risk_ratio, "GR");
+    println!("\n  {:<44}{:>10}  {:>3}  {:>12}", "", "Chi-square", "df", "p");
+    println!("  {:<44}{:>10}  {:>3}  {:>12}", "Mantel-Haenszel summary, uncorrected", num(r.mh_chi.value), 1, p(r.mh_chi.p));
+    println!("  {:<44}{:>10}  {:>3}  {:>12}", "Mantel-Haenszel summary, corrected", num(r.mh_chi_corrected.value), 1, p(r.mh_chi_corrected.p));
+    let h = &r.homogeneity;
+    for (name, x) in [
+        ("Homogeneity of OR: Breslow-Day-Tarone", h.breslow_day),
+        ("Homogeneity of OR: Woolf", h.woolf_odds_ratio),
+        ("Homogeneity of RR: Woolf", h.woolf_risk_ratio),
+    ] {
+        println!("  {:<44}{:>10}  {:>3}  {:>12}", name, num(x.value), x.df, p(x.p));
+    }
+    println!();
+    ExitCode::SUCCESS
 }

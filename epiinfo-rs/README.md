@@ -18,8 +18,8 @@ replaces, and the tests check the Rust results against CDC's own code.
 | `epi-stats::stratified` – 2 x 2 x N: crude, Mantel–Haenszel OR (RGB limits) and RR (Greenland–Robins), MH chi-square, exact adjusted OR; on StatCalc's Tables screen | `Strat2X2.vb`, `EpiDashboard/StatCalc/TwoByTwo.xaml.cs` | done |
 | `epi-stats::mxn` – M x N tables: Pearson chi-square, Fisher's exact (network algorithm, memory-capped; simulated p-value fallback) | `Epi.Statistics/SingleMxN.cs` | done (no screen yet: it belongs to Analysis) |
 | `crates/epi-data` – datasets (number, text, yes/no, date; missing values); read CSV, Excel (.xlsx, .xls, .ods), SQLite, Epi Info 7 forms and Access `.mdb` projects (via mdbtools) | `Epi.Data.*`, Analysis `READ` | done |
-| `crates/epi-analysis` – FREQ (counts, percents, exact/Wilson limits as Epi Info, value labels); TABLES (2 x 2 with full statistics, larger tables with chi-square and Fisher); `epi freq`, `epi tables <file> EXPOSURE OUTCOME` | `Epi.Analysis.Statistics/Frequency.cs`, `freq.vb` | done |
-| Analysis: stratified TABLES (Breslow–Day), MEANS, date-times, regression, survival, command language, window | `Epi.Windows.Analysis`, `Epi.Analysis.Statistics`, `Epi.Core.Interpreter` | next |
+| `crates/epi-analysis` – FREQ (counts, percents, exact/Wilson limits as Epi Info, value labels); TABLES (2 x 2 with full statistics, larger tables with chi-square and Fisher, strata with MH, exact and Breslow–Day/Woolf homogeneity); `epi freq`, `epi tables <file> [--strata VAR] EXPOSURE OUTCOME` | `Epi.Analysis.Statistics/Frequency.cs`, `freq.vb` | done |
+| Analysis: MEANS, date-times, regression, survival, command language, window | `Epi.Windows.Analysis`, `Epi.Analysis.Statistics`, `Epi.Core.Interpreter` | next |
 | Projects and data entry: SQLite by default, PostgreSQL for shared use, `.mdb` import | `Epi.Windows.MakeView`, `Epi.Windows.Enter`, `Epi.Data.*` | planned |
 | Maps: through [RustGIS](https://github.com/opengeos/RustGIS) (egui, Apache-2.0) instead of the discontinued ESRI WPF client | `Epi.Windows.Mapping` | planned |
 
@@ -52,6 +52,7 @@ cargo test
 cargo run -p epi-cli -- tables 46 29 17 33
 cargo run -p epi-cli -- freq Sample.mdb --form Oswego ILL VANILLA
 cargo run -p epi-cli -- tables Sample.mdb --form Oswego VANILLA ILL
+cargo run -p epi-cli -- tables Sample.mdb --form Oswego --strata SEX VANILLA ILL
 RUSTC=rustc-1.97 cargo-1.97 run -p statcalc
 RUSTC=rustc-1.97 cargo-1.97 run -p statcalc -- --screenshot shot.png   # save the window and quit
 RUSTC=rustc-1.97 cargo-1.97 run -p statcalc -- --theme light --screenshot shot.png
@@ -119,6 +120,10 @@ Known differences from Epi Info, all deliberate:
   comment-legal and option fields ("1", "2"). Rust reads the labels from the
   project's code tables and option lists and shows "Male", "Female" (still in
   code order); `--codes` gives Epi Info's output.
+- **Stratified TABLES.** Records missing the stratifying variable are left
+  out (CDC makes them a stratum called "NULL"), and every stratum keeps the
+  same rows and columns. Breslow–Day is reported with Tarone's correction
+  (as Epi Info) and without it (as epiR); CDC's "bdOR"/"bdRR" are Woolf's tests.
 - **Confidence levels other than 90/95/99%.** CDC's fallback `ZFROMP(P)` returns
   a negative one-sided z. Rust uses the correct two-sided z. 90/95/99% keep
   CDC's rounded 1.64/1.96/2.58 so results match exactly.

@@ -67,3 +67,21 @@ fn oswego_vanilla_by_ill() {
     assert!((r.risk_ratio.value.unwrap() - 5.5741).abs() < 1e-4);
     assert!((r.odds_ratio.value.unwrap() - 23.4545).abs() < 1e-4);
 }
+
+/// Oswego VANILLA by ILL stratified by SEX: women 27/4/3/10, men 16/7/0/8;
+/// the strata add up to the crude table; MH odds ratio 37.64.
+#[test]
+fn oswego_vanilla_by_ill_by_sex() {
+    let Some(d) = project("Sample/Sample.mdb", "Oswego") else { return };
+    let s = epi_analysis::crosstab_strata(&d, "VANILLA", "ILL", "SEX").unwrap();
+    let counts: Vec<(&str, Vec<Vec<u64>>)> = s.strata.iter().map(|(l, t)| (l.as_str(), t.counts.clone())).collect();
+    assert_eq!(counts, [("Female", vec![vec![27, 4], vec![3, 10]]), ("Male", vec![vec![16, 7], vec![0, 8]])]);
+    let r = s.summary(0.95).unwrap();
+    assert_eq!(
+        (r.crude.odds_ratio.value.unwrap() * 1e4).round() / 1e4,
+        23.4545
+    );
+    assert!((r.mh_odds_ratio.value.unwrap() - 37.6398).abs() < 1e-4);
+    assert!(r.homogeneity.woolf_odds_ratio.value.is_nan()); // a zero cell
+    assert!((r.homogeneity.breslow_day.value - 0.8156).abs() < 1e-4);
+}
