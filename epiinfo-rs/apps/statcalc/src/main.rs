@@ -3,6 +3,7 @@
 //! Replaces `StatCalc/` (WinForms + WPF menu). The menu lists the same eight
 //! calculators as Epi Info 7; they are filled in one at a time.
 
+mod population_survey;
 mod two_by_two;
 
 use eframe::egui;
@@ -57,13 +58,14 @@ impl Calculator {
     }
 
     fn ready(self) -> bool {
-        matches!(self, Calculator::TwoByTwo)
+        matches!(self, Calculator::TwoByTwo | Calculator::PopulationSurvey)
     }
 }
 
 struct StatCalcApp {
     current: Calculator,
     two_by_two: two_by_two::TwoByTwoPanel,
+    population_survey: population_survey::PopulationSurveyPanel,
     shot: Option<Screenshot>,
 }
 
@@ -77,10 +79,11 @@ struct Screenshot {
 }
 
 impl StatCalcApp {
-    fn new(shot: Option<PathBuf>) -> Self {
+    fn new(shot: Option<PathBuf>, start: Option<Calculator>) -> Self {
         let mut app = Self {
             current: Calculator::TwoByTwo,
             two_by_two: Default::default(),
+            population_survey: Default::default(),
             shot: shot.map(|path| Screenshot {
                 path,
                 frames: 0,
@@ -90,6 +93,9 @@ impl StatCalcApp {
         };
         if app.shot.is_some() {
             app.two_by_two.fill_example();
+        }
+        if let Some(c) = start {
+            app.current = c;
         }
         app
     }
@@ -150,6 +156,7 @@ impl eframe::App for StatCalcApp {
         egui::CentralPanel::default().show(ui, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| match self.current {
                 Calculator::TwoByTwo => self.two_by_two.ui(ui),
+                Calculator::PopulationSurvey => self.population_survey.ui(ui),
                 other => {
                     ui.heading(other.label());
                     ui.label("Not built yet.");
@@ -162,9 +169,18 @@ impl eframe::App for StatCalcApp {
 fn main() -> eframe::Result {
     let mut args = std::env::args().skip(1);
     let mut shot = None;
+    let mut start = None;
     while let Some(a) = args.next() {
-        if a == "--screenshot" {
-            shot = args.next().map(PathBuf::from);
+        match a.as_str() {
+            "--screenshot" => shot = args.next().map(PathBuf::from),
+            // --open <n>: start on the n-th calculator in the menu (1-8).
+            "--open" => {
+                start = args
+                    .next()
+                    .and_then(|n| n.parse::<usize>().ok())
+                    .and_then(|n| Calculator::ALL.get(n.wrapping_sub(1)).copied())
+            }
+            _ => {}
         }
     }
     let options = eframe::NativeOptions {
@@ -177,6 +193,6 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "StatCalc",
         options,
-        Box::new(move |_cc| Ok(Box::new(StatCalcApp::new(shot)))),
+        Box::new(move |_cc| Ok(Box::new(StatCalcApp::new(shot, start)))),
     )
 }

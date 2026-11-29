@@ -1,0 +1,99 @@
+//! Sample size calculations.
+//!
+//! Replaces `EpiDashboard/StatCalc/PopulationSurvey.xaml.cs`
+//! (`CalculateSampleSizes`). Uses the exact normal quantile where CDC uses a
+//! bisection on an approximation; see `tests/popsurvey.rs` for the effect.
+
+use crate::dist::normal_quantile;
+
+/// The confidence levels StatCalc lists for a population survey.
+pub const SURVEY_CONFIDENCE_LEVELS: [f64; 7] = [0.80, 0.90, 0.95, 0.97, 0.99, 0.999, 0.9999];
+
+/// Inputs for a population survey or descriptive study, as in StatCalc.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PopulationSurvey {
+    /// Size of the population the sample is drawn from.
+    pub population: f64,
+    /// Expected frequency of the outcome, in percent (0–100).
+    pub expected_percent: f64,
+    /// Acceptable margin of error ("confidence limits"), in percentage points.
+    pub margin_percent: f64,
+    /// Design effect (1.0 for simple random sampling; ~2 for cluster surveys).
+    pub design_effect: f64,
+    /// Number of clusters (1 for no clustering).
+    pub clusters: u32,
+}
+
+/// Sample size at one confidence level.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SurveySize {
+    pub confidence: f64,
+    /// People needed in each cluster.
+    pub per_cluster: u64,
+    /// People needed in total (`per_cluster × clusters`).
+    pub total: u64,
+}
+
+impl PopulationSurvey {
+    /// Why the inputs can't be used, if they can't.
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if !(self.population >= 1.0) {
+            return Err("Population size must be at least 1.");
+        }
+        if !(self.expected_percent > 0.0 && self.expected_percent < 100.0) {
+            return Err("Expected frequency must be between 0 and 100%.");
+        }
+        if !(self.margin_percent > 0.0 && self.margin_percent < 100.0) {
+            return Err("Margin of error must be between 0 and 100%.");
+        }
+        if !(self.design_effect > 0.0) {
+            return Err("Design effect must be greater than 0.");
+        }
+        if self.clusters == 0 {
+            return Err("Number of clusters must be at least 1.");
+        }
+        Ok(())
+    }
+
+    /// Sample size for one two-sided confidence level.
+    ///
+    /// n0 = z² · p(100 − p) / d², corrected for a finite population
+    /// (n = n0 / (1 + n0 / N)), rounded, then multiplied by the design effect
+    /// and divided across clusters (rounded up).
+    pub fn size_at(&self, confidence: f64) -> SurveySize {
+        let z = normal_quantile(0.5 + confidence / 2.0);
+        let p = self.expected_percent;
+        let d = self.margin_percent.abs();
+        let n0 = z * z * p * (100.0 - p) / (d * d);
+        let n = n0 / (1.0 + n0 / self.population);
+        // Epi Info rounds with C#'s Math.Round, which sends halves to even.
+        let simple = n.round_ties_even();
+        let per_cluster = (self.design_effect * simple / self.clusters as f64).ceil() as u64;
+        SurveySize { confidence, per_cluster, total: per_cluster * self.clusters as u64 }
+    }
+
+    /// Sample sizes at all of StatCalc's confidence levels.
+    pub fn sizes(&self) -> Vec<SurveySize> {
+        SURVEY_CONFIDENCE_LEVELS.iter().map(|&c| self.size_at(c)).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn epi_info_default() {
+        // StatCalc's defaults: N = 999999, p = 50%, d = 5%, DEFF 1, 1 cluster.
+        let s = PopulationSurvey {
+            population: 999_999.0,
+            expected_percent: 50.0,
+            margin_percent: 5.0,
+            design_effect: 1.0,
+            clusters: 1,
+        };
+        let got: Vec<u64> = s.sizes().iter().map(|x| x.per_cluster).collect();
+        // Epi Info shows 1512 at 99.99% because its z is approximate (see tests/popsurvey.rs).
+        assert_eq!(got, vec![164, 270, 384, 471, 663, 1082, 1511]);
+    }
+}

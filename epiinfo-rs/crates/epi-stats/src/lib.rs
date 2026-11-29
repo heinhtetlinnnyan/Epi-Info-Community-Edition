@@ -5,6 +5,7 @@
 
 pub mod dist;
 pub mod exact;
+pub mod sample_size;
 pub mod table2x2;
 
 pub use table2x2::{TwoByTwo, TwoByTwoResults};

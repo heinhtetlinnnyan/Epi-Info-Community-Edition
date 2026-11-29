@@ -14,8 +14,8 @@ replaces, and the tests check the Rust results against CDC's own code.
 |---|---|---|
 | `crates/epi-stats` – 2x2 table: OR, RR, RD, chi-square, exact CMLE, Fisher and mid-p limits and p-values | `StatisticsRepository/Table.vb`, `EIExact.vb`, `StatLib.vb` | done, tested |
 | `apps/epi-cli` – `epi tables a b c d` | StatCalc "Tables 2x2" | done |
-| `apps/statcalc` – StatCalc window (egui): Tables (2 x 2) | `StatCalc/` | done |
-| StatCalc: population survey, cohort and case-control sample size, chi-square for trend, Poisson, binomial, matched pair, 2 x 2 x N strata | `StatCalc/`, `EpiDashboard/Controls/StatCalc*` | next, one at a time |
+| `apps/statcalc` – StatCalc window (egui): Tables (2 x 2), Population survey | `StatCalc/`, `EpiDashboard/StatCalc/PopulationSurvey.xaml.cs` | done |
+| StatCalc: cohort and case-control sample size, chi-square for trend, Poisson, binomial, matched pair, 2 x 2 x N strata | `StatCalc/`, `EpiDashboard/Controls/StatCalc*` | next, one at a time |
 | Stratified 2x2 (Mantel-Haenszel, exact), MxN tables | `Strat2X2.vb`, `Epi.Statistics/SingleMxN.cs` | planned |
 | Analysis: data with `polars`; FREQ, MEANS, TABLES, regression, survival | `Epi.Windows.Analysis`, `StatisticsRepository/*` | planned |
 | Projects and data entry: SQLite by default, PostgreSQL for shared use, `.mdb` import | `Epi.Windows.MakeView`, `Epi.Windows.Enter`, `Epi.Data.*` | planned |
@@ -47,6 +47,10 @@ Known differences from Epi Info, all deliberate:
 - **Small chi-square p-values.** CDC's `PfromX2` returns exactly 0 below about
   1e-7. Rust returns the true value, which R confirms (e.g. 7.764e-9 for
   100,50,50,100).
+- **Population survey at 97, 99 and 99.99%.** CDC finds z by bisection on an
+  approximation; Rust uses the exact value. Sizes are identical at 80, 90, 95
+  and 99.9%; at the other three, 83 of 1,524 test cases differ by at most 0.1%
+  (defaults at 99.99%: Rust 1,511, Epi Info 1,512).
 - **Confidence levels other than 90/95/99%.** CDC's fallback `ZFROMP(P)` returns
   a negative one-sided z. Rust uses the correct two-sided z. 90/95/99% keep
   CDC's rounded 1.64/1.96/2.58 so results match exactly.
