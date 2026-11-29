@@ -109,6 +109,19 @@ pub fn gamma_q(s: f64, x: f64) -> f64 {
     }
 }
 
+/// Regularized lower incomplete gamma function P(s, x) = 1 − Q(s, x),
+/// computed directly so small values keep their precision.
+pub fn gamma_p(s: f64, x: f64) -> f64 {
+    if x <= 0.0 {
+        return 0.0;
+    }
+    if x < s + 1.0 {
+        gamma_p_series(s, x)
+    } else {
+        1.0 - gamma_q_cf(s, x)
+    }
+}
+
 fn gamma_p_series(s: f64, x: f64) -> f64 {
     let mut sum = 1.0 / s;
     let mut term = sum;

@@ -4,12 +4,14 @@
 //   CalculateSampleSizes, ANorm, Norm  <- EpiDashboard/StatCalc/PopulationSurvey.xaml.cs
 //   Calculate (cohort)                 <- EpiDashboard/StatCalc/Cohort.xaml.cs
 //   GetChiSquareForTrend, calcP        <- EpiDashboard/StatCalc/ChiSquareControl.xaml.cs
+// Poisson calls CDC's own StatisticsRepository.Strat2x2.poipdf (Strat2X2.vb) directly.
 // Only the lines that wrote to text boxes were changed to return the values.
 //
 //   dotnet run -- popsurvey < "pop,freq,margin,de,clusters"
 //   dotnet run -- cohort    < "alpha,power,ratio,pUnexposed,oddsRatio,pExposed"
 //       (proportions as fractions; oddsRatio 0 means "use pExposed")
 //   dotnet run -- trend     < "score cases controls;score cases controls;..."
+//   dotnet run -- poisson   < "observed,expected"
 using System.Globalization;
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 
@@ -19,7 +21,8 @@ var header = mode switch
     "popsurvey" => "pop,freq,margin,de,clusters,n80,n90,n95,n97,n99,n999,n9999",
     "cohort" => "alpha,power,ratio,p2,or,p1,kelsey1,kelsey2,kelseyTotal,fleiss1,fleiss2,fleissTotal,fleissCC1,fleissCC2,fleissCCTotal",
     "trend" => "rows|chi|p|oddsRatios",
-    _ => throw new ArgumentException("mode must be popsurvey, cohort or trend"),
+    "poisson" => "observed,expected,lt,le,eq,ge,gt",
+    _ => throw new ArgumentException("mode must be popsurvey, cohort, trend or poisson"),
 };
 Console.WriteLine(header);
 string line;
@@ -35,6 +38,13 @@ while ((line = Console.ReadLine()) != null)
         continue;
     }
     var p = line.Split(',');
+    if (mode == "poisson")
+    {
+        double lt = 0, le = 0, eq = 0, ge = 0, gt = 0;
+        new StatisticsRepository.Strat2x2().poipdf(int.Parse(p[0]), double.Parse(p[1], CultureInfo.InvariantCulture), ref lt, ref le, ref eq, ref ge, ref gt);
+        Console.WriteLine($"{line},{string.Join(",", new[] { lt, le, eq, ge, gt }.Select(v => v.ToString("R", CultureInfo.InvariantCulture)))}");
+        continue;
+    }
     double D(int i) => double.Parse(p[i], CultureInfo.InvariantCulture);
     if (mode == "popsurvey")
     {

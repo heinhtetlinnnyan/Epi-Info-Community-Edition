@@ -14,8 +14,8 @@ replaces, and the tests check the Rust results against CDC's own code.
 |---|---|---|
 | `crates/epi-stats` – 2x2 table: OR, RR, RD, chi-square, exact CMLE, Fisher and mid-p limits and p-values | `StatisticsRepository/Table.vb`, `EIExact.vb`, `StatLib.vb` | done, tested |
 | `apps/epi-cli` – `epi tables a b c d` | StatCalc "Tables 2x2" | done |
-| `apps/statcalc` – StatCalc window (egui): Tables (2 x 2), Population survey, Cohort or cross-sectional, Unmatched case-control, Chi square for trend | `StatCalc/`, `EpiDashboard/StatCalc/{PopulationSurvey,Cohort,UnmatchedCaseControl,ChiSquareControl}.xaml.cs` | done |
-| StatCalc: Poisson, binomial, matched pair, 2 x 2 x N strata | `StatCalc/`, `EpiDashboard/Controls/StatCalc*` | next, one at a time |
+| `apps/statcalc` – StatCalc window (egui): Tables (2 x 2), Population survey, Cohort or cross-sectional, Unmatched case-control, Chi square for trend, Poisson | `StatCalc/`, `EpiDashboard/StatCalc/*.xaml.cs`, `Strat2X2.vb` (`poipdf`) | done |
+| StatCalc: binomial, matched pair, 2 x 2 x N strata | `StatCalc/`, `EpiDashboard/Controls/StatCalc*` | next, one at a time |
 | Stratified 2x2 (Mantel-Haenszel, exact), MxN tables | `Strat2X2.vb`, `Epi.Statistics/SingleMxN.cs` | planned |
 | Analysis: data with `polars`; FREQ, MEANS, TABLES, regression, survival | `Epi.Windows.Analysis`, `StatisticsRepository/*` | planned |
 | Projects and data entry: SQLite by default, PostgreSQL for shared use, `.mdb` import | `Epi.Windows.MakeView`, `Epi.Windows.Enter`, `Epi.Data.*` | planned |
@@ -56,6 +56,11 @@ Known differences from Epi Info, all deliberate:
   person per group (two in a total), always at a rounding boundary. Rust also
   works from the typed effect directly, where Epi Info first rounds the odds
   ratio to 5 decimals.
+- **Poisson with large counts.** CDC's `poipdf` computes λʲ directly, which
+  overflows for large counts; in the tests 25 of 310 inputs (all with 153+
+  observed events) came back as infinity or NaN. Rust uses the incomplete
+  gamma function and agrees with R's `ppois` to 12 digits everywhere,
+  and with CDC to 1e-9 wherever CDC returns a number.
 - **Confidence levels other than 90/95/99%.** CDC's fallback `ZFROMP(P)` returns
   a negative one-sided z. Rust uses the correct two-sided z. 90/95/99% keep
   CDC's rounded 1.64/1.96/2.58 so results match exactly.

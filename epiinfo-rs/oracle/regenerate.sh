@@ -14,4 +14,7 @@ dotnet run --project "$here/StatCalcOracle" -- cohort < "$here/cohort_inputs.csv
 python3 -I "$here/make_trend_inputs.py" > "$here/trend_inputs.csv"
 dotnet run --project "$here/StatCalcOracle" -- trend < "$here/trend_inputs.csv" 2>/dev/null > "$fx/trend_oracle.csv"
 Rscript "$here/r_trend.R" "$here/trend_inputs.csv" > "$fx/trend_r.csv"
+python3 -I "$here/make_poisson_inputs.py" > "$here/poisson_inputs.csv"
+dotnet run --project "$here/StatCalcOracle" -- poisson < "$here/poisson_inputs.csv" 2>/dev/null > "$fx/poisson_oracle.csv"
+Rscript "$here/r_poisson.R" "$here/poisson_inputs.csv" > "$fx/poisson_r.csv"
 echo "fixtures written to $fx"

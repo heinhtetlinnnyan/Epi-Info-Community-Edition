@@ -5,4 +5,8 @@
     <Nullable>disable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- CDC's VB statistics library (Strat2X2.vb: poipdf, binpdf), built as in StatCheck. -->
+    <ProjectReference Include="../StatisticsCore/StatisticsCore.vbproj" />
+  </ItemGroup>
 </Project>
