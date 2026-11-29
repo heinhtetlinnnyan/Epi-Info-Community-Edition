@@ -246,6 +246,11 @@ impl Session {
                 .map_err(|e| fail(e.to_string()))?;
                 self.say(report::logistic(&r, *confidence));
             }
+            Stmt::KmSurvival { time, group, status, failure } => {
+                let cur = self.current(line)?;
+                let r = crate::kmsurvival(&cur, time, Some(group), status, failure, 0.95).map_err(|e| fail(e.to_string()))?;
+                self.say(report::kmsurvival(&r, 0.95));
+            }
             Stmt::Regress { outcome, terms, confidence } => {
                 let cur = self.current(line)?;
                 let r = crate::regress(&cur, outcome, terms, *confidence).map_err(|e| fail(e.to_string()))?;

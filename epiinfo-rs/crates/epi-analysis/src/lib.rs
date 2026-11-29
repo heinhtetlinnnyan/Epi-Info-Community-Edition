@@ -2,6 +2,7 @@
 //! and the rest (see the README's roadmap).
 
 pub mod freq;
+pub mod kmsurvival;
 pub mod logistic;
 pub mod means;
 pub mod model;
@@ -12,6 +13,7 @@ pub mod tables;
 mod values;
 
 pub use freq::{freq, FreqOptions, FreqRow, FreqTable};
+pub use kmsurvival::{kmsurvival, KmResult};
 pub use logistic::{logistic, logistic_matched, LogisticResult};
 pub use model::{ModelError, TermSpec};
 pub use regress::{regress, RegressResult};

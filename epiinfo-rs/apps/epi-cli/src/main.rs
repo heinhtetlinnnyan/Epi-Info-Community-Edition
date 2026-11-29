@@ -15,6 +15,8 @@ const USAGE: &str = "usage: epi tables <a> <b> <c> <d> [--conf 0.95]
        epi means <file> [--form NAME] --hours FROM TO [BY]   (hours between two date-times)
        epi logistic <file> [--form NAME] [--conf 0.95] [--match SET] OUTCOME TERM...
              (--match: conditional logistic regression for matched sets)
+       epi kmsurvival <file> [--form NAME] [--by GROUP] TIME STATUS FAILURE-VALUE
+             e.g. epi kmsurvival Sample.mdb --form LEUKEM2 --by TREATMENT SURVTIME CENSORED 0
        epi regress <file> [--form NAME] [--conf 0.95] OUTCOME TERM...   (linear)
              terms: AGE, (AGEGROUP) for a number as categories, VANILLA*SEX
 
@@ -35,6 +37,7 @@ fn main() -> ExitCode {
         Some("run") => run_cmd(&args[1..]),
         Some("logistic") => model_cmd(&args[1..], false),
         Some("regress") => model_cmd(&args[1..], true),
+        Some("kmsurvival") => km_cmd(&args[1..]),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
@@ -289,6 +292,43 @@ fn model_cmd(args: &[String], linear: bool) -> ExitCode {
     match out {
         Ok(text) => {
             print!("{text}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn km_cmd(args: &[String]) -> ExitCode {
+    let mut it = args.iter();
+    let Some(path) = it.next() else {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    };
+    let (mut form, mut by, mut vars) = (None, None, Vec::new());
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--form" => form = it.next().cloned(),
+            "--by" => by = it.next().cloned(),
+            v => vars.push(v.to_string()),
+        }
+    }
+    let [time, status, failure] = &vars[..] else {
+        eprintln!("name the time, the status variable and the value meaning failure, e.g. epi kmsurvival data.csv --by TREATMENT SURVTIME CENSORED 0");
+        return ExitCode::from(2);
+    };
+    let data = match epi_data::open(std::path::Path::new(path), form.as_deref()) {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(1);
+        }
+    };
+    match epi_analysis::kmsurvival(&data, time, by.as_deref(), status, failure, 0.95) {
+        Ok(r) => {
+            print!("{}", report::kmsurvival(&r, 0.95));
             ExitCode::SUCCESS
         }
         Err(e) => {

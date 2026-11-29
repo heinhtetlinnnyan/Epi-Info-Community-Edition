@@ -1,6 +1,7 @@
 //! Text output for Analysis results, laid out as Epi Info prints them. Used
 //! by the `epi` command line and by programs run with the command language.
 
+use crate::kmsurvival::KmResult;
 use crate::logistic::LogisticResult;
 use crate::means::MeansResult;
 use crate::regress::RegressResult;
@@ -288,6 +289,38 @@ pub fn regress(r: &RegressResult, confidence: f64) -> String {
     writeln!(o, "\n  Cases included: {}", f.n).unwrap();
     if r.missing > 0 {
         writeln!(o, "  ({} records with a missing value left out)", r.missing).unwrap();
+    }
+    o.push('\n');
+    o
+}
+
+/// KMSURVIVAL output: a survival table per group, median survival, then the
+/// log-rank and Wilcoxon tests.
+pub fn kmsurvival(r: &KmResult, confidence: f64) -> String {
+    let mut o = String::new();
+    let pct = format!("{:.0}%", confidence * 100.0);
+    let by = r.group.as_deref().map(|g| format!(" by {g}")).unwrap_or_default();
+    writeln!(o, "\n  Kaplan-Meier Survival: {}{by}", r.time).unwrap();
+    let f = |v: f64| if v.is_nan() { "-".to_string() } else { format!("{v:.4}") };
+    for (label, c) in &r.groups {
+        if let Some(g) = &r.group {
+            writeln!(o, "\n  {g} = {label}").unwrap();
+        }
+        writeln!(o, "\n  {:>10}{:>9}{:>10}{:>10}{:>10}{:>10}{:>10}", "Time", "At risk", "Failures", "Censored", "Survival", format!("{pct} LCL"), format!("{pct} UCL")).unwrap();
+        for k in &c.rows {
+            writeln!(o, "  {:>10}{:>9}{:>10}{:>10}{:>10}{:>10}{:>10}", k.time, k.at_risk, k.failures, k.censored, f(k.survival), f(k.lower), f(k.upper)).unwrap();
+        }
+        let med = c.median.map_or("not reached".to_string(), |m| m.to_string());
+        writeln!(o, "  {} records, {} failures; median survival {med}", c.n, c.failures).unwrap();
+    }
+    if r.missing > 0 {
+        writeln!(o, "  ({} records with a missing value left out)", r.missing).unwrap();
+    }
+    if let Some((lr, wil)) = r.tests {
+        writeln!(o, "\n  {:<20}{:>12}{:>6}{:>14}", "Test", "Statistic", "D.F.", "P-Value").unwrap();
+        for (name, t) in [("Log-Rank", lr), ("Wilcoxon", wil)] {
+            writeln!(o, "  {:<20}{:>12}{:>6}{:>14}", name, num(t.statistic), t.df, p(t.p)).unwrap();
+        }
     }
     o.push('\n');
     o

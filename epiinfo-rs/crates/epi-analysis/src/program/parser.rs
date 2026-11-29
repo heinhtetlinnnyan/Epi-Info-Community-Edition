@@ -71,6 +71,8 @@ pub enum Stmt {
     Means { var: String, by: Option<String> },
     /// LOGISTIC outcome = terms [PVALUE=95%] [MATCHVAR=set]
     Logistic { outcome: String, terms: Vec<crate::TermSpec>, confidence: f64, match_var: Option<String> },
+    /// KMSURVIVAL time = group * status (failure value)
+    KmSurvival { time: String, group: String, status: String, failure: String },
     /// REGRESS outcome = terms [PVALUE=95%]
     Regress { outcome: String, terms: Vec<crate::TermSpec>, confidence: f64 },
     List { vars: Vec<String> },
@@ -239,6 +241,45 @@ impl Parser {
         }
         Ok(if cmd == "REGRESS" { Stmt::Regress { outcome, terms, confidence } } else { Stmt::Logistic { outcome, terms, confidence, match_var } })
     }
+    /// KMSURVIVAL SURVTIME = TREATMENT * CENSORED (0) [TIMEUNIT="weeks"] ...
+    fn kmsurvival(&mut self, line: usize) -> Result<Stmt, ParseError> {
+        let time = self.ident("the survival time variable")?;
+        self.expect_op("=")?;
+        let group = self.ident("the group variable")?;
+        self.expect_op("*")?;
+        let status = self.ident("the status (censoring) variable")?;
+        let failure = match self.next() {
+            Some(Tok::Yes) => "(+)".to_string(),
+            Some(Tok::No) => "(-)".to_string(),
+            Some(Tok::Op("(")) => {
+                let v = match self.next() {
+                    Some(Tok::Num(n)) => n.to_string(),
+                    Some(Tok::Str(s)) | Some(Tok::Ident(s)) => s,
+                    Some(Tok::Op("-")) => match self.next() {
+                        Some(Tok::Num(n)) => (-n).to_string(),
+                        _ => return Err(self.err("expected the failure value, e.g. (1)")),
+                    },
+                    _ => return Err(self.err("expected the failure value, e.g. (1)")),
+                };
+                self.expect_op(")")?;
+                v
+            }
+            _ => return Err(self.err("KMSURVIVAL needs the failure value in brackets after the status variable, e.g. CENSORED (0)")),
+        };
+        // options: TIMEUNIT, GRAPHTYPE, TITLETEXT only change the display;
+        // WEIGHTVAR and OUTTABLE are not run yet
+        while !self.at_eol() {
+            if self.is_kw("WEIGHTVAR") || self.is_kw("OUTTABLE") {
+                let o = if self.is_kw("WEIGHTVAR") { "WEIGHTVAR" } else { "OUTTABLE" };
+                self.rest_of_line();
+                return Ok(Stmt::Unsupported { command: format!("KMSURVIVAL with {o}"), line });
+            }
+            self.pos += 1;
+        }
+        self.skip_newlines();
+        Ok(Stmt::KmSurvival { time, group, status, failure })
+    }
+
     /// VAR, or (VAR) to treat a number as categorical
     fn base_term(&mut self) -> Result<(String, bool), ParseError> {
         if self.is_op("(") {
@@ -397,6 +438,7 @@ impl Parser {
             }
             "LOGISTIC" => self.model(line, "LOGISTIC"),
             "REGRESS" => self.model(line, "REGRESS"),
+            "KMSURVIVAL" => self.kmsurvival(line),
             "LIST" => {
                 let mut vars = Vec::new();
                 while !self.at_eol() {

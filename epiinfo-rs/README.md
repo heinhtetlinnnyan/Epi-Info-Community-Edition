@@ -22,7 +22,8 @@ replaces, and the tests check the Rust results against CDC's own code.
 | `epi_analysis::program` – the Analysis command language: READ, SELECT, DEFINE, ASSIGN, IF/ELSE, RECODE, FREQ, TABLES, MEANS, LIST, SORT, TYPEOUT, Epi Info functions (HOURS, DAYS, YEARS, ROUND, SUBSTRING, …); `epi run program.pgm` | `Epi.Core.Interpreter` | first set done (other commands are skipped with a note) |
 | `epi_analysis::logistic` – LOGISTIC: unconditional logistic regression with odds ratios, Wald limits, score and likelihood-ratio tests; text and `(VAR)` terms as dummies, Yes/No terms, `A*B` interactions; `epi logistic <file> [--match SET] OUTCOME TERM...` and the LOGISTIC command; MATCHVAR = conditional logistic regression for matched sets | `StatisticsRepository/EILogisticRegression.vb`, `EIDummyVariables.vb` | done (WEIGHTVAR, NOINTERCEPT next) |
 | `epi_analysis::regress` – REGRESS: linear regression (coefficients with t limits, F-tests, r², ANOVA table, Pearson/Spearman for one predictor), same term coding as LOGISTIC (`epi_analysis::model`); `epi regress <file> OUTCOME TERM...` and the REGRESS command | `StatisticsRepository/EILinearRegression.vb` | done (WEIGHTVAR, NOINTERCEPT next) |
-| Analysis: survival (KMSURVIVAL, COXPH), complex samples, GRAPH, window | `Epi.Windows.Analysis`, `Epi.Analysis.Statistics`, `Epi.Core.Interpreter` | next |
+| `epi_analysis::kmsurvival` – KMSURVIVAL: Kaplan–Meier tables by group (Greenwood limits, median survival), log-rank and Wilcoxon (Gehan–Breslow) tests; `epi kmsurvival <file> [--by GROUP] TIME STATUS VALUE` and the KMSURVIVAL command | `StatisticsRepository/EIKaplanMeierSurvival.vb`, `EICoxGraph.vb` (`logrank2`) | done (survival graph, WEIGHTVAR next) |
+| Analysis: COXPH, complex samples, GRAPH, window | `Epi.Windows.Analysis`, `Epi.Analysis.Statistics`, `Epi.Core.Interpreter` | next |
 | Projects and data entry: SQLite by default, PostgreSQL for shared use, `.mdb` import | `Epi.Windows.MakeView`, `Epi.Windows.Enter`, `Epi.Data.*` | planned |
 | Maps: through [RustGIS](https://github.com/opengeos/RustGIS) (egui, Apache-2.0) instead of the discontinued ESRI WPF client | `Epi.Windows.Mapping` | planned |
 
@@ -60,6 +61,7 @@ cargo run -p epi-cli -- means Sample.mdb --form Oswego AGE ILL
 cargo run -p epi-cli -- means Sample.mdb --form Oswego --hours TIMESUPPER DATEONSET   # incubation
 cargo run -p epi-cli -- logistic Sample.mdb --form Oswego ILL VANILLA CHOCOLATE AGE SEX
 cargo run -p epi-cli -- regress Sample.mdb --form Oswego AGE ILL
+cargo run -p epi-cli -- kmsurvival Sample.mdb --form LEUKEM2 --by TREATMENT SURVTIME CENSORED 0
 cargo run -p epi-cli -- run oswego.pgm   # an Epi Info Analysis program
 RUSTC=rustc-1.97 cargo-1.97 run -p statcalc
 RUSTC=rustc-1.97 cargo-1.97 run -p statcalc -- --screenshot shot.png   # save the window and quit
@@ -135,6 +137,7 @@ Known differences from Epi Info, all deliberate:
 - **MEANS.** Percentiles follow Epi Info's rule (= R's `quantile(type = 2)`).
 - **LOGISTIC.** Matches R `glm(binomial)` to 1e-7 on 150 random datasets and on Oswego. Wald limits use the exact normal quantile (CDC's `ZFROMP` approximates it). A record missing a `(VAR)` term is left out; Epi Info silently counts it in the reference group.
 - **LOGISTIC MATCHVAR.** Uses the exact conditional likelihood, matching R `survival::clogit(method = "exact")` to 1e-7 on 120 matched datasets (1:1, 1:M and M:N). Epi Info's `Conditional` divides by the sum over single records, which is right only with one case per matched set; with several cases per set its estimates are wrong. Sets with only cases or only controls are dropped (they carry no information).
+- **KMSURVIVAL.** Tables, Greenwood SEs, log limits and medians match R `survfit`, the log-rank `survdiff`, to 1e-10 on 120 datasets with ties; the Wilcoxon is Epi Info's Gehan–Breslow (weights = number at risk), checked against a written-out R version. On CDC's LEUKEM2 sample (Gehan's 6-MP trial): log-rank 16.79, Wilcoxon 13.46, medians 23 and 8 weeks. Rows follow R's layout (one per distinct time) with added standard errors, limits and medians; a time of 0 is accepted (Epi Info refuses times ≤ 0).
 - **REGRESS.** Matches R `lm` to 1e-8 on 150 datasets and Oswego. Solved by QR instead of CDC's normal equations (more accurate when terms are nearly collinear); limits use the t quantile with residual df. The ANOVA table also gives the F-test's p-value.
   The Welch t-test uses the exact t-distribution at the fractional
   Satterthwaite df (CDC interpolates between whole-number df). Bartlett's

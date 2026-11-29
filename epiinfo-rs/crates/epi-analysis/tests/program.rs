@@ -151,3 +151,13 @@ fn logistic_matchvar_command() {
     assert!(s.output.contains("Conditional Logistic Regression"), "{}", s.output);
     assert!(s.output.contains("DIET (veg/meat)"), "{}", s.output);
 }
+
+#[test]
+fn kmsurvival_command() {
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let src = "READ {km_data.csv}\nKMSURVIVAL SURVTIME = TREATMENT * CENSORED (0) TIMEUNIT=\"Weeks\"\nKMSURVIVAL SURVTIME = TREATMENT * RELAPSE (+)\n";
+    let mut s = epi_analysis::program::Session::new(dir);
+    s.run(&epi_analysis::program::parse(src).unwrap()).unwrap();
+    assert_eq!(s.output.matches("Kaplan-Meier Survival: SURVTIME by TREATMENT").count(), 2, "{}", s.output);
+    assert!(s.output.contains("Log-Rank"), "{}", s.output);
+}
