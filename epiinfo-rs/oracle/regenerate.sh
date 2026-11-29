@@ -37,4 +37,6 @@ dotnet run --project "$here/StatCalcOracle" -- bd < "$here/strata_inputs.csv" 2>
 Rscript "$here/r_bd.R" "$here/strata_inputs.csv" > "$fx/bd_r.csv"
 python3 -I "$here/make_means_inputs.py" > "$here/means_inputs.csv"
 Rscript "$here/r_means.R" "$here/means_inputs.csv" > "$fx/means_r.csv"
+python3 -I "$here/make_logistic_inputs.py" > "$here/logistic_inputs.csv"
+Rscript "$here/r_logistic.R" "$here/logistic_inputs.csv" > "$fx/logistic_r.csv"
 echo "fixtures written to $fx"
