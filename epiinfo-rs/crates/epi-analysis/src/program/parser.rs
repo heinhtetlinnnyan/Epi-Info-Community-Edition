@@ -69,8 +69,8 @@ pub enum Stmt {
     Freq { vars: Vec<String>, strata: Option<String> },
     Tables { exposure: String, outcome: String, strata: Option<String> },
     Means { var: String, by: Option<String> },
-    /// LOGISTIC outcome = terms [PVALUE=95%]
-    Logistic { outcome: String, terms: Vec<crate::TermSpec>, confidence: f64 },
+    /// LOGISTIC outcome = terms [PVALUE=95%] [MATCHVAR=set]
+    Logistic { outcome: String, terms: Vec<crate::TermSpec>, confidence: f64, match_var: Option<String> },
     /// REGRESS outcome = terms [PVALUE=95%]
     Regress { outcome: String, terms: Vec<crate::TermSpec>, confidence: f64 },
     List { vars: Vec<String> },
@@ -190,7 +190,7 @@ impl Parser {
     fn model(&mut self, line: usize, cmd: &str) -> Result<Stmt, ParseError> {
         let outcome = self.ident("the outcome variable")?;
         self.expect_op("=")?;
-        let (mut terms, mut confidence) = (Vec::new(), 0.95);
+        let (mut terms, mut confidence, mut match_var) = (Vec::new(), 0.95, None);
         while !self.at_eol() {
             let opt = ["PVALUE", "NOINTERCEPT", "MATCHVAR", "WEIGHTVAR", "TITLETEXT", "OUTTABLE"]
                 .into_iter()
@@ -209,6 +209,10 @@ impl Parser {
                     if !(confidence > 0.0 && confidence < 1.0) {
                         return Err(self.err("PVALUE must be between 0 and 100%"));
                     }
+                }
+                Some("MATCHVAR") if cmd == "LOGISTIC" => {
+                    self.pos += 2;
+                    match_var = Some(self.ident("the match variable, e.g. MATCHVAR=PAIR")?);
                 }
                 Some("TITLETEXT") => {
                     self.pos += 2;
@@ -233,7 +237,7 @@ impl Parser {
         if terms.is_empty() {
             return Err(self.err_at(line, format!("{cmd} needs terms after the =, e.g. {cmd} ILL = VANILLA AGE")));
         }
-        Ok(if cmd == "REGRESS" { Stmt::Regress { outcome, terms, confidence } } else { Stmt::Logistic { outcome, terms, confidence } })
+        Ok(if cmd == "REGRESS" { Stmt::Regress { outcome, terms, confidence } } else { Stmt::Logistic { outcome, terms, confidence, match_var } })
     }
     /// VAR, or (VAR) to treat a number as categorical
     fn base_term(&mut self) -> Result<(String, bool), ParseError> {

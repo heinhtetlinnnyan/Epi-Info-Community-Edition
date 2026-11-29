@@ -237,9 +237,13 @@ impl Session {
                 let m = means(&cur, var, by.as_deref()).map_err(|e| fail(e.to_string()))?;
                 self.say(report::means(&m));
             }
-            Stmt::Logistic { outcome, terms, confidence } => {
+            Stmt::Logistic { outcome, terms, confidence, match_var } => {
                 let cur = self.current(line)?;
-                let r = crate::logistic(&cur, outcome, terms, *confidence).map_err(|e| fail(e.to_string()))?;
+                let r = match match_var {
+                    Some(m) => crate::logistic_matched(&cur, outcome, terms, m, *confidence),
+                    None => crate::logistic(&cur, outcome, terms, *confidence),
+                }
+                .map_err(|e| fail(e.to_string()))?;
                 self.say(report::logistic(&r, *confidence));
             }
             Stmt::Regress { outcome, terms, confidence } => {

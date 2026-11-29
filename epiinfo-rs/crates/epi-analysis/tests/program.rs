@@ -141,3 +141,13 @@ fn regress_command() {
         assert!(s.output.contains(want), "missing {want:?} in\n{}", s.output);
     }
 }
+
+#[test]
+fn logistic_matchvar_command() {
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let src = "READ {matched_data.csv}\nLOGISTIC CASE = DIET WEIGHT MATCHVAR=PAIR\n";
+    let mut s = epi_analysis::program::Session::new(dir);
+    s.run(&epi_analysis::program::parse(src).unwrap()).unwrap();
+    assert!(s.output.contains("Conditional Logistic Regression"), "{}", s.output);
+    assert!(s.output.contains("DIET (veg/meat)"), "{}", s.output);
+}

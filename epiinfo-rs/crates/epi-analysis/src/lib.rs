@@ -12,7 +12,7 @@ pub mod tables;
 mod values;
 
 pub use freq::{freq, FreqOptions, FreqRow, FreqTable};
-pub use logistic::{logistic, LogisticResult};
+pub use logistic::{logistic, logistic_matched, LogisticResult};
 pub use model::{ModelError, TermSpec};
 pub use regress::{regress, RegressResult};
 pub use means::{means, MeansResult};

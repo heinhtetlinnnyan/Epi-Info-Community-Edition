@@ -93,12 +93,20 @@ pub(crate) struct Design<'a> {
 }
 
 pub(crate) fn design<'a>(data: &'a Dataset, outcome: &str, terms: &[TermSpec]) -> Result<Design<'a>, ModelError> {
+    design_with(data, outcome, terms, &[])
+}
+
+/// As [`design`]; records missing any of `extra` (MATCHVAR) are left out too.
+pub(crate) fn design_with<'a>(data: &'a Dataset, outcome: &str, terms: &[TermSpec], extra: &[&str]) -> Result<Design<'a>, ModelError> {
     if terms.is_empty() {
         return Err(ModelError::NoTerms);
     }
     let col = |n: &str| data.column(n).ok_or_else(|| ModelError::NoSuchVariable(n.into()));
     let out = col(outcome)?;
     let mut used = vec![out];
+    for e in extra {
+        used.push(col(e)?);
+    }
     for t in terms {
         for (v, _) in &t.vars {
             let c = col(v)?;

@@ -13,7 +13,8 @@ const USAGE: &str = "usage: epi tables <a> <b> <c> <d> [--conf 0.95]
        epi run <program.pgm>   (Epi Info Analysis commands)
        epi means <file> [--form NAME] VARIABLE [BY]
        epi means <file> [--form NAME] --hours FROM TO [BY]   (hours between two date-times)
-       epi logistic <file> [--form NAME] [--conf 0.95] OUTCOME TERM...
+       epi logistic <file> [--form NAME] [--conf 0.95] [--match SET] OUTCOME TERM...
+             (--match: conditional logistic regression for matched sets)
        epi regress <file> [--form NAME] [--conf 0.95] OUTCOME TERM...   (linear)
              terms: AGE, (AGEGROUP) for a number as categories, VANILLA*SEX
 
@@ -251,10 +252,11 @@ fn model_cmd(args: &[String], linear: bool) -> ExitCode {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
-    let (mut form, mut conf, mut vars) = (None, 0.95, Vec::new());
+    let (mut form, mut conf, mut vars, mut matched) = (None, 0.95, Vec::new(), None);
     while let Some(a) = it.next() {
         match a.as_str() {
             "--form" => form = it.next().cloned(),
+            "--match" if !linear => matched = it.next().cloned(),
             "--conf" => match it.next().and_then(|v| v.parse::<f64>().ok()) {
                 Some(v) if v > 0.0 && v < 1.0 => conf = v,
                 _ => {
@@ -279,6 +281,8 @@ fn model_cmd(args: &[String], linear: bool) -> ExitCode {
     };
     let out = if linear {
         epi_analysis::regress(&data, outcome, &terms, conf).map(|r| report::regress(&r, conf))
+    } else if let Some(m) = &matched {
+        epi_analysis::logistic_matched(&data, outcome, &terms, m, conf).map(|r| report::logistic(&r, conf))
     } else {
         epi_analysis::logistic(&data, outcome, &terms, conf).map(|r| report::logistic(&r, conf))
     };

@@ -4,20 +4,33 @@
 //! terms are coded by [`crate::model`], the fitting is `epi_stats::logistic`.
 //! The outcome is Yes/No (Yes = 1) or a number holding only 0 and 1.
 
-use crate::model::{design, ModelError, TermSpec};
+use crate::model::{design_with, ModelError, TermSpec};
+use crate::values::{key, Key};
 use epi_data::ColumnData;
 use epi_stats::logistic::LogisticFit;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LogisticResult {
     pub outcome: String,
+    /// The MATCHVAR of a conditional (matched) analysis.
+    pub matched: Option<String>,
     pub fit: LogisticFit,
     /// Records left out because a value is missing.
     pub missing: u64,
 }
 
 pub fn logistic(data: &epi_data::Dataset, outcome: &str, terms: &[TermSpec], confidence: f64) -> Result<LogisticResult, ModelError> {
-    let d = design(data, outcome, terms)?;
+    fit(data, outcome, terms, None, confidence)
+}
+
+/// Conditional logistic regression for matched data (LOGISTIC ... MATCHVAR=):
+/// `match_var` identifies each record's matched set.
+pub fn logistic_matched(data: &epi_data::Dataset, outcome: &str, terms: &[TermSpec], match_var: &str, confidence: f64) -> Result<LogisticResult, ModelError> {
+    fit(data, outcome, terms, Some(match_var), confidence)
+}
+
+fn fit(data: &epi_data::Dataset, outcome: &str, terms: &[TermSpec], match_var: Option<&str>, confidence: f64) -> Result<LogisticResult, ModelError> {
+    let d = design_with(data, outcome, terms, match_var.as_slice())?;
     let out = d.outcome;
     let y: Vec<f64> = match &out.data {
         ColumnData::YesNo(v) => d.rows.iter().map(|&i| if v[i] == Some(true) { 1.0 } else { 0.0 }).collect(),
@@ -30,6 +43,26 @@ pub fn logistic(data: &epi_data::Dataset, outcome: &str, terms: &[TermSpec], con
         }
         _ => return Err(ModelError::OutcomeNotBinary(out.name.clone())),
     };
-    let fit = epi_stats::logistic::logistic(&y, &d.x, &d.names, confidence).map_err(ModelError::Fit)?;
-    Ok(LogisticResult { outcome: out.name.clone(), fit, missing: d.missing })
+    let (fit, matched) = match match_var {
+        None => (epi_stats::logistic::logistic(&y, &d.x, &d.names, confidence).map_err(ModelError::Fit)?, None),
+        Some(mv) => {
+            let c = data.column(mv).expect("checked by design");
+            // matched-set number from the MATCHVAR value
+            let mut keys: Vec<Key> = Vec::new();
+            let set: Vec<usize> = d
+                .rows
+                .iter()
+                .map(|&i| {
+                    let k = key(&c.data, i);
+                    keys.iter().position(|x| *x == k).unwrap_or_else(|| {
+                        keys.push(k);
+                        keys.len() - 1
+                    })
+                })
+                .collect();
+            let f = epi_stats::logistic::conditional_logistic(&y, &d.x, &set, &d.names, confidence).map_err(ModelError::Fit)?;
+            (f, Some(c.name.clone()))
+        }
+    };
+    Ok(LogisticResult { outcome: out.name.clone(), matched, fit, missing: d.missing })
 }

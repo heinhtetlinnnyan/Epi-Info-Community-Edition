@@ -107,3 +107,28 @@ fn oswego_models() {
     );
     print!("{}", epi_analysis::report::logistic(&r, 0.95));
 }
+
+/// MATCHVAR: conditional logistic regression with a text set id, a text
+/// exposure (reference "meat") and Yes/No outcome; one record has no set
+/// id and is left out. Against R clogit(method = "exact").
+#[test]
+fn matched_sets() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/matched_data.csv");
+    let d = epi_data::open(&path, None).unwrap();
+    let terms: Vec<TermSpec> = ["DIET", "WEIGHT"].map(TermSpec::parse).into();
+    let r = epi_analysis::logistic_matched(&d, "CASE", &terms, "PAIR", 0.95).unwrap();
+    assert_eq!(r.missing, 1);
+    check(
+        &r.fit,
+        &[
+            ("DIET (mixed/meat)", -0.9804512583296, 0.4543478013962),
+            ("DIET (veg/meat)", -1.3333090798942, 0.4742727026329),
+            ("WEIGHT", 0.0612969308815, 0.0193171124576),
+        ],
+    );
+    close(r.fit.log_likelihood_null, -69.1719210860, "null logLik");
+    close(r.fit.log_likelihood, -57.0842237782, "logLik");
+    let text = epi_analysis::report::logistic(&r, 0.95);
+    assert!(text.contains("Conditional Logistic Regression: CASE (matched sets: PAIR)"));
+    assert!(!text.contains("CONSTANT"));
+}

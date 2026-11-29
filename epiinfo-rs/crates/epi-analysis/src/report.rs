@@ -235,7 +235,10 @@ pub fn logistic(r: &LogisticResult, confidence: f64) -> String {
     let f = &r.fit;
     let w = f.terms.iter().map(|t| t.name.chars().count()).max().unwrap_or(4).max(8) + 2;
     let pct = format!("{:.0}%", confidence * 100.0);
-    writeln!(o, "\n  Unconditional Logistic Regression: {}", r.outcome).unwrap();
+    match &r.matched {
+        Some(m) => writeln!(o, "\n  Conditional Logistic Regression: {} (matched sets: {m})", r.outcome).unwrap(),
+        None => writeln!(o, "\n  Unconditional Logistic Regression: {}", r.outcome).unwrap(),
+    }
     writeln!(o, "\n  {:<w$}{:>11}{:>11}{:>11}{:>13}{:>10}{:>13}{:>14}", "Term", "Odds Ratio", format!("{pct} C.I."), "", "Coefficient", "S. E.", "Z-Statistic", "P-Value").unwrap();
     for t in &f.terms {
         let or = |v: f64| if v.is_nan() { "*".to_string() } else { num(v) };
@@ -245,6 +248,9 @@ pub fn logistic(r: &LogisticResult, confidence: f64) -> String {
     writeln!(o, "  {:<26}{}", "Iterations:", f.iterations).unwrap();
     writeln!(o, "  {:<26}{}", "Final -2*Log-Likelihood:", num(-2.0 * f.log_likelihood)).unwrap();
     writeln!(o, "  {:<26}{}", "Cases included:", f.n).unwrap();
+    if r.matched.is_some() {
+        writeln!(o, "  (records in matched sets with both cases and controls)").unwrap();
+    }
     if r.missing > 0 {
         writeln!(o, "  ({} records with a missing value left out)", r.missing).unwrap();
     }
