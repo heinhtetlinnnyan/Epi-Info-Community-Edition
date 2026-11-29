@@ -85,3 +85,21 @@ fn oswego_vanilla_by_ill_by_sex() {
     assert!(r.homogeneity.woolf_odds_ratio.value.is_nan()); // a zero cell
     assert!((r.homogeneity.breslow_day.value - 0.8156).abs() < 1e-4);
 }
+
+/// Oswego MEANS AGE by ILL, checked against R run on mdbtools' own CSV export
+/// (base + page table joined in R): every figure below is R's.
+#[test]
+fn oswego_means_age_by_ill() {
+    let Some(d) = project("Sample/Sample.mdb", "Oswego") else { return };
+    let m = epi_analysis::means(&d, "AGE", Some("ILL")).unwrap();
+    let g: Vec<(&str, f64, f64, f64, f64, f64)> =
+        m.groups.iter().map(|(l, s)| (l.as_str(), s.obs, s.total, s.p25, s.median, s.p75)).collect();
+    assert_eq!(g, [("No", 29.0, 955.0, 14.0, 35.0, 50.0), ("Yes", 46.0, 1806.0, 17.0, 38.5, 59.0)]);
+    let t = m.tests.unwrap();
+    let (pooled, welch) = t.t_tests.unwrap();
+    let close = |a: f64, b: f64| (a - b).abs() < 1e-8;
+    assert!(close(pooled.p, 0.2156019851) && close(welch.p, 0.2101098832));
+    assert!((welch.df - 62.3293).abs() < 1e-4);
+    assert!((t.anova.f - 1.560368).abs() < 1e-6);
+    assert!(close(t.bartlett.p, 0.7297863334) && close(t.kruskal_wallis.p, 0.2812261664));
+}

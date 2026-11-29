@@ -28,3 +28,14 @@ fn unknown_variable() {
     let d = read_csv("a\n1\n".as_bytes()).unwrap();
     assert_eq!(freq(&d, "b", &FreqOptions::default()).unwrap_err().to_string(), "there is no variable called \"b\"");
 }
+
+#[test]
+fn means_by_group() {
+    let d = read_csv("Age,Ill\n10,Yes\n20,Yes\n30,No\n,No\n50,\n40,No\n".as_bytes()).unwrap();
+    let m = epi_analysis::means(&d, "Age", Some("Ill")).unwrap();
+    assert_eq!(m.missing, 2);
+    let g: Vec<(&str, f64)> = m.groups.iter().map(|(l, s)| (l.as_str(), s.mean)).collect();
+    assert_eq!(g, [("No", 35.0), ("Yes", 15.0)]); // No (0) before Yes (1)
+    assert!(m.tests.unwrap().t_tests.is_some());
+    assert!(epi_analysis::means(&d, "Ill", None).is_err()); // not numeric
+}

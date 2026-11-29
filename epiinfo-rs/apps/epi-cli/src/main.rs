@@ -10,6 +10,7 @@ use std::process::ExitCode;
 const USAGE: &str = "usage: epi tables <a> <b> <c> <d> [--conf 0.95]
        epi tables <file> [--form NAME] [--strata VAR] EXPOSURE OUTCOME
        epi freq <file> [--form NAME] [--missing] [--codes] VARIABLE...
+       epi means <file> [--form NAME] VARIABLE [BY]
 
   freq: file is .csv, .xlsx/.xls/.ods, .db (SQLite / Epi Info) or .mdb;
         --form picks the form, table or sheet; --missing counts (.) too;
@@ -24,6 +25,7 @@ fn main() -> ExitCode {
     match args.first().map(String::as_str) {
         Some("tables") => tables(&args[1..]),
         Some("freq") => freq_cmd(&args[1..]),
+        Some("means") => means_cmd(&args[1..]),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
@@ -343,5 +345,80 @@ fn tables_strata(data: &epi_data::Dataset, exposure: &str, outcome: &str, strata
         println!("  {:<44}{:>10}  {:>3}  {:>12}", name, num(x.value), x.df, p(x.p));
     }
     println!();
+    ExitCode::SUCCESS
+}
+
+fn means_cmd(args: &[String]) -> ExitCode {
+    let mut it = args.iter();
+    let Some(path) = it.next() else {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    };
+    let (mut form, mut vars) = (None, Vec::new());
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--form" => form = it.next().cloned(),
+            v => vars.push(v.to_string()),
+        }
+    }
+    let (var, by) = match &vars[..] {
+        [v] => (v, None),
+        [v, b] => (v, Some(b.as_str())),
+        _ => {
+            eprintln!("name a numeric variable and, optionally, a grouping variable, e.g. epi means data.mdb AGE ILL");
+            return ExitCode::from(2);
+        }
+    };
+    let data = match epi_data::open(std::path::Path::new(path), form.as_deref()) {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(1);
+        }
+    };
+    let m = match epi_analysis::means(&data, var, by) {
+        Ok(m) => m,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(1);
+        }
+    };
+    let w = m.groups.iter().map(|(l, _)| l.chars().count()).max().unwrap_or(0).max(m.by.as_deref().unwrap_or("").len()).max(4) + 2;
+    let head = m.by.clone().unwrap_or_default();
+    println!("\n  {} {}", m.variable, m.by.as_deref().map(|b| format!("by {b}")).unwrap_or_default());
+    println!("\n  {:<w$}{:>8}{:>12}{:>12}{:>12}{:>12}", head, "Obs", "Total", "Mean", "Variance", "Std Dev");
+    for (l, d) in &m.groups {
+        println!("  {:<w$}{:>8}{:>12}{:>12.4}{:>12.4}{:>12.4}", l, d.obs, d.total, d.mean, d.variance, d.std_dev);
+    }
+    println!("\n  {:<w$}{:>10}{:>10}{:>10}{:>10}{:>10}{:>10}", head, "Minimum", "25%", "Median", "75%", "Maximum", "Mode");
+    for (l, d) in &m.groups {
+        println!("  {:<w$}{:>10}{:>10}{:>10}{:>10}{:>10}{:>10}", l, d.min, d.p25, d.median, d.p75, d.max, d.mode);
+    }
+    if m.missing > 0 {
+        println!("  ({} records with a missing value left out)", m.missing);
+    }
+    let Some(t) = m.tests else {
+        let d = &m.groups[0].1;
+        println!("\n  T statistic (mean = 0) = {}, df = {}, p = {}\n", num(d.t_zero), d.obs - 1.0, p(d.t_zero_p));
+        return ExitCode::SUCCESS;
+    };
+    if let Some((pooled, welch)) = t.t_tests {
+        println!("\n  T-test (difference in means, first group minus second)");
+        println!("  {:<15}{:>10}{:>12}{:>12}{:>10}{:>9}{:>14}", "Method", "Mean", "LCL 95%", "UCL 95%", "t", "df", "p");
+        for (name, x) in [("Pooled", pooled), ("Satterthwaite", welch)] {
+            println!("  {:<15}{:>10.4}{:>12.4}{:>12.4}{:>10.4}{:>9.2}{:>14}", name, x.diff, x.lower, x.upper, x.t, x.df, p(x.p));
+        }
+    }
+    let a = t.anova;
+    println!("\n  ANOVA, a parametric test for inequality of population means");
+    println!("  {:<10}{:>14}{:>6}{:>14}{:>12}{:>14}", "Variation", "SS", "df", "MS", "F", "p");
+    println!("  {:<10}{:>14.4}{:>6}{:>14.4}{:>12.4}{:>14}", "Between", a.ss_between, a.df_between, a.ms_between, a.f, p(a.p));
+    println!("  {:<10}{:>14.4}{:>6}{:>14.4}", "Within", a.ss_within, a.df_within, a.ms_within);
+    println!("  {:<10}{:>14.4}{:>6}", "Total", a.ss_between + a.ss_within, a.df_between + a.df_within);
+    println!("\n  Bartlett's test for inequality of population variances");
+    println!("  chi-square = {}, df = {}, p = {}", num(t.bartlett.statistic), t.bartlett.df, p(t.bartlett.p));
+    let kw = if m.groups.len() == 2 { "Mann-Whitney/Wilcoxon two-sample test (Kruskal-Wallis for two groups)" } else { "Kruskal-Wallis test for inequality of population means" };
+    println!("\n  {kw}");
+    println!("  H = {}, df = {}, p = {}\n", num(t.kruskal_wallis.statistic), t.kruskal_wallis.df, p(t.kruskal_wallis.p));
     ExitCode::SUCCESS
 }
