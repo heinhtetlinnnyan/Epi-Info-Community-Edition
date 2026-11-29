@@ -19,6 +19,9 @@ const USAGE: &str = "usage: epi tables <a> <b> <c> <d> [--conf 0.95]
              e.g. epi kmsurvival Sample.mdb --form LEUKEM2 --by TREATMENT SURVTIME CENSORED 0
        epi coxph <file> [--form NAME] [--conf 0.95] [--strata VAR] TIME STATUS FAILURE-VALUE TERM...
              e.g. epi coxph Sample.mdb --form Addicts Survival_Time_Days Status 1 Clinic Prison_Record Methadone_dose__mg_day_
+       epi graph <file> [--form NAME] [--type epicurve|column|stacked] [--by VAR]
+                 [--interval '6 hours'] [--start '1940-04-18 18:00'] [--theme dark] [--out FILE.svg] VARIABLE
+             (an epidemic curve by default; prints the counts and writes the SVG)
        epi regress <file> [--form NAME] [--conf 0.95] OUTCOME TERM...   (linear)
              terms: AGE, (AGEGROUP) for a number as categories, VANILLA*SEX
 
@@ -41,6 +44,7 @@ fn main() -> ExitCode {
         Some("regress") => model_cmd(&args[1..], true),
         Some("kmsurvival") => km_cmd(&args[1..]),
         Some("coxph") => cox_cmd(&args[1..]),
+        Some("graph") => graph_cmd(&args[1..]),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
@@ -386,6 +390,71 @@ fn cox_cmd(args: &[String]) -> ExitCode {
     }
 }
 
+fn graph_cmd(args: &[String]) -> ExitCode {
+    use epi_analysis::graph;
+    let mut it = args.iter();
+    let Some(path) = it.next() else {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    };
+    let (mut form, mut kind, mut by, mut interval, mut start, mut out, mut dark, mut vars) =
+        (None, "epicurve".to_string(), None, None, None, None, false, Vec::new());
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--form" => form = it.next().cloned(),
+            "--type" => kind = it.next().cloned().unwrap_or_default().to_ascii_lowercase(),
+            "--by" => by = it.next().cloned(),
+            "--interval" => match it.next().and_then(|s| graph::Interval::parse(s)) {
+                Some(i) => interval = Some(i),
+                None => {
+                    eprintln!("--interval needs a count and unit, e.g. \"6 hours\", \"1 day\", \"2 weeks\"");
+                    return ExitCode::from(2);
+                }
+            },
+            "--start" => start = it.next().cloned(),
+            "--out" => out = it.next().cloned(),
+            "--theme" => dark = it.next().is_some_and(|t| t == "dark"),
+            v => vars.push(v.to_string()),
+        }
+    }
+    let [var] = &vars[..] else {
+        eprintln!("name one variable to graph, e.g. epi graph Sample.mdb --form Oswego --by ILL DATEONSET");
+        return ExitCode::from(2);
+    };
+    let data = match epi_data::open(std::path::Path::new(path), form.as_deref()) {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(1);
+        }
+    };
+    let g = match kind.as_str() {
+        "epicurve" | "epi" => graph::epi_curve(&data, var, by.as_deref(), interval, start.as_deref()),
+        "column" | "bar" => graph::columns(&data, var, by.as_deref(), false),
+        "stacked" => graph::columns(&data, var, by.as_deref(), true),
+        other => {
+            eprintln!("unknown --type {other:?}; use epicurve, column or stacked");
+            return ExitCode::from(2);
+        }
+    };
+    let g = match g {
+        Ok(g) => g,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(1);
+        }
+    };
+    print!("\n  {}\n{}", g.chart.title, graph::table(&g));
+    let theme = if dark { epi_graph::Theme::Dark } else { epi_graph::Theme::Light };
+    let file = out.unwrap_or_else(|| format!("{var}.svg"));
+    if let Err(e) = std::fs::write(&file, epi_graph::svg(&g.chart, theme, 900.0, 480.0)) {
+        eprintln!("{file}: {e}");
+        return ExitCode::from(1);
+    }
+    println!("\n  graph written to {file}\n");
+    ExitCode::SUCCESS
+}
+
 fn run_cmd(args: &[String]) -> ExitCode {
     let [path] = args else {
         eprintln!("usage: epi run <program.pgm>");
@@ -407,9 +476,18 @@ fn run_cmd(args: &[String]) -> ExitCode {
         }
     };
     let dir = path.parent().map(|p| p.to_path_buf()).unwrap_or_default();
-    let mut session = epi_analysis::program::Session::new(dir);
+    let mut session = epi_analysis::program::Session::new(dir.clone());
     let result = session.run(&program);
     print!("{}", session.output);
+    // charts: <program>_graph1.svg, ... next to the program
+    let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "epi".into());
+    for (i, chart) in session.graphs.iter().enumerate() {
+        let file = dir.join(format!("{stem}_graph{}.svg", i + 1));
+        match std::fs::write(&file, epi_graph::svg(chart, epi_graph::Theme::Light, 900.0, 480.0)) {
+            Ok(()) => println!("  graph {} written to {}", i + 1, file.display()),
+            Err(e) => eprintln!("{}: {e}", file.display()),
+        }
+    }
     match result {
         Ok(()) => {
             println!();

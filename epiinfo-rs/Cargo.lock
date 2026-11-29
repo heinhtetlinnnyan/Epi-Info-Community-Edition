@@ -1117,6 +1117,7 @@ name = "epi-analysis"
 version = "0.1.0"
 dependencies = [
  "epi-data",
+ "epi-graph",
  "epi-stats",
 ]
 
@@ -1126,6 +1127,7 @@ version = "0.1.0"
 dependencies = [
  "epi-analysis",
  "epi-data",
+ "epi-graph",
  "epi-stats",
 ]
 
@@ -1137,6 +1139,10 @@ dependencies = [
  "csv",
  "rusqlite",
 ]
+
+[[package]]
+name = "epi-graph"
+version = "0.1.0"
 
 [[package]]
 name = "epi-stats"

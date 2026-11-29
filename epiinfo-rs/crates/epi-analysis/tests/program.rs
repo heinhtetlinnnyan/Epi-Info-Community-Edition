@@ -94,7 +94,7 @@ TABLES Sex Ill
 MEANS Age Ill
 SORT Age DESCENDING
 LIST ID Age
-GRAPH Age
+MAP Age
 TYPEOUT "done"
 "#);
     let out = &s.output;
@@ -103,7 +103,7 @@ TYPEOUT "done"
     let list = out.split("ID  Age").nth(1).unwrap();
     let ids: Vec<&str> = list.lines().skip(1).take(5).map(|l| l.split_whitespace().next().unwrap()).collect();
     assert_eq!(ids, ["5", "3", "2", "1", "4"]); // missing sorts first ascending, so last descending
-    assert!(out.contains("(GRAPH is not supported yet; skipped)") && out.contains("done"));
+    assert!(out.contains("(MAP is not supported yet; skipped)") && out.contains("done"));
 }
 
 #[test]
@@ -171,4 +171,17 @@ fn coxph_command() {
     for want in ["Cox Proportional Hazards: SURVTIME * CENSORED", "TREATMENT (Placebo/6-MP)", "90% C.I.", "COXPH with WEIGHTVAR"] {
         assert!(s.output.contains(want), "missing {want:?} in\n{}", s.output);
     }
+}
+
+#[test]
+fn graph_command() {
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let src = "READ {km_data.csv}\nGRAPH SURVTIME GRAPHTYPE=\"Epi Curve\" INTERVAL=\"5\" TITLETEXT=\"Weeks\" STRATAVAR=TREATMENT\nGRAPH TREATMENT * RELAPSE GRAPHTYPE=\"Column\"\nGRAPH TREATMENT GRAPHTYPE=\"Pie\"\nKMSURVIVAL SURVTIME = TREATMENT * CENSORED (0)\n";
+    let mut s = epi_analysis::program::Session::new(dir);
+    s.run(&epi_analysis::program::parse(src).unwrap()).unwrap();
+    // two strata graphs, one column graph, the survival curve
+    assert_eq!(s.graphs.len(), 4, "{}", s.output);
+    assert_eq!(s.graphs[0].title, "Weeks (TREATMENT = 6-MP)");
+    assert!(s.output.contains("\"Pie\" is not drawn yet"));
+    assert!(s.output.contains("[graph 4: Survival: SURVTIME]"));
 }

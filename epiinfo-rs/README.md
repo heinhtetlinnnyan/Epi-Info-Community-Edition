@@ -24,7 +24,8 @@ replaces, and the tests check the Rust results against CDC's own code.
 | `epi_analysis::regress` – REGRESS: linear regression (coefficients with t limits, F-tests, r², ANOVA table, Pearson/Spearman for one predictor), same term coding as LOGISTIC (`epi_analysis::model`); `epi regress <file> OUTCOME TERM...` and the REGRESS command | `StatisticsRepository/EILinearRegression.vb` | done (WEIGHTVAR, NOINTERCEPT next) |
 | `epi_analysis::kmsurvival` – KMSURVIVAL: Kaplan–Meier tables by group (Greenwood limits, median survival), log-rank and Wilcoxon (Gehan–Breslow) tests; `epi kmsurvival <file> [--by GROUP] TIME STATUS VALUE` and the KMSURVIVAL command | `StatisticsRepository/EIKaplanMeierSurvival.vb`, `EICoxGraph.vb` (`logrank2`) | done (survival graph, WEIGHTVAR next) |
 | `epi_analysis::coxph` – COXPH: Cox proportional hazards (Breslow ties), hazard ratios with limits, score and likelihood-ratio tests, terms coded as in LOGISTIC, STRATAVAR = stratified model; `epi coxph <file> [--strata VAR] TIME STATUS VALUE TERM...` and the COXPH command | `StatisticsRepository/EICoxProportionalHazards.vb`, `EICoxLikelihood.vb` | done (time functions, WEIGHTVAR, survival graphs next) |
-| Analysis: complex samples, GRAPH, window | `Epi.Windows.Analysis`, `Epi.Analysis.Statistics`, `Epi.Core.Interpreter` | next |
+| `epi-graph` + `epi_analysis::graph` – GRAPH: epidemic curves (dates, date-times or numbers in any INTERVAL, empty intervals kept, stacked by a second variable, STRATAVAR = one graph per value), column charts, and the Kaplan–Meier curve drawn with KMSURVIVAL; SVG in light and dark themes with a colour-blind-checked palette; every graph prints its counts; `epi graph` and the GRAPH command (`epi run` writes `<program>_graphN.svg`) | `Epi.Core.Interpreter/Rules/Rule_Graph.cs`, `Epi.Windows.Analysis/Dialogs/GraphDialog.cs` | Epi Curve, Column, Bar done (Pie, Line, Area, Scatter next) |
+| Analysis: complex samples, window | `Epi.Windows.Analysis`, `Epi.Analysis.Statistics`, `Epi.Core.Interpreter` | next |
 | Projects and data entry: SQLite by default, PostgreSQL for shared use, `.mdb` import | `Epi.Windows.MakeView`, `Epi.Windows.Enter`, `Epi.Data.*` | planned |
 | Maps: through [RustGIS](https://github.com/opengeos/RustGIS) (egui, Apache-2.0) instead of the discontinued ESRI WPF client | `Epi.Windows.Mapping` | planned |
 
@@ -63,6 +64,7 @@ cargo run -p epi-cli -- means Sample.mdb --form Oswego --hours TIMESUPPER DATEON
 cargo run -p epi-cli -- logistic Sample.mdb --form Oswego ILL VANILLA CHOCOLATE AGE SEX
 cargo run -p epi-cli -- regress Sample.mdb --form Oswego AGE ILL
 cargo run -p epi-cli -- kmsurvival Sample.mdb --form LEUKEM2 --by TREATMENT SURVTIME CENSORED 0
+cargo run -p epi-cli -- graph Sample.mdb --form Oswego --by SEX --interval '2 hours' DATEONSET   # epi curve → DATEONSET.svg
 cargo run -p epi-cli -- coxph Sample.mdb --form Addicts Survival_Time_Days Status 1 "(Clinic)" Prison_Record Methadone_dose__mg_day_
 cargo run -p epi-cli -- run oswego.pgm   # an Epi Info Analysis program
 RUSTC=rustc-1.97 cargo-1.97 run -p statcalc
@@ -140,6 +142,11 @@ Known differences from Epi Info, all deliberate:
 - **LOGISTIC.** Matches R `glm(binomial)` to 1e-7 on 150 random datasets and on Oswego. Wald limits use the exact normal quantile (CDC's `ZFROMP` approximates it). A record missing a `(VAR)` term is left out; Epi Info silently counts it in the reference group.
 - **LOGISTIC MATCHVAR.** Uses the exact conditional likelihood, matching R `survival::clogit(method = "exact")` to 1e-7 on 120 matched datasets (1:1, 1:M and M:N). Epi Info's `Conditional` divides by the sum over single records, which is right only with one case per matched set; with several cases per set its estimates are wrong. Sets with only cases or only controls are dropped (they carry no information).
 - **KMSURVIVAL.** Tables, Greenwood SEs, log limits and medians match R `survfit`, the log-rank `survdiff`, to 1e-10 on 120 datasets with ties; the Wilcoxon is Epi Info's Gehan–Breslow (weights = number at risk), checked against a written-out R version. On CDC's LEUKEM2 sample (Gehan's 6-MP trial): log-rank 16.79, Wilcoxon 13.46, medians 23 and 8 weeks. Rows follow R's layout (one per distinct time) with added standard errors, limits and medians; a time of 0 is accepted (Epi Info refuses times ≤ 0).
+- **GRAPH.** Oswego, onset of illness in 2-hour intervals by sex (`docs/oswego-epicurve.svg`):
+
+  ![Oswego epidemic curve](docs/oswego-epicurve.svg)
+
+  Charts are SVG drawn by `epi-graph` (no dependencies): bars ≤ the interval with 2px gaps, rounded data ends, hairline grid, a legend only for two or more series, a tooltip on every bar; the categorical palette passes colour-blind separation checks in both themes. `Bar` is drawn as columns for now.
 - **COXPH.** Breslow's method for ties, as Epi Info; matches R `coxph(ties = "breslow")` to 1e-7 on 120 datasets (a third stratified) and on CDC's Addicts sample. R's default is Efron, so R users comparing must set `ties = "breslow"`. STRATAVAR fits a stratified model; Epi Info parses the option but its stratification was never finished.
 - **REGRESS.** Matches R `lm` to 1e-8 on 150 datasets and Oswego. Solved by QR instead of CDC's normal equations (more accurate when terms are nearly collinear); limits use the t quantile with residual df. The ANOVA table also gives the F-test's p-value.
   The Welch t-test uses the exact t-distribution at the fractional

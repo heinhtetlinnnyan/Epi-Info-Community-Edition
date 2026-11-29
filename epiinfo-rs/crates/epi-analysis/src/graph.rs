@@ -1,0 +1,335 @@
+//! GRAPH: charts from a dataset, as Epi Info's GRAPH command (Epi Curve,
+//! Column, Bar) and the Kaplan–Meier curve for KMSURVIVAL. Counting is here;
+//! drawing is `epi_graph`.
+//!
+//! An epidemic curve counts records per interval of a date, date-time or
+//! number from the first interval to the last, empty intervals included (a
+//! gap in an outbreak must show). A second variable (`GRAPH ONSET * ILL`)
+//! splits each interval into stacked parts. Every graph comes with its
+//! counts as a text table.
+
+use crate::kmsurvival::KmResult;
+use crate::values::{key, Key};
+use epi_data::{ColumnData, Dataset, DateTime};
+use epi_graph::{Chart, Kind, Series, StepSeries};
+
+/// Interval units for an epidemic curve: INTERVAL="6 Hours".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unit {
+    Minutes,
+    Hours,
+    Days,
+    Weeks,
+    Months,
+    Years,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Interval {
+    pub count: u32,
+    pub unit: Unit,
+}
+
+impl Interval {
+    /// "6 Hours", "1 day", "2 weeks", "30 minutes".
+    pub fn parse(s: &str) -> Option<Interval> {
+        let mut parts = s.split_whitespace();
+        let (a, b) = (parts.next()?, parts.next());
+        let (count, unit) = match b {
+            Some(u) => (a.parse().ok()?, u),
+            // a bare number: the width for a numeric variable
+            None => match a.parse::<u32>() {
+                Ok(n) => (n, "days"),
+                Err(_) => (1, a),
+            },
+        };
+        let u = unit.to_ascii_lowercase();
+        let unit = match u.trim_end_matches('s') {
+            "minute" | "min" => Unit::Minutes,
+            "hour" | "hr" => Unit::Hours,
+            "day" => Unit::Days,
+            "week" | "wk" => Unit::Weeks,
+            "month" => Unit::Months,
+            "year" | "yr" => Unit::Years,
+            _ => return None,
+        };
+        (count > 0).then_some(Interval { count, unit })
+    }
+}
+
+/// A chart and its counts.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Graph {
+    pub chart: Chart,
+    /// Row labels (intervals or categories).
+    pub labels: Vec<String>,
+    /// Records left out because a value is missing.
+    pub missing: u64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum GraphError {
+    NoSuchVariable(String),
+    /// An epidemic curve needs a date, date-time or number.
+    NotTimeLike(String),
+    NoData,
+    /// Too many intervals to draw (the interval is too short).
+    TooManyIntervals(usize),
+}
+
+impl std::fmt::Display for GraphError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            GraphError::NoSuchVariable(v) => write!(f, "there is no variable called \"{v}\""),
+            GraphError::NotTimeLike(v) => write!(f, "an epidemic curve needs a date, date-time or number; \"{v}\" is none of these"),
+            GraphError::NoData => write!(f, "no records with a value to graph"),
+            GraphError::TooManyIntervals(n) => write!(f, "that makes {n} intervals; choose a longer INTERVAL"),
+        }
+    }
+}
+
+impl std::error::Error for GraphError {}
+
+const MAX_BINS: usize = 2000;
+/// Series beyond this fold into "Other" (no invented colours).
+const MAX_SERIES: usize = 8;
+
+/// The value of `by` per row, its levels in Epi Info order (with labels);
+/// more than eight levels fold the rest into "Other".
+fn split(data: &Dataset, by: Option<&str>, rows: &[usize]) -> Result<(Vec<String>, Vec<usize>), GraphError> {
+    let Some(b) = by else { return Ok((vec![String::new()], vec![0; rows.len()])) };
+    let c = data.column(b).ok_or_else(|| GraphError::NoSuchVariable(b.into()))?;
+    let mut levels: Vec<(Key, usize)> = Vec::new();
+    for &i in rows {
+        let k = key(&c.data, i);
+        if !levels.iter().any(|(l, _)| *l == k) {
+            levels.push((k, i));
+        }
+    }
+    levels.sort_by(|a, b| a.0.cmp(&b.0));
+    // Yes/No (and 0/1): Yes first, as in TABLES
+    if crate::values::yes_first(&c.data) {
+        levels.reverse();
+    }
+    let mut names: Vec<String> = levels.iter().map(|(_, r)| c.label(*r).unwrap_or_default()).collect();
+    let mut idx: Vec<usize> = rows.iter().map(|&i| levels.iter().position(|(l, _)| *l == key(&c.data, i)).expect("level")).collect();
+    if names.len() > MAX_SERIES {
+        names.truncate(MAX_SERIES - 1);
+        names.push("Other".into());
+        for v in idx.iter_mut() {
+            *v = (*v).min(MAX_SERIES - 1);
+        }
+    }
+    Ok((names, idx))
+}
+
+/// Epidemic curve of `var`, optionally stacked by `by`. Without an
+/// interval: 1 day for dates; for date-times 1 hour when the records span
+/// under 3 days, else 1 day; 1 for numbers.
+pub fn epi_curve(data: &Dataset, var: &str, by: Option<&str>, interval: Option<Interval>, start: Option<&str>) -> Result<Graph, GraphError> {
+    let c = data.column(var).ok_or_else(|| GraphError::NoSuchVariable(var.into()))?;
+    let byc = match by {
+        Some(b) => Some(data.column(b).ok_or_else(|| GraphError::NoSuchVariable(b.into()))?),
+        None => None,
+    };
+    let rows: Vec<usize> = (0..data.rows()).filter(|&i| !c.data.is_missing(i) && byc.is_none_or(|b| !b.data.is_missing(i))).collect();
+    let missing = (data.rows() - rows.len()) as u64;
+    if rows.is_empty() {
+        return Err(GraphError::NoData);
+    }
+    // each value in seconds (dates, date-times) or as a number
+    let (vals, is_time): (Vec<f64>, bool) = match &c.data {
+        ColumnData::Date(v) => (rows.iter().map(|&i| v[i].expect("present").days as f64 * 86_400.0).collect(), true),
+        ColumnData::DateTime(v) => (rows.iter().map(|&i| v[i].expect("present").seconds as f64).collect(), true),
+        ColumnData::Number(v) => (rows.iter().map(|&i| v[i].expect("present")).collect(), false),
+        _ => return Err(GraphError::NotTimeLike(c.name.clone())),
+    };
+    let lo = vals.iter().copied().fold(f64::INFINITY, f64::min);
+    let hi = vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let interval = interval.unwrap_or(match (&c.data, hi - lo < 3.0 * 86_400.0) {
+        (ColumnData::DateTime(_), true) => Interval { count: 1, unit: Unit::Hours },
+        _ => Interval { count: 1, unit: Unit::Days },
+    });
+    let start_at = start.and_then(|s| DateTime::parse(s).map(|d| d.seconds as f64).or_else(|| s.trim().parse::<f64>().ok()));
+
+    // bin index per record, and each bin's label
+    let (bin_of, labels): (Vec<usize>, Vec<String>) = if !is_time {
+        let w = interval.count as f64;
+        let base = start_at.unwrap_or((lo / w).floor() * w).min(lo);
+        let n = ((hi - base) / w).floor() as usize + 1;
+        if n > MAX_BINS {
+            return Err(GraphError::TooManyIntervals(n));
+        }
+        let fmt = |x: f64| if x.fract() == 0.0 { format!("{}", x as i64) } else { format!("{x}") };
+        let labels = (0..n).map(|k| if w == 1.0 { fmt(base + k as f64) } else { format!("{}–{}", fmt(base + k as f64 * w), fmt(base + (k + 1) as f64 * w)) }).collect();
+        (vals.iter().map(|v| ((v - base) / w).floor() as usize).collect(), labels)
+    } else if matches!(interval.unit, Unit::Months | Unit::Years) {
+        let month = |s: f64| {
+            let (y, m, _) = DateTime { seconds: s as i64 }.date().ymd();
+            y * 12 + m as i32 - 1
+        };
+        let per = interval.count as i32 * if interval.unit == Unit::Years { 12 } else { 1 };
+        let m0 = start_at.map_or(month(lo), month).min(month(lo));
+        let m0 = if interval.unit == Unit::Years { m0 - m0.rem_euclid(12) } else { m0 };
+        let n = ((month(hi) - m0) / per) as usize + 1;
+        if n > MAX_BINS {
+            return Err(GraphError::TooManyIntervals(n));
+        }
+        let labels = (0..n)
+            .map(|k| {
+                let m = m0 + k as i32 * per;
+                if interval.unit == Unit::Years { format!("{}", m.div_euclid(12)) } else { format!("{}-{:02}", m.div_euclid(12), m.rem_euclid(12) + 1) }
+            })
+            .collect();
+        (vals.iter().map(|v| ((month(*v) - m0) / per) as usize).collect(), labels)
+    } else {
+        let unit_s = match interval.unit {
+            Unit::Minutes => 60.0,
+            Unit::Hours => 3600.0,
+            Unit::Days => 86_400.0,
+            _ => 7.0 * 86_400.0,
+        };
+        let w = unit_s * interval.count as f64;
+        // whole minutes/hours/days; weeks start on the first day
+        let floor_unit = if interval.unit == Unit::Weeks { 86_400.0 } else { unit_s };
+        let base = start_at.unwrap_or((lo / floor_unit).floor() * floor_unit).min(lo);
+        let n = ((hi - base) / w).floor() as usize + 1;
+        if n > MAX_BINS {
+            return Err(GraphError::TooManyIntervals(n));
+        }
+        let label = |s: f64| {
+            let dt = DateTime { seconds: s as i64 };
+            match interval.unit {
+                Unit::Days | Unit::Weeks => dt.date().to_string(),
+                _ => {
+                    let (_, m, d) = dt.date().ymd();
+                    let (h, mi, _) = dt.time();
+                    format!("{m:02}-{d:02} {h:02}:{mi:02}")
+                }
+            }
+        };
+        (vals.iter().map(|v| ((v - base) / w).floor() as usize).collect(), (0..n).map(|k| label(base + k as f64 * w)).collect())
+    };
+    let (names, part) = split(data, by, &rows)?;
+    let mut series: Vec<Series> = names.iter().map(|n| Series { name: n.clone(), values: vec![0.0; labels.len()] }).collect();
+    for (r, &b) in bin_of.iter().enumerate() {
+        series[part[r]].values[b] += 1.0;
+    }
+    let unit = match interval.unit {
+        Unit::Minutes => "minutes",
+        Unit::Hours => "hours",
+        Unit::Days => "days",
+        Unit::Weeks => "weeks",
+        Unit::Months => "months",
+        Unit::Years => "years",
+    };
+    let x_title = if is_time {
+        if interval.count == 1 { format!("{} (per {})", c.name, unit.trim_end_matches('s')) } else { format!("{} ({} {unit})", c.name, interval.count) }
+    } else {
+        c.name.clone()
+    };
+    Ok(Graph {
+        chart: Chart { title: format!("Epidemic curve: {}", c.name), x_title, y_title: "Count".into(), kind: Kind::EpiCurve { bins: labels.clone(), series } },
+        labels,
+        missing,
+    })
+}
+
+/// Column chart: records per value of `var` (labels, Epi Info order),
+/// optionally per value of `by`, side by side or stacked.
+pub fn columns(data: &Dataset, var: &str, by: Option<&str>, stacked: bool) -> Result<Graph, GraphError> {
+    let c = data.column(var).ok_or_else(|| GraphError::NoSuchVariable(var.into()))?;
+    let byc = match by {
+        Some(b) => Some(data.column(b).ok_or_else(|| GraphError::NoSuchVariable(b.into()))?),
+        None => None,
+    };
+    let rows: Vec<usize> = (0..data.rows()).filter(|&i| !c.data.is_missing(i) && byc.is_none_or(|b| !b.data.is_missing(i))).collect();
+    let missing = (data.rows() - rows.len()) as u64;
+    if rows.is_empty() {
+        return Err(GraphError::NoData);
+    }
+    let (cats, cat_of) = {
+        let mut levels: Vec<(Key, usize)> = Vec::new();
+        for &i in &rows {
+            let k = key(&c.data, i);
+            if !levels.iter().any(|(l, _)| *l == k) {
+                levels.push((k, i));
+            }
+        }
+        levels.sort_by(|a, b| a.0.cmp(&b.0));
+        if crate::values::yes_first(&c.data) {
+            levels.reverse();
+        }
+        let of: Vec<usize> = rows.iter().map(|&i| levels.iter().position(|(l, _)| *l == key(&c.data, i)).expect("level")).collect();
+        (levels.iter().map(|(_, r)| c.label(*r).unwrap_or_default()).collect::<Vec<_>>(), of)
+    };
+    let (names, part) = split(data, by, &rows)?;
+    let mut series: Vec<Series> = names.iter().map(|n| Series { name: n.clone(), values: vec![0.0; cats.len()] }).collect();
+    for r in 0..rows.len() {
+        series[part[r]].values[cat_of[r]] += 1.0;
+    }
+    let title = match by {
+        Some(b) => format!("{} by {b}", c.name),
+        None => c.name.clone(),
+    };
+    Ok(Graph {
+        chart: Chart { title, x_title: c.name.clone(), y_title: "Count".into(), kind: Kind::Columns { categories: cats.clone(), series, stacked } },
+        labels: cats,
+        missing,
+    })
+}
+
+/// The Kaplan–Meier curves of a KMSURVIVAL result: survival steps from 1 at
+/// time 0, censored records as ticks.
+pub fn km_chart(r: &KmResult) -> Chart {
+    let series = r
+        .groups
+        .iter()
+        .map(|(label, c)| {
+            let mut points = vec![(0.0, 1.0)];
+            points.extend(c.rows.iter().filter(|k| k.failures > 0.0).map(|k| (k.time, k.survival)));
+            let marks = c.rows.iter().filter(|k| k.censored > 0.0).map(|k| (k.time, k.survival)).collect();
+            let name = match &r.group {
+                Some(g) => format!("{g} = {label}"),
+                None => r.time.clone(),
+            };
+            StepSeries { name, points, marks }
+        })
+        .collect();
+    Chart { title: format!("Survival: {}", r.time), x_title: r.time.clone(), y_title: "Survival probability".into(), kind: Kind::Steps { series, y_max: Some(1.0) } }
+}
+
+/// The counts behind a bar graph as a text table: one row per interval or
+/// category, one column per series (and a total with two or more).
+pub fn table(g: &Graph) -> String {
+    use std::fmt::Write;
+    let series = match &g.chart.kind {
+        Kind::EpiCurve { series, .. } | Kind::Columns { series, .. } => series,
+        Kind::Steps { .. } => return String::new(),
+    };
+    let w = g.labels.iter().map(|l| l.chars().count()).max().unwrap_or(4).max(8) + 2;
+    let mut o = String::new();
+    write!(o, "\n  {:<w$}", "").unwrap();
+    let multi = series.len() > 1;
+    for s in series {
+        write!(o, "{:>12}", if multi { s.name.as_str() } else { "Count" }).unwrap();
+    }
+    if multi {
+        write!(o, "{:>12}", "Total").unwrap();
+    }
+    o.push('\n');
+    for (i, l) in g.labels.iter().enumerate() {
+        write!(o, "  {l:<w$}").unwrap();
+        for s in series {
+            write!(o, "{:>12}", s.values[i]).unwrap();
+        }
+        if multi {
+            write!(o, "{:>12}", series.iter().map(|s| s.values[i]).sum::<f64>()).unwrap();
+        }
+        o.push('\n');
+    }
+    if g.missing > 0 {
+        writeln!(o, "  ({} records with a missing value left out)", g.missing).unwrap();
+    }
+    o
+}

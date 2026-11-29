@@ -73,6 +73,8 @@ pub enum Stmt {
     Logistic { outcome: String, terms: Vec<crate::TermSpec>, confidence: f64, match_var: Option<String> },
     /// KMSURVIVAL time = group * status (failure value)
     KmSurvival { time: String, group: String, status: String, failure: String },
+    /// GRAPH var [* by] GRAPHTYPE="Epi Curve" [STRATAVAR=x] [INTERVAL="6 Hours"] ...
+    Graph(GraphSpec),
     /// COXPH time = terms * status (failure value) [STRATAVAR=...]
     CoxPh { time: String, terms: Vec<crate::TermSpec>, status: String, failure: String, strata: Vec<String>, confidence: f64 },
     /// REGRESS outcome = terms [PVALUE=95%]
@@ -82,6 +84,23 @@ pub enum Stmt {
     Typeout(String),
     /// A command this rebuild does not run yet (kept so the rest runs).
     Unsupported { command: String, line: usize },
+}
+
+/// A GRAPH command's settings.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct GraphSpec {
+    pub var: String,
+    /// `* VAR`: split each bar (stacked parts / side-by-side columns).
+    pub by: Option<String>,
+    /// As written: "Epi Curve", "Column", "Bar", "Pie", ...
+    pub kind: String,
+    /// One graph per value.
+    pub strata: Option<String>,
+    pub title: Option<String>,
+    pub x_title: Option<String>,
+    pub y_title: Option<String>,
+    pub interval: Option<String>,
+    pub start: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -263,6 +282,60 @@ impl Parser {
             }
             _ => return Err(self.err(format!("{cmd} needs the failure value in brackets after the status variable, e.g. CENSORED (0)"))),
         })
+    }
+
+    /// GRAPH DATEONSET * ILL GRAPHTYPE="Epi Curve" INTERVAL="1 Hours" STRATAVAR=SEX TITLETEXT="..."
+    fn graph(&mut self, line: usize) -> Result<Stmt, ParseError> {
+        let mut g = GraphSpec { var: self.ident("the variable to graph")?, ..Default::default() };
+        // further variables before '*' (several series) are not drawn yet
+        while matches!(self.peek(), Some(Token { tok: Tok::Ident(s), .. }) if !s.eq_ignore_ascii_case("GRAPHTYPE")) {
+            if matches!(self.toks.get(self.pos + 1), Some(Token { tok: Tok::Op("="), .. })) {
+                break;
+            }
+            self.rest_of_line();
+            return Ok(Stmt::Unsupported { command: "GRAPH of several variables".into(), line });
+        }
+        if self.is_op("*") {
+            self.pos += 1;
+            g.by = Some(self.ident("the variable after '*'")?);
+        }
+        while !self.at_eol() {
+            let name = match self.next() {
+                Some(Tok::Ident(s)) => s.to_ascii_uppercase(),
+                Some(t) => return Err(self.err(format!("unexpected {} in GRAPH", describe(&t)))),
+                None => break,
+            };
+            if !self.is_op("=") {
+                continue; // flags such as THREED alone
+            }
+            self.pos += 1;
+            let value = match self.next() {
+                Some(Tok::Str(s)) | Some(Tok::Ident(s)) => s,
+                Some(Tok::Num(n)) => n.to_string(),
+                Some(Tok::Yes) => "(+)".into(),
+                Some(Tok::No) => "(-)".into(),
+                _ => return Err(self.err(format!("{name} needs a value"))),
+            };
+            match name.as_str() {
+                "GRAPHTYPE" => g.kind = value,
+                "STRATAVAR" => g.strata = Some(value),
+                "TITLETEXT" => g.title = Some(value),
+                "XTITLE" => g.x_title = Some(value),
+                "YTITLE" => g.y_title = Some(value),
+                "INTERVAL" => g.interval = Some(value),
+                "STARTFROM" => g.start = Some(value),
+                "WEIGHTVAR" => {
+                    self.rest_of_line();
+                    return Ok(Stmt::Unsupported { command: "GRAPH with WEIGHTVAR".into(), line });
+                }
+                _ => {} // DATEFORMAT, THREED, TEMPLATE, ...: display only
+            }
+        }
+        self.skip_newlines();
+        if g.kind.is_empty() {
+            return Err(self.err_at(line, "GRAPH needs GRAPHTYPE, e.g. GRAPHTYPE=\"Epi Curve\"".into()));
+        }
+        Ok(Stmt::Graph(g))
     }
 
     /// COXPH SURVIVAL_TIME = CLINIC (DOSE) PRISON * STATUS (1) [STRATAVAR=CLINIC] [PVALUE=95%]
@@ -498,6 +571,7 @@ impl Parser {
             "REGRESS" => self.model(line, "REGRESS"),
             "KMSURVIVAL" => self.kmsurvival(line),
             "COXPH" => self.coxph(line),
+            "GRAPH" => self.graph(line),
             "LIST" => {
                 let mut vars = Vec::new();
                 while !self.at_eol() {
@@ -740,7 +814,7 @@ SELECT ILL = (+) AND NOT (SEX = "Male")
 FREQ ILL SEX STRATAVAR=SEX
 TABLES VANILLA ILL
 MEANS AGE ILL
-GRAPH AGE /* not yet */
+MAP AGE /* not yet */
 TYPEOUT "Done"
 "#;
         let p = parse(src).unwrap();
@@ -750,7 +824,7 @@ TYPEOUT "Done"
         assert!(matches!(&p[3].stmt, Stmt::If { then, otherwise, .. } if then.len() == 1 && otherwise.len() == 1));
         assert!(matches!(&p[4].stmt, Stmt::Recode { rules, .. } if rules.len() == 3 && rules[0].0 == RecodeFrom::Range(None, Some(Expr::Num(17.0)))));
         assert!(matches!(&p[6].stmt, Stmt::Freq { vars, strata: Some(s) } if vars.len() == 2 && s == "SEX"));
-        assert!(matches!(&p[9].stmt, Stmt::Unsupported { command, line: 20 } if command == "GRAPH"));
+        assert!(matches!(&p[9].stmt, Stmt::Unsupported { command, line: 20 } if command == "MAP"));
     }
 
     #[test]

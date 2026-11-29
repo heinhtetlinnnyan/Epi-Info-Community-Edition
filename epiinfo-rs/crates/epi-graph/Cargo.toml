@@ -1,0 +1,10 @@
+[package]
+name = "epi-graph"
+description = "Charts for Epi Info Analysis (GRAPH): epidemic curves, columns, survival curves, as SVG"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]

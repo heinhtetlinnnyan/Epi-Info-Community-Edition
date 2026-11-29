@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="480" viewBox="0 0 900 480" role="img" aria-label="Oswego: onset of illness">
+<rect width="900" height="480" fill="#fcfcfb"/>
+<text x="16" y="30" font-family="Poppins, Lato, sans-serif" font-weight="600" font-size="18" fill="#0b0b0b">Oswego: onset of illness</text>
+<rect x="16" y="40" width="12" height="12" rx="3" fill="#2a78d6"/><text x="34" y="50" font-family="Lato, 'Noto Sans', 'Noto Sans Myanmar', sans-serif" font-size="12" fill="#52514e">Female</text>
+<rect x="86.32000000000001" y="40" width="12" height="12" rx="3" fill="#eb6834"/><text x="104.32000000000001" y="50" font-family="Lato, 'Noto Sans', 'Noto Sans Myanmar', sans-serif" font-size="12" fill="#52514e">Male</text>
+<line x1="56.32" x2="880.00" y1="418.00" y2="418.00" stroke="#c3c2b7" stroke-width="1"/>
+<text x="50.32" y="422.00" text-anchor="end" font-family="Lato, 'Noto Sans', 'Noto Sans Myanmar', sans-serif" font-size="11" fill="#898781">0</text>
+<line x1="56.32" x2="880.00" y1="332.50" y2="332.50" stroke="#e1e0d9" stroke-width="1"/>
+<text x="50.32" y="336.50" text-anchor="end" font-family="Lato, 'Noto Sans', 'Noto Sans Myanmar', sans-serif" font-size="11" fill="#898781">5</text>
+<line x1="56.32" x2="880.00" y1="247.00" y2="247.00" stroke="#e1e0d9" stroke-width="1"/>
+<text x="50.32" y="251.00" text-anchor="end" font-family="Lato, 'Noto Sans', 'Noto Sans Myanmar', sans-serif" font-size="11" fill="#898781">10</text>
+<line x1="56.32" x2="880.00" y1="161.50" y2="161.50" stroke="#e1e0d9" stroke-width="1"/>
+<text x="50.32" y="165.50" text-anchor="end" font-family="Lato, 'Noto Sans', 'Noto Sans Myanmar', sans-serif" font-size="11" fill="#898781">15</text>
+<line x1="56.32" x2="880.00" y1="76.00" y2="76.00" stroke="#e1e0d9" stroke-width="1"/>
+<text x="50.32" y="80.00" text-anchor="end" font-family="Lato, 'Noto Sans', 'Noto Sans Myanmar', sans-serif" font-size="11" fill="#898781">20</text>
+<text x="24" y="247.00" transform="rotate(-90 24 247.00)" text-anchor="middle" font-family="Lato, 'Noto Sans', 'Noto Sans Myanmar', sans-serif" font-size="12" fill="#52514e">Count</text>
+<text x="468.16" y="464.00" text-anchor="middle" font-family="Lato, 'Noto Sans', 'Noto Sans Myanmar', sans-serif" font-size="12" fill="#52514e">Onset, April 1940</text>
+<path d="M57.32,418.00V404.90Q57.32,400.90 61.32,400.90H133.69Q137.69,400.90 137.69,404.90V418.00Z" fill="#eb6834"><title>04-18 15:00 · Male: 1</title></path>
+<rect x="304.42" y="334.50" width="80.37" height="83.50" fill="#2a78d6"><title>04-18 21:00 · Female: 5</title></rect>
+<path d="M304.42,332.50V216.80Q304.42,212.80 308.42,212.80H380.79Q384.79,212.80 384.79,216.80V332.50Z" fill="#eb6834"><title>04-18 21:00 · Male: 7</title></path>
+<rect x="386.79" y="197.70" width="80.37" height="220.30" fill="#2a78d6"><title>04-18 23:00 · Female: 13</title></rect>
+<path d="M386.79,195.70V148.40Q386.79,144.40 390.79,144.40H463.16Q467.16,144.40 467.16,148.40V195.70Z" fill="#eb6834"><title>04-18 23:00 · Male: 3</title></path>
+<rect x="469.16" y="231.90" width="80.37" height="186.10" fill="#2a78d6"><title>04-19 01:00 · Female: 11</title></rect>
+<path d="M469.16,229.90V148.40Q469.16,144.40 473.16,144.40H545.53Q549.53,144.40 549.53,148.40V229.90Z" fill="#eb6834"><title>04-19 01:00 · Male: 5</title></path>
+<path d="M798.63,418.00V404.90Q798.63,400.90 802.63,400.90H875.00Q879.00,400.90 879.00,404.90V418.00Z" fill="#2a78d6"><title>04-19 09:00 · Female: 1</title></path>
+<text x="97.50" y="434.00" text-anchor="middle" font-family="Lato, 'Noto Sans', 'Noto Sans Myanmar', sans-serif" font-size="11" fill="#898781">04-18 15:00</text>
+<text x="179.87" y="434.00" text-anchor="middle" font-family="Lato, 'Noto Sans', 'Noto Sans Myanmar', sans-serif" font-size="11" fill="#898781">04-18 17:00</text>
+<text x="262.24" y="434.00" text-anchor="middle" font-family="Lato, 'Noto Sans', 'Noto Sans Myanmar', sans-serif" font-size="11" fill="#898781">04-18 19:00</text>
+<text x="344.61" y="434.00" text-anchor="middle" font-family="Lato, 'Noto Sans', 'Noto Sans Myanmar', sans-serif" font-size="11" fill="#898781">04-18 21:00</text>
+<text x="426.98" y="434.00" text-anchor="middle" font-family="Lato, 'Noto Sans', 'Noto Sans Myanmar', sans-serif" font-size="11" fill="#898781">04-18 23:00</text>
+<text x="509.34" y="434.00" text-anchor="middle" font-family="Lato, 'Noto Sans', 'Noto Sans Myanmar', sans-serif" font-size="11" fill="#898781">04-19 01:00</text>
+<text x="591.71" y="434.00" text-anchor="middle" font-family="Lato, 'Noto Sans', 'Noto Sans Myanmar', sans-serif" font-size="11" fill="#898781">04-19 03:00</text>
+<text x="674.08" y="434.00" text-anchor="middle" font-family="Lato, 'Noto Sans', 'Noto Sans Myanmar', sans-serif" font-size="11" fill="#898781">04-19 05:00</text>
+<text x="756.45" y="434.00" text-anchor="middle" font-family="Lato, 'Noto Sans', 'Noto Sans Myanmar', sans-serif" font-size="11" fill="#898781">04-19 07:00</text>
+<text x="838.82" y="434.00" text-anchor="middle" font-family="Lato, 'Noto Sans', 'Noto Sans Myanmar', sans-serif" font-size="11" fill="#898781">04-19 09:00</text>
+</svg>

@@ -50,6 +50,8 @@ pub struct Session {
     defined: Vec<(String, Option<String>)>,
     /// Text output so far.
     pub output: String,
+    /// Charts drawn so far (GRAPH, KMSURVIVAL), in order.
+    pub graphs: Vec<epi_graph::Chart>,
 }
 
 impl Session {
@@ -89,6 +91,13 @@ impl Session {
         };
         let rows: Vec<usize> = order.into_iter().filter(|&i| sel[i]).collect();
         Ok(subset(d, &rows))
+    }
+
+    /// Keep a chart and note it in the output.
+    fn add_graph(&mut self, chart: epi_graph::Chart) {
+        self.graphs.push(chart);
+        let n = self.graphs.len();
+        self.say(format!("  [graph {n}: {}]\n", self.graphs[n - 1].title));
     }
 
     fn say(&mut self, text: impl AsRef<str>) {
@@ -250,6 +259,58 @@ impl Session {
                 let cur = self.current(line)?;
                 let r = crate::kmsurvival(&cur, time, Some(group), status, failure, 0.95).map_err(|e| fail(e.to_string()))?;
                 self.say(report::kmsurvival(&r, 0.95));
+                self.add_graph(crate::graph::km_chart(&r));
+            }
+            Stmt::Graph(g) => {
+                let cur = self.current(line)?;
+                let kind = g.kind.to_ascii_lowercase().replace([' ', '-'], "");
+                if !matches!(kind.as_str(), "epicurve" | "column" | "bar" | "histogram") {
+                    self.say(format!("\n  (GRAPH type \"{}\" is not drawn yet; skipped)\n", g.kind));
+                    return Ok(());
+                }
+                let interval = match &g.interval {
+                    Some(i) => Some(crate::graph::Interval::parse(i).ok_or_else(|| fail(format!("INTERVAL=\"{i}\" needs a count and unit, e.g. \"6 Hours\""))) ?),
+                    None => None,
+                };
+                // one graph per stratum
+                let parts: Vec<(String, Dataset)> = match &g.strata {
+                    None => vec![(String::new(), cur)],
+                    Some(sv) => {
+                        let c = cur.column(sv).ok_or_else(|| fail(format!("there is no variable called \"{sv}\"")))?;
+                        let mut values: Vec<String> = (0..cur.rows()).filter_map(|i| c.label(i)).collect();
+                        values.sort();
+                        values.dedup();
+                        values
+                            .into_iter()
+                            .map(|v| {
+                                let rows: Vec<usize> = (0..cur.rows()).filter(|&i| c.label(i).as_deref() == Some(v.as_str())).collect();
+                                (format!("{} = {v}", c.name), subset(&cur, &rows))
+                            })
+                            .collect()
+                    }
+                };
+                for (stratum, d) in parts {
+                    let made = if matches!(kind.as_str(), "epicurve" | "histogram") {
+                        crate::graph::epi_curve(&d, &g.var, g.by.as_deref(), interval, g.start.as_deref())
+                    } else {
+                        crate::graph::columns(&d, &g.var, g.by.as_deref(), false)
+                    };
+                    let mut gr = made.map_err(|e| fail(e.to_string()))?;
+                    if let Some(t) = &g.title {
+                        gr.chart.title = t.clone();
+                    }
+                    if !stratum.is_empty() {
+                        gr.chart.title = format!("{} ({stratum})", gr.chart.title);
+                    }
+                    if let Some(t) = &g.x_title {
+                        gr.chart.x_title = t.clone();
+                    }
+                    if let Some(t) = &g.y_title {
+                        gr.chart.y_title = t.clone();
+                    }
+                    self.say(format!("\n  {}\n{}", gr.chart.title, crate::graph::table(&gr)));
+                    self.add_graph(gr.chart);
+                }
             }
             Stmt::CoxPh { time, terms, status, failure, strata, confidence } => {
                 let cur = self.current(line)?;

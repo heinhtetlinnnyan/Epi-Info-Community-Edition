@@ -3,6 +3,7 @@
 
 pub mod coxph;
 pub mod freq;
+pub mod graph;
 pub mod kmsurvival;
 pub mod logistic;
 pub mod means;

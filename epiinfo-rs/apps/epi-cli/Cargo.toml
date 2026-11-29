@@ -14,3 +14,4 @@ path = "src/main.rs"
 epi-stats.workspace = true
 epi-data.workspace = true
 epi-analysis.workspace = true
+epi-graph.workspace = true
