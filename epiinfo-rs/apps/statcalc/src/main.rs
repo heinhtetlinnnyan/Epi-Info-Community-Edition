@@ -3,6 +3,7 @@
 //! Replaces `StatCalc/` (WinForms + WPF menu). The menu lists the same eight
 //! calculators as Epi Info 7; they are filled in one at a time.
 
+mod binomial;
 mod case_control;
 mod cohort;
 mod poisson;
@@ -65,7 +66,8 @@ impl Calculator {
     fn ready(self) -> bool {
         matches!(self, Calculator::TwoByTwo | Calculator::PopulationSurvey | Calculator::Cohort | Calculator::UnmatchedCaseControl
                 | Calculator::ChiSquareForTrend
-                | Calculator::Poisson)
+                | Calculator::Poisson
+                | Calculator::Binomial)
     }
 }
 
@@ -77,6 +79,7 @@ struct StatCalcApp {
     case_control: case_control::CaseControlPanel,
     trend: trend::TrendPanel,
     poisson: poisson::PoissonPanel,
+    binomial: binomial::BinomialPanel,
     shot: Option<Screenshot>,
 }
 
@@ -99,6 +102,7 @@ impl StatCalcApp {
             case_control: Default::default(),
             trend: Default::default(),
             poisson: Default::default(),
+            binomial: Default::default(),
             shot: shot.map(|path| Screenshot {
                 path,
                 frames: 0,
@@ -177,6 +181,7 @@ impl eframe::App for StatCalcApp {
                 Calculator::UnmatchedCaseControl => self.case_control.ui(ui),
                 Calculator::ChiSquareForTrend => self.trend.ui(ui),
                 Calculator::Poisson => self.poisson.ui(ui),
+                Calculator::Binomial => self.binomial.ui(ui),
                 other => {
                     ui.heading(other.label());
                     ui.label("Not built yet.");

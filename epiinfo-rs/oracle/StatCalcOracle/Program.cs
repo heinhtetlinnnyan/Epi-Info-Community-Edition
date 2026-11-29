@@ -4,7 +4,7 @@
 //   CalculateSampleSizes, ANorm, Norm  <- EpiDashboard/StatCalc/PopulationSurvey.xaml.cs
 //   Calculate (cohort)                 <- EpiDashboard/StatCalc/Cohort.xaml.cs
 //   GetChiSquareForTrend, calcP        <- EpiDashboard/StatCalc/ChiSquareControl.xaml.cs
-// Poisson calls CDC's own StatisticsRepository.Strat2x2.poipdf (Strat2X2.vb) directly.
+// Poisson and binomial call CDC's own Strat2x2.poipdf / binpdf (Strat2X2.vb) directly.
 // Only the lines that wrote to text boxes were changed to return the values.
 //
 //   dotnet run -- popsurvey < "pop,freq,margin,de,clusters"
@@ -12,6 +12,7 @@
 //       (proportions as fractions; oddsRatio 0 means "use pExposed")
 //   dotnet run -- trend     < "score cases controls;score cases controls;..."
 //   dotnet run -- poisson   < "observed,expected"
+//   dotnet run -- binomial  < "total,numerator,expectedPercent"
 using System.Globalization;
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 
@@ -22,7 +23,8 @@ var header = mode switch
     "cohort" => "alpha,power,ratio,p2,or,p1,kelsey1,kelsey2,kelseyTotal,fleiss1,fleiss2,fleissTotal,fleissCC1,fleissCC2,fleissCCTotal",
     "trend" => "rows|chi|p|oddsRatios",
     "poisson" => "observed,expected,lt,le,eq,ge,gt",
-    _ => throw new ArgumentException("mode must be popsurvey, cohort, trend or poisson"),
+    "binomial" => "n,x,pct,lt,le,eq,ge,gt,p2,lcl,ucl",
+    _ => throw new ArgumentException("mode must be popsurvey, cohort, trend, poisson or binomial"),
 };
 Console.WriteLine(header);
 string line;
@@ -43,6 +45,13 @@ while ((line = Console.ReadLine()) != null)
         double lt = 0, le = 0, eq = 0, ge = 0, gt = 0;
         new StatisticsRepository.Strat2x2().poipdf(int.Parse(p[0]), double.Parse(p[1], CultureInfo.InvariantCulture), ref lt, ref le, ref eq, ref ge, ref gt);
         Console.WriteLine($"{line},{string.Join(",", new[] { lt, le, eq, ge, gt }.Select(v => v.ToString("R", CultureInfo.InvariantCulture)))}");
+        continue;
+    }
+    if (mode == "binomial")
+    {
+        double lt = 0, le = 0, eq = 0, ge = 0, gt = 0, p2 = 0; int lcl = 0, ucl = 0;
+        new StatisticsRepository.Strat2x2().binpdf(int.Parse(p[0]), int.Parse(p[1]), double.Parse(p[2], CultureInfo.InvariantCulture) / 100.0, ref lt, ref le, ref eq, ref ge, ref gt, ref p2, ref lcl, ref ucl);
+        Console.WriteLine($"{line},{string.Join(",", new[] { lt, le, eq, ge, gt, p2 }.Select(v => v.ToString("R", CultureInfo.InvariantCulture)))},{lcl},{ucl}");
         continue;
     }
     double D(int i) => double.Parse(p[i], CultureInfo.InvariantCulture);
