@@ -9,5 +9,6 @@ rust-version = "1.95"
 
 [dependencies]
 epi-stats.workspace = true
-eframe.workspace = true
+# persistence: remember the theme choice between launches.
+eframe = { workspace = true, features = ["persistence"] }
 image.workspace = true

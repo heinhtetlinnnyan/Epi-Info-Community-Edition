@@ -142,6 +142,11 @@ impl StatCalcApp {
 }
 
 impl eframe::App for StatCalcApp {
+    /// Remember the theme between launches, but not during screenshot runs.
+    fn persist_egui_memory(&self) -> bool {
+        self.shot.is_none()
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.screenshot_step(&ui.ctx().clone());
         egui::Panel::left("menu").resizable(false).exact_size(230.0).show(ui, |ui| {
@@ -160,6 +165,15 @@ impl eframe::App for StatCalcApp {
                     self.current = calc;
                 }
             }
+            // Theme: follow the desktop, or force light / dark (remembered).
+            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("Theme").weak());
+                    egui::widgets::global_theme_preference_buttons(ui);
+                });
+                ui.separator();
+            });
         });
 
         egui::CentralPanel::default().show(ui, |ui| {
@@ -182,11 +196,20 @@ fn main() -> eframe::Result {
     let mut shot = None;
     let mut start = None;
     let mut strata_example = false;
+    let mut theme = None;
     while let Some(a) = args.next() {
         match a.as_str() {
             "--screenshot" => shot = args.next().map(PathBuf::from),
             // Fill the stratified example on the Tables screen (for screenshots).
             "--strata-example" => strata_example = true,
+            // --theme light|dark: force a theme (for screenshots).
+            "--theme" => {
+                theme = match args.next().as_deref() {
+                    Some("light") => Some(egui::ThemePreference::Light),
+                    Some("dark") => Some(egui::ThemePreference::Dark),
+                    _ => None,
+                }
+            }
             // --open <n>: start on the n-th calculator in the menu (1-8).
             "--open" => {
                 start = args
@@ -207,7 +230,10 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "StatCalc",
         options,
-        Box::new(move |_cc| {
+        Box::new(move |cc| {
+            if let Some(t) = theme {
+                cc.egui_ctx.set_theme(t);
+            }
             let mut app = StatCalcApp::new(shot, start);
             if strata_example {
                 app.two_by_two.fill_strata_example();

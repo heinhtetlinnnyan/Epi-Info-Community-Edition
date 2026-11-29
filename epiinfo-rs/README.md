@@ -23,6 +23,11 @@ replaces, and the tests check the Rust results against CDC's own code.
 
 ![StatCalc, Tables (2 x 2)](docs/statcalc-2x2.png)
 
+StatCalc follows the desktop's light or dark setting, or a theme chosen at the
+bottom of its menu (remembered between launches):
+
+![StatCalc in light mode](docs/statcalc-light.png)
+
 ## Build and test
 
 The GUI uses egui 0.37 (the same as RustGIS), which needs Rust 1.95 or newer.
@@ -33,6 +38,7 @@ cargo test
 cargo run -p epi-cli -- tables 46 29 17 33
 RUSTC=rustc-1.97 cargo-1.97 run -p statcalc
 RUSTC=rustc-1.97 cargo-1.97 run -p statcalc -- --screenshot shot.png   # save the window and quit
+RUSTC=rustc-1.97 cargo-1.97 run -p statcalc -- --theme light --screenshot shot.png
 ```
 
 ## How results are checked
