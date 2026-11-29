@@ -14,6 +14,7 @@ const USAGE: &str = "usage: epi tables <a> <b> <c> <d> [--conf 0.95]
        epi means <file> [--form NAME] VARIABLE [BY]
        epi means <file> [--form NAME] --hours FROM TO [BY]   (hours between two date-times)
        epi logistic <file> [--form NAME] [--conf 0.95] OUTCOME TERM...
+       epi regress <file> [--form NAME] [--conf 0.95] OUTCOME TERM...   (linear)
              terms: AGE, (AGEGROUP) for a number as categories, VANILLA*SEX
 
   freq: file is .csv, .xlsx/.xls/.ods, .db (SQLite / Epi Info) or .mdb;
@@ -31,7 +32,8 @@ fn main() -> ExitCode {
         Some("freq") => freq_cmd(&args[1..]),
         Some("means") => means_cmd(&args[1..]),
         Some("run") => run_cmd(&args[1..]),
-        Some("logistic") => logistic_cmd(&args[1..]),
+        Some("logistic") => model_cmd(&args[1..], false),
+        Some("regress") => model_cmd(&args[1..], true),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
@@ -243,7 +245,7 @@ fn means_cmd(args: &[String]) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn logistic_cmd(args: &[String]) -> ExitCode {
+fn model_cmd(args: &[String], linear: bool) -> ExitCode {
     let mut it = args.iter();
     let Some(path) = it.next() else {
         eprintln!("{USAGE}");
@@ -275,9 +277,14 @@ fn logistic_cmd(args: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    match epi_analysis::logistic(&data, outcome, &terms, conf) {
-        Ok(r) => {
-            print!("{}", report::logistic(&r, conf));
+    let out = if linear {
+        epi_analysis::regress(&data, outcome, &terms, conf).map(|r| report::regress(&r, conf))
+    } else {
+        epi_analysis::logistic(&data, outcome, &terms, conf).map(|r| report::logistic(&r, conf))
+    };
+    match out {
+        Ok(text) => {
+            print!("{text}");
             ExitCode::SUCCESS
         }
         Err(e) => {

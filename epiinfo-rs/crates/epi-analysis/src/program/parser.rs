@@ -71,6 +71,8 @@ pub enum Stmt {
     Means { var: String, by: Option<String> },
     /// LOGISTIC outcome = terms [PVALUE=95%]
     Logistic { outcome: String, terms: Vec<crate::TermSpec>, confidence: f64 },
+    /// REGRESS outcome = terms [PVALUE=95%]
+    Regress { outcome: String, terms: Vec<crate::TermSpec>, confidence: f64 },
     List { vars: Vec<String> },
     Sort { keys: Vec<(String, bool)> },
     Typeout(String),
@@ -183,8 +185,9 @@ impl Parser {
             Err(self.err_at(t.line, format!("unexpected {} at end of command", describe(&t.tok))))
         }
     }
-    /// LOGISTIC ILL = VANILLA (AGEGROUP) VANILLA*SEX PVALUE=95%
-    fn logistic(&mut self, line: usize) -> Result<Stmt, ParseError> {
+    /// LOGISTIC ILL = VANILLA (AGEGROUP) VANILLA*SEX PVALUE=95%, and
+    /// REGRESS with the same terms and options
+    fn model(&mut self, line: usize, cmd: &str) -> Result<Stmt, ParseError> {
         let outcome = self.ident("the outcome variable")?;
         self.expect_op("=")?;
         let (mut terms, mut confidence) = (Vec::new(), 0.95);
@@ -214,7 +217,7 @@ impl Parser {
                 Some(o) => {
                     // not run yet: skipped with a note, like other commands
                     self.rest_of_line();
-                    return Ok(Stmt::Unsupported { command: format!("LOGISTIC with {o}"), line });
+                    return Ok(Stmt::Unsupported { command: format!("{cmd} with {o}"), line });
                 }
                 None => {
                     let mut parts = vec![self.base_term()?];
@@ -228,9 +231,9 @@ impl Parser {
         }
         self.skip_newlines();
         if terms.is_empty() {
-            return Err(self.err_at(line, "LOGISTIC needs terms after the =, e.g. LOGISTIC ILL = VANILLA AGE".into()));
+            return Err(self.err_at(line, format!("{cmd} needs terms after the =, e.g. {cmd} ILL = VANILLA AGE")));
         }
-        Ok(Stmt::Logistic { outcome, terms, confidence })
+        Ok(if cmd == "REGRESS" { Stmt::Regress { outcome, terms, confidence } } else { Stmt::Logistic { outcome, terms, confidence } })
     }
     /// VAR, or (VAR) to treat a number as categorical
     fn base_term(&mut self) -> Result<(String, bool), ParseError> {
@@ -388,7 +391,8 @@ impl Parser {
                     _ => Err(self.err_at(line, "MEANS needs a variable and, optionally, a grouping variable".into())),
                 }
             }
-            "LOGISTIC" => self.logistic(line),
+            "LOGISTIC" => self.model(line, "LOGISTIC"),
+            "REGRESS" => self.model(line, "REGRESS"),
             "LIST" => {
                 let mut vars = Vec::new();
                 while !self.at_eol() {

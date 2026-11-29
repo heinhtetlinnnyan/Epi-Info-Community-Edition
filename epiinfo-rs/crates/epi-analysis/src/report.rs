@@ -3,6 +3,7 @@
 
 use crate::logistic::LogisticResult;
 use crate::means::MeansResult;
+use crate::regress::RegressResult;
 use crate::tables::{CrossTab, StratifiedTables, TableStats};
 use crate::FreqTable;
 use epi_stats::table2x2::Estimate;
@@ -250,6 +251,37 @@ pub fn logistic(r: &LogisticResult, confidence: f64) -> String {
     writeln!(o, "\n  {:<20}{:>12}{:>6}{:>14}", "Test", "Statistic", "D.F.", "P-Value").unwrap();
     for (name, (s, df, pv)) in [("Score", f.score), ("Likelihood Ratio", f.likelihood_ratio)] {
         writeln!(o, "  {:<20}{:>12}{:>6}{:>14}", name, num(s), df, p(pv)).unwrap();
+    }
+    o.push('\n');
+    o
+}
+
+/// REGRESS output, as Epi Info's "Linear Regression": coefficients, r²,
+/// the analysis-of-variance table, and correlations for one predictor.
+pub fn regress(r: &RegressResult, confidence: f64) -> String {
+    let mut o = String::new();
+    let f = &r.fit;
+    let w = f.terms.iter().map(|t| t.name.chars().count()).max().unwrap_or(4).max(8) + 2;
+    let pct = format!("{:.0}%", confidence * 100.0);
+    writeln!(o, "\n  Linear Regression: {}", r.outcome).unwrap();
+    writeln!(o, "\n  {:<w$}{:>13}{:>12}{:>12}{:>12}{:>12}{:>14}", "Variable", "Coefficient", format!("{pct} LCL"), format!("{pct} UCL"), "Std Error", "F-test", "P-Value").unwrap();
+    for t in &f.terms {
+        writeln!(o, "  {:<w$}{:>13}{:>12}{:>12}{:>12}{:>12}{:>14}", t.name, num(t.coef), num(t.lower), num(t.upper), num(t.se), num(t.f), p(t.p)).unwrap();
+    }
+    writeln!(o, "\n  Correlation Coefficient: r^2 = {:.4}", f.r_squared).unwrap();
+    writeln!(o, "\n  {:<12}{:>6}{:>18}{:>16}{:>14}{:>14}", "Source", "df", "Sum of Squares", "Mean Square", "F-statistic", "P-Value").unwrap();
+    writeln!(o, "  {:<12}{:>6}{:>18.4}{:>16.4}{:>14}{:>14}", "Regression", f.regression_df, f.regression_ss, f.regression_ms, num(f.f), p(f.f_p)).unwrap();
+    writeln!(o, "  {:<12}{:>6}{:>18.4}{:>16.4}", "Residuals", f.residual_df, f.residual_ss, f.residual_ms).unwrap();
+    writeln!(o, "  {:<12}{:>6}{:>18.4}", "Total", f.total_df, f.total_ss).unwrap();
+    if let (Some(pe), Some(sp)) = (f.pearson, f.spearman) {
+        writeln!(o, "\n  {:<30}{:>12}{:>12}{:>14}", "Correlation", "Coefficient", "t", "P-Value").unwrap();
+        for (name, c) in [("Pearson", pe), ("Spearman (ranks)", sp)] {
+            writeln!(o, "  {:<30}{:>12}{:>12}{:>14}", name, num(c.r), num(c.t), p(c.p)).unwrap();
+        }
+    }
+    writeln!(o, "\n  Cases included: {}", f.n).unwrap();
+    if r.missing > 0 {
+        writeln!(o, "  ({} records with a missing value left out)", r.missing).unwrap();
     }
     o.push('\n');
     o

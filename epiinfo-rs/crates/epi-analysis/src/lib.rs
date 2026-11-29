@@ -4,12 +4,16 @@
 pub mod freq;
 pub mod logistic;
 pub mod means;
+pub mod model;
 pub mod program;
+pub mod regress;
 pub mod report;
 pub mod tables;
 mod values;
 
 pub use freq::{freq, FreqOptions, FreqRow, FreqTable};
-pub use logistic::{logistic, LogisticResult, TermSpec};
+pub use logistic::{logistic, LogisticResult};
+pub use model::{ModelError, TermSpec};
+pub use regress::{regress, RegressResult};
 pub use means::{means, MeansResult};
 pub use tables::{crosstab, crosstab_strata, CrossTab, StratifiedTables, TableStats};

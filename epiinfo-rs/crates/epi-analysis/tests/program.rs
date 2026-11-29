@@ -130,3 +130,14 @@ fn logistic_command() {
         assert!(s.output.contains(want), "missing {want:?} in\n{}", s.output);
     }
 }
+
+#[test]
+fn regress_command() {
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let src = "READ {logistic_data.csv}\nREGRESS DOSE = GROUP SMOKER Y PVALUE=99%\nREGRESS DOSE = Y NOINTERCEPT\n";
+    let mut s = epi_analysis::program::Session::new(dir);
+    s.run(&epi_analysis::program::parse(src).unwrap()).unwrap();
+    for want in ["Linear Regression: DOSE", "99% LCL", "GROUP (rural/city)", "r^2 = 0.1797", "REGRESS with NOINTERCEPT"] {
+        assert!(s.output.contains(want), "missing {want:?} in\n{}", s.output);
+    }
+}
