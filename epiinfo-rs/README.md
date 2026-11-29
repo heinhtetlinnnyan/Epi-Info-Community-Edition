@@ -25,9 +25,19 @@ replaces, and the tests check the Rust results against CDC's own code.
 | `epi_analysis::kmsurvival` – KMSURVIVAL: Kaplan–Meier tables by group (Greenwood limits, median survival), log-rank and Wilcoxon (Gehan–Breslow) tests; `epi kmsurvival <file> [--by GROUP] TIME STATUS VALUE` and the KMSURVIVAL command | `StatisticsRepository/EIKaplanMeierSurvival.vb`, `EICoxGraph.vb` (`logrank2`) | done (survival graph, WEIGHTVAR next) |
 | `epi_analysis::coxph` – COXPH: Cox proportional hazards (Breslow ties), hazard ratios with limits, score and likelihood-ratio tests, terms coded as in LOGISTIC, STRATAVAR = stratified model; `epi coxph <file> [--strata VAR] TIME STATUS VALUE TERM...` and the COXPH command | `StatisticsRepository/EICoxProportionalHazards.vb`, `EICoxLikelihood.vb` | done (time functions, WEIGHTVAR, survival graphs next) |
 | `epi-graph` + `epi_analysis::graph` – GRAPH: epidemic curves (dates, date-times or numbers in any INTERVAL, empty intervals kept, stacked by a second variable, STRATAVAR = one graph per value), column charts, and the Kaplan–Meier curve drawn with KMSURVIVAL; SVG in light and dark themes with a colour-blind-checked palette; every graph prints its counts; `epi graph` and the GRAPH command (`epi run` writes `<program>_graphN.svg`) | `Epi.Core.Interpreter/Rules/Rule_Graph.cs`, `Epi.Windows.Analysis/Dialogs/GraphDialog.cs` | all seven types done: Epi Curve, Column, Bar (horizontal), Line, Area (stacked), Pie (ring with shares), Scatter |
-| Analysis: complex samples, window | `Epi.Windows.Analysis`, `Epi.Analysis.Statistics`, `Epi.Core.Interpreter` | next |
+| `apps/analysis` – the Analysis window (egui, binary `epi-analysis`): command list that inserts templates, program editor (Ctrl+Enter runs, open/save `.pgm`), output with results and graphs drawn in place, the dataset's variables (click to insert); light/dark | `Epi.Windows.Analysis` | first version done (dialogs per command, run-selection, export next) |
+| `crates/epi-ui` – shared fonts and text styles of the windows | | done |
+| Analysis: complex samples (CSFREQ, CSTABLES, CSMEANS) | | next | `Epi.Windows.Analysis`, `Epi.Analysis.Statistics`, `Epi.Core.Interpreter` | next |
 | Projects and data entry: SQLite by default, PostgreSQL for shared use, `.mdb` import | `Epi.Windows.MakeView`, `Epi.Windows.Enter`, `Epi.Data.*` | planned |
 | Maps: through [RustGIS](https://github.com/opengeos/RustGIS) (egui, Apache-2.0) instead of the discontinued ESRI WPF client | `Epi.Windows.Mapping` | planned |
+
+The Analysis window running an Oswego program (FREQ, TABLES, an epidemic curve):
+
+```sh
+cargo run -p analysis -- oswego.pgm --run
+```
+
+![Analysis window](docs/analysis-window.png)
 
 ![StatCalc, Tables (2 x 2)](docs/statcalc-2x2.png)
 
@@ -38,7 +48,7 @@ bottom of its menu (remembered between launches):
 
 Typography: Poppins SemiBold for headings, Lato for text and numbers (its
 digits are fixed-width, so columns line up), both bundled under the SIL Open
-Font License (`apps/statcalc/assets/fonts`). Other scripts — Burmese, Thai,
+Font License (`crates/epi-ui/assets/fonts`). Other scripts — Burmese, Thai,
 CJK, Arabic — are drawn with the system's fonts through eframe's automatic
 fallback and shaped by harfrust, so stacked Burmese characters render
 correctly (`--font-sample` shows a check screen):

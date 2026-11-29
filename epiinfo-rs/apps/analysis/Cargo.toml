@@ -1,0 +1,22 @@
+[package]
+name = "analysis"
+description = "Epi Info Analysis window, rebuilt in Rust with egui: write and run programs, see results and graphs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+# egui 0.37 needs Rust 1.95+
+rust-version = "1.95"
+
+[[bin]]
+name = "epi-analysis"
+path = "src/main.rs"
+
+[dependencies]
+epi-analysis.workspace = true
+epi-data.workspace = true
+epi-graph.workspace = true
+epi-ui.workspace = true
+eframe = { workspace = true, features = ["persistence"] }
+# svg: show the graphs; svg_text: draw their text with the system's fonts
+egui_extras = { workspace = true, features = ["svg", "svg_text"] }
+image.workspace = true

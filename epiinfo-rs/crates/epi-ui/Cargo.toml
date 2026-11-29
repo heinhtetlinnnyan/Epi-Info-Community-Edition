@@ -1,0 +1,12 @@
+[package]
+name = "epi-ui"
+description = "Shared look of the Epi Info (Rust) windows: bundled fonts (Poppins, Lato) and text styles"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+# egui 0.37 needs Rust 1.95+
+rust-version = "1.95"
+
+[dependencies]
+eframe.workspace = true
