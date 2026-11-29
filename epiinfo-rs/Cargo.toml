@@ -13,6 +13,7 @@ rust-version = "1.85"
 epi-stats = { path = "crates/epi-stats" }
 epi-data = { path = "crates/epi-data" }
 csv = "1"
+rusqlite = { version = "0.32", features = ["bundled"] }
 libm = "0.2"
 eframe = "0.37"
 image = { version = "0.25", default-features = false, features = ["png"] }

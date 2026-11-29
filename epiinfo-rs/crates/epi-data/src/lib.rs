@@ -7,6 +7,7 @@
 
 pub mod csv_reader;
 pub mod date;
+pub mod sqlite;
 
 pub use date::Date;
 
@@ -111,6 +112,7 @@ impl Dataset {
 pub enum DataError {
     Io(std::io::Error),
     Csv(String),
+    Sql(String),
     Format(String),
 }
 
@@ -119,6 +121,7 @@ impl std::fmt::Display for DataError {
         match self {
             DataError::Io(e) => write!(f, "{e}"),
             DataError::Csv(e) => write!(f, "CSV: {e}"),
+            DataError::Sql(e) => write!(f, "database: {e}"),
             DataError::Format(e) => write!(f, "{e}"),
         }
     }
