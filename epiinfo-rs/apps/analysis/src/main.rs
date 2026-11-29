@@ -11,6 +11,7 @@
 //!
 //!   epi-analysis [program.pgm] [--run] [--theme light|dark] [--screenshot out.png]
 //!                [--dialog COMMAND]   (open a command's dialog at start, e.g. LOGISTIC)
+//!                [--save-output]      (with --run: also save the output as a web page)
 
 use eframe::egui;
 
@@ -72,6 +73,8 @@ const COMMANDS: &[(&str, &[(&str, &str)])] = &[
 /// A piece of output: text, an error, or graph `n` of the last run.
 enum Block {
     Text(String),
+    /// A quiet marker, e.g. "Ran lines 3–4".
+    Note(String),
     Error(String),
     Graph(usize),
 }
@@ -91,6 +94,11 @@ struct App {
     dialog: Option<Dialog>,
     /// What the dialogs offer: the dataset's variables and values.
     vars: Vars,
+    /// The session of the last run: running a selection continues it
+    /// (data read, records selected, sorted), as in Epi Info.
+    session: Option<Session>,
+    /// Filter for the variables list.
+    var_filter: String,
     shot: Option<Screenshot>,
 }
 
@@ -118,6 +126,8 @@ impl App {
             status: "Write a program below, or pick a command on the left. Ctrl+Enter runs it.".into(),
             dialog: None,
             vars: Vars::default(),
+            session: None,
+            var_filter: String::new(),
             shot: shot.map(|path| Screenshot { path, frames: 0, requested: false, done: Arc::new(AtomicBool::new(false)) }),
         };
         if let Some(f) = file {
@@ -159,12 +169,37 @@ impl App {
         }
     }
 
-    /// Run the whole program in a fresh session.
+    /// Run the whole program in a fresh session (output cleared).
     fn run(&mut self) {
-        self.output.clear();
-        self.graphs.clear();
+        let src = self.program.clone();
+        self.execute(&src, true, None);
+    }
+
+    /// Run the selected lines (or the cursor's line) in the current session,
+    /// adding to the output. The lines keep their numbers in error messages.
+    fn run_selection(&mut self, ctx: &egui::Context) {
+        let chars = self.program.chars().count();
+        let (a, b) = egui::text_edit::TextEditState::load(ctx, editor_id())
+            .and_then(|s| s.cursor.char_range())
+            .map(|r| {
+                let (x, y) = (r.primary.index.0.min(chars), r.secondary.index.0.min(chars));
+                (x.min(y), x.max(y))
+            })
+            .unwrap_or((chars, chars));
+        let Some((src, label)) = selected_lines(&self.program, a, b) else {
+            self.status = "Nothing to run on this line; select some commands.".into();
+            return;
+        };
+        self.execute(&src, false, Some(label));
+    }
+
+    fn execute(&mut self, src: &str, fresh: bool, label: Option<String>) {
+        if fresh {
+            self.output.clear();
+            self.session = None;
+        }
         self.run_id += 1;
-        let program = match parse(&self.program) {
+        let program = match parse(src) {
             Ok(p) => p,
             Err(e) => {
                 self.output.push(Block::Error(e.to_string()));
@@ -172,11 +207,16 @@ impl App {
                 return;
             }
         };
-        let mut session = Session::new(self.base_dir());
+        let base = self.base_dir();
+        let session = self.session.get_or_insert_with(|| Session::new(base));
+        if let Some(l) = &label {
+            self.output.push(Block::Note(format!("Ran {l}")));
+        }
+        let before = session.output.len();
         let result = session.run(&program);
         // "[graph n: title]" lines mark where each graph goes
         let mut text = String::new();
-        for line in session.output.lines() {
+        for line in session.output[before..].lines() {
             let n = line.trim().strip_prefix("[graph ").and_then(|r| r.split(':').next()).and_then(|n| n.parse::<usize>().ok());
             match n {
                 Some(n) => {
@@ -195,7 +235,7 @@ impl App {
         if !text.trim().is_empty() {
             self.output.push(Block::Text(text));
         }
-        self.graphs = session.graphs;
+        self.graphs = session.graphs.clone();
         if let Some(d) = &session.data {
             self.vars = vars_of(d);
         }
@@ -204,11 +244,31 @@ impl App {
             (format!("{} records, {} variables", d.rows(), d.columns.len()), vars)
         });
         match result {
-            Ok(()) => self.status = format!("Done. {} graph{}.", self.graphs.len(), if self.graphs.len() == 1 { "" } else { "s" }),
+            Ok(()) => {
+                let what = label.unwrap_or_else(|| "the program".into());
+                self.status = format!("Ran {what}. {} graph{} so far.", self.graphs.len(), if self.graphs.len() == 1 { "" } else { "s" });
+            }
             Err(e) => {
                 self.output.push(Block::Error(e.to_string()));
                 self.status = "Stopped at an error.".into();
             }
+        }
+    }
+
+    /// Save the output (results and graphs) as a web page that opens in any
+    /// browser and prints: next to the program, or in the working folder.
+    fn save_output(&mut self) {
+        if self.output.is_empty() {
+            self.status = "Nothing to save yet: run something first.".into();
+            return;
+        }
+        let stem = PathBuf::from(self.path.trim()).file_stem().map(|s| s.to_string_lossy().to_string()).filter(|s| !s.is_empty());
+        let file = self.base_dir().join(format!("{}-output.html", stem.as_deref().unwrap_or("analysis")));
+        let title = stem.as_deref().unwrap_or("Analysis output").to_string();
+        let html = output_html(&title, &self.output, &self.graphs, &self.program);
+        match std::fs::write(&file, html) {
+            Ok(()) => self.status = format!("Output saved to {}", file.display()),
+            Err(e) => self.status = format!("Could not save the output: {e}"),
         }
     }
 
@@ -339,6 +399,49 @@ impl App {
     }
 }
 
+/// The lines a selection touches (chars `a..b` of `program`), whole, with
+/// blank lines in front so the parser numbers them as the editor does; and
+/// a label ("line 3", "lines 3–5"). `None` when they are empty.
+fn selected_lines(program: &str, a: usize, b: usize) -> Option<(String, String)> {
+    let chars: Vec<char> = program.chars().collect();
+    let (a, b) = (a.min(b).min(chars.len()), a.max(b).min(chars.len()));
+    // a selection ending at the start of a line does not take that line
+    let b = if b > a && chars.get(b - 1) == Some(&'\n') { b - 1 } else { b };
+    let start = chars[..a].iter().rposition(|c| *c == '\n').map_or(0, |i| i + 1);
+    let end = chars[b..].iter().position(|c| *c == '\n').map_or(chars.len(), |i| b + i);
+    let lines: String = chars[start..end].iter().collect();
+    if lines.trim().is_empty() {
+        return None;
+    }
+    let first = chars[..start].iter().filter(|c| **c == '\n').count();
+    let count = lines.split('\n').count();
+    let label = if count == 1 { format!("line {}", first + 1) } else { format!("lines {}–{}", first + 1, first + count) };
+    Some((format!("{}{lines}", "\n".repeat(first)), label))
+}
+
+/// The output as a standalone web page: results, graphs (light theme) and
+/// the program at the end.
+fn output_html(title: &str, blocks: &[Block], graphs: &[epi_graph::Chart], program: &str) -> String {
+    let esc = |t: &str| t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    let mut body = String::new();
+    for b in blocks {
+        match b {
+            Block::Text(t) => body.push_str(&format!("<pre>{}</pre>\n", esc(t.trim_end()))),
+            Block::Note(t) => body.push_str(&format!("<p class=\"note\">{}</p>\n", esc(t))),
+            Block::Error(e) => body.push_str(&format!("<p class=\"error\">Error: {}</p>\n", esc(e))),
+            Block::Graph(n) => {
+                if let Some(c) = graphs.get(*n) {
+                    body.push_str(&format!("<figure>{}</figure>\n", epi_graph::svg(c, epi_graph::Theme::Light, 900.0, 480.0)));
+                }
+            }
+        }
+    }
+    let (title, program) = (esc(title), esc(program.trim_end()));
+    format!(
+        "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{title}</title>\n<style>\nbody {{ background:#fcfcfb; color:#0b0b0b; font-family: Lato, 'Noto Sans', sans-serif; max-width: 980px; margin: 24px auto; padding: 0 16px; }}\nh1 {{ font-family: Poppins, Lato, sans-serif; font-weight:600; font-size: 22px; }}\npre {{ font-size: 13px; line-height: 1.35; overflow-x: auto; }}\nfigure {{ margin: 12px 0; }} figure svg {{ max-width: 100%; height: auto; }}\n.note {{ color:#898781; font-size: 12px; border-top: 1px solid #e1e0d9; padding-top: 6px; }}\n.error {{ color:#c0392b; }}\ndetails {{ color:#52514e; margin-top: 24px; }}\n</style></head><body>\n<h1>{title}</h1>\n{body}<details><summary>Program</summary><pre>{program}</pre></details>\n</body></html>\n"
+    )
+}
+
 /// Variables and their first distinct values, for the dialogs.
 fn vars_of(d: &epi_data::Dataset) -> Vars {
     Vars {
@@ -384,7 +487,10 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.screenshot_step(&ctx);
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter)) {
+        // Ctrl+Shift+Enter: run the selection; Ctrl+Enter: run all
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::Enter)) {
+            self.run_selection(&ctx);
+        } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter)) {
             self.run();
         }
 
@@ -394,30 +500,45 @@ impl eframe::App for App {
             ui.label(egui::RichText::new("Epi Info, rebuilt in Rust").weak());
             egui::ScrollArea::vertical().show(ui, |ui| {
                 let mut insert = None;
+                // the dataset's variables first: what the commands work on
+                if let Some((summary, vars)) = &self.dataset {
+                    ui.add_space(8.0);
+                    egui::CollapsingHeader::new(egui::RichText::new(format!("Variables ({})", vars.len())).strong())
+                        .id_salt("vars")
+                        .default_open(true)
+                        .show(ui, |ui| {
+                            ui.label(egui::RichText::new(summary).small().weak());
+                            if vars.len() > 12 {
+                                ui.add(egui::TextEdit::singleline(&mut self.var_filter).hint_text("find a variable").desired_width(f32::INFINITY));
+                            }
+                            let f = self.var_filter.to_lowercase();
+                            egui::ScrollArea::vertical().id_salt("vars-scroll").max_height(320.0).show(ui, |ui| {
+                                for (name, kind) in vars.iter().filter(|(n, _)| f.is_empty() || n.to_lowercase().contains(&f)) {
+                                    let r = ui
+                                        .selectable_label(false, egui::RichText::new(name).monospace())
+                                        .on_hover_text(format!("{kind} — click to insert"));
+                                    if r.clicked() {
+                                        insert = Some((name.clone(), false));
+                                    }
+                                }
+                            });
+                        });
+                } else {
+                    ui.add_space(8.0);
+                    ui.label(egui::RichText::new("No data yet. Use READ to open a file; its variables appear here.").small().weak());
+                }
                 for (group, cmds) in COMMANDS {
-                    ui.add_space(10.0);
-                    ui.label(egui::RichText::new(*group).small().strong());
-                    ui.separator();
-                    for (label, template) in *cmds {
-                        if ui.selectable_label(false, *label).on_hover_text(*template).clicked() {
-                            match Dialog::for_command(label) {
-                                Some(d) => self.dialog = Some(d),
-                                None => insert = Some((template.to_string(), true)),
+                    ui.add_space(6.0);
+                    egui::CollapsingHeader::new(egui::RichText::new(*group).strong()).id_salt(*group).default_open(true).show(ui, |ui| {
+                        for (label, template) in *cmds {
+                            if ui.selectable_label(false, *label).on_hover_text(*template).clicked() {
+                                match Dialog::for_command(label) {
+                                    Some(d) => self.dialog = Some(d),
+                                    None => insert = Some((template.to_string(), true)),
+                                }
                             }
                         }
-                    }
-                }
-                if let Some((summary, vars)) = &self.dataset {
-                    ui.add_space(14.0);
-                    ui.label(egui::RichText::new("Variables").small().strong());
-                    ui.label(egui::RichText::new(summary).small().weak());
-                    ui.separator();
-                    for (name, kind) in vars {
-                        let r = ui.selectable_label(false, egui::RichText::new(name).monospace()).on_hover_text(format!("{kind} — click to insert"));
-                        if r.clicked() {
-                            insert = Some((name.clone(), false));
-                        }
-                    }
+                    });
                 }
                 if let Some((t, own_line)) = insert {
                     self.insert(&ctx, &t, own_line);
@@ -435,8 +556,15 @@ impl eframe::App for App {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new("Program").strong());
-                if ui.button("▶ Run").on_hover_text("Run the whole program (Ctrl+Enter)").clicked() {
+                if ui.button("▶ Run all").on_hover_text("Run the whole program from the start (Ctrl+Enter)").clicked() {
                     self.run();
+                }
+                if ui
+                    .button("▶ Run selection")
+                    .on_hover_text("Run the selected lines, or the cursor's line, after what has run (Ctrl+Shift+Enter)")
+                    .clicked()
+                {
+                    self.run_selection(&ctx);
                 }
                 ui.separator();
                 ui.add(egui::TextEdit::singleline(&mut self.path).hint_text("program.pgm").desired_width(260.0));
@@ -471,8 +599,13 @@ impl eframe::App for App {
         egui::CentralPanel::default().show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("Output");
-                if !self.output.is_empty() && ui.small_button("Clear").clicked() {
-                    self.output.clear();
+                if !self.output.is_empty() {
+                    if ui.small_button("Save as web page").on_hover_text("Results and graphs as an .html file, next to the program").clicked() {
+                        self.save_output();
+                    }
+                    if ui.small_button("Clear").clicked() {
+                        self.output.clear();
+                    }
                 }
             });
             ui.separator();
@@ -487,6 +620,11 @@ impl eframe::App for App {
                         }
                         Block::Error(e) => {
                             ui.colored_label(ui.visuals().error_fg_color, format!("Error: {e}"));
+                        }
+                        Block::Note(t) => {
+                            ui.add_space(4.0);
+                            ui.separator();
+                            ui.label(egui::RichText::new(t).small().weak());
                         }
                         Block::Graph(n) => {
                             if let Some(img) = self.graph_image(ui, *n) {
@@ -503,11 +641,12 @@ impl eframe::App for App {
 
 fn main() -> eframe::Result {
     let mut args = std::env::args().skip(1);
-    let (mut file, mut run, mut shot, mut theme, mut dialog) = (None, false, None, None, None);
+    let (mut file, mut run, mut shot, mut theme, mut dialog, mut save_output) = (None, false, None, None, None, false);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--run" => run = true,
             "--dialog" => dialog = args.next(),
+            "--save-output" => save_output = true,
             "--screenshot" => shot = args.next().map(PathBuf::from),
             "--theme" => {
                 theme = match args.next().as_deref() {
@@ -538,7 +677,64 @@ fn main() -> eframe::Result {
             }
             let mut app = App::new(file, run, shot);
             app.dialog = dialog.as_deref().and_then(Dialog::for_command);
+            if save_output {
+                app.save_output();
+                eprintln!("{}", app.status);
+            }
             Ok(Box::new(app))
         }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PROG: &str = "READ {a.csv}\nFREQ ILL\nTABLES A B\n\nMEANS AGE";
+
+    #[test]
+    fn cursor_runs_its_line() {
+        // cursor inside "FREQ ILL" (line 2), no selection
+        let at = PROG.find("ILL").unwrap();
+        let (src, label) = selected_lines(PROG, at, at).unwrap();
+        assert_eq!(label, "line 2");
+        assert_eq!(src, "\nFREQ ILL");
+    }
+
+    #[test]
+    fn selection_widens_to_whole_lines() {
+        let a = PROG.find("ILL").unwrap();
+        let b = PROG.find(" B").unwrap();
+        let (src, label) = selected_lines(PROG, b, a).unwrap(); // either direction
+        assert_eq!(label, "lines 2–3");
+        assert_eq!(src, "\nFREQ ILL\nTABLES A B");
+        // parsed, the commands keep the editor's line numbers
+        let p = epi_analysis::program::parse(&src).unwrap();
+        assert_eq!(p.iter().map(|l| l.line).collect::<Vec<_>>(), [2, 3]);
+    }
+
+    #[test]
+    fn selection_ending_at_a_line_start_stops_before_it() {
+        let a = 0;
+        let b = PROG.find("FREQ").unwrap(); // start of line 2
+        assert_eq!(selected_lines(PROG, a, b).unwrap().1, "line 1");
+    }
+
+    #[test]
+    fn blank_line_runs_nothing() {
+        let at = PROG.find("\n\n").unwrap() + 1;
+        assert!(selected_lines(PROG, at, at).is_none());
+    }
+
+    #[test]
+    fn output_page_has_results_graphs_and_program() {
+        let chart = epi_graph::Chart { title: "Onset".into(), x_title: String::new(), y_title: String::new(), kind: epi_graph::Kind::Pie { slices: vec![("A".into(), 1.0)] } };
+        let blocks = [Block::Note("Ran line 2".into()), Block::Text("ILL  <Yes>\n".into()), Block::Graph(0), Block::Error("x".into())];
+        let html = output_html("oswego", &blocks, &[chart], "FREQ ILL");
+        assert!(html.starts_with("<!doctype html>"));
+        assert!(html.contains("<pre>ILL  &lt;Yes&gt;</pre>"));
+        assert!(html.contains("<figure><svg"));
+        assert!(html.contains("<p class=\"error\">Error: x</p>"));
+        assert!(html.contains("<summary>Program</summary><pre>FREQ ILL</pre>"));
+    }
 }
