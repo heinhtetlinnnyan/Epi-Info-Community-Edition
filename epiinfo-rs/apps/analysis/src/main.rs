@@ -101,6 +101,8 @@ struct App {
     var_filter: String,
     /// The "Save as web page" box, open with this file name.
     save_as: Option<String>,
+    /// The page saved last, for Open page / Open folder.
+    last_saved: Option<PathBuf>,
     shot: Option<Screenshot>,
 }
 
@@ -110,6 +112,9 @@ struct Screenshot {
     requested: bool,
     done: Arc<AtomicBool>,
 }
+
+/// The default folder for saved output.
+const OUTPUT_FOLDER: &str = "~/Documents/EpiInfo";
 
 /// The editor's id, stable across frames (to read its cursor).
 fn editor_id() -> egui::Id {
@@ -131,6 +136,7 @@ impl App {
             session: None,
             var_filter: String::new(),
             save_as: None,
+            last_saved: None,
             shot: shot.map(|path| Screenshot { path, frames: 0, requested: false, done: Arc::new(AtomicBool::new(false)) }),
         };
         if let Some(f) = file {
@@ -260,14 +266,11 @@ impl App {
 
     /// Save the output (results and graphs) as a web page that opens in any
     /// browser and prints: next to the program, or in the working folder.
-    /// Where to suggest saving the output: next to the program, or in
-    /// ~/Documents/EpiInfo when there is none (never the program's source tree).
+    /// Where saved output goes by default, always the same folder so it is
+    /// easy to find: ~/Documents/EpiInfo/<program>-output.html.
     fn suggested_output_path(&self) -> String {
         let stem = PathBuf::from(self.path.trim()).file_stem().map(|s| s.to_string_lossy().to_string()).filter(|s| !s.is_empty());
-        match stem {
-            Some(st) => self.base_dir().join(format!("{st}-output.html")).display().to_string(),
-            None => "~/Documents/EpiInfo/analysis-output.html".into(),
-        }
+        format!("{OUTPUT_FOLDER}/{}-output.html", stem.as_deref().unwrap_or("analysis"))
     }
 
     /// Save the output as a web page at `written` (as typed: ~ allowed,
@@ -289,6 +292,7 @@ impl App {
         match std::fs::write(&file, html) {
             Ok(()) => {
                 self.status = format!("Output saved to {}", file.display());
+                self.last_saved = Some(file);
                 true
             }
             Err(e) => {
@@ -481,6 +485,22 @@ fn selected_lines(program: &str, a: usize, b: usize) -> Option<(String, String)>
     let count = lines.split('\n').count();
     let label = if count == 1 { format!("line {}", first + 1) } else { format!("lines {}–{}", first + 1, first + count) };
     Some((format!("{}{lines}", "\n".repeat(first)), label))
+}
+
+/// Open a file or folder with the desktop's default application
+/// (`xdg-open` on Linux, `open` on macOS, `explorer` on Windows).
+fn open_with_desktop(path: &std::path::Path) -> String {
+    let program = if cfg!(target_os = "macos") {
+        "open"
+    } else if cfg!(target_os = "windows") {
+        "explorer"
+    } else {
+        "xdg-open"
+    };
+    match std::process::Command::new(program).arg(path).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn() {
+        Ok(_) => format!("Opened {}", path.display()),
+        Err(e) => format!("Could not open {} ({program}: {e})", path.display()),
+    }
 }
 
 /// The output file for a typed name: ~ expanded, relative to `base`, and
@@ -678,6 +698,17 @@ impl eframe::App for App {
                     }
                     if ui.small_button("Clear").clicked() {
                         self.output.clear();
+                    }
+                }
+                if let Some(f) = self.last_saved.clone() {
+                    ui.separator();
+                    let name = f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                    ui.label(egui::RichText::new(format!("Saved: {name}")).small().weak()).on_hover_text(f.display().to_string());
+                    if ui.small_button("Open page").on_hover_text("Open it in the web browser").clicked() {
+                        self.status = open_with_desktop(&f);
+                    }
+                    if ui.small_button("Open folder").on_hover_text(f.parent().map(|p| p.display().to_string()).unwrap_or_default()).clicked() {
+                        self.status = open_with_desktop(f.parent().unwrap_or(&f));
                     }
                 }
             });
