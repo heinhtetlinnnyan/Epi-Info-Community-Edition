@@ -9,7 +9,7 @@
 //! RECSTATUS = 0 are deleted and are left out, as in Epi Info's READ.
 
 use crate::csv_reader::infer;
-use crate::{Column, ColumnData, DataError, Dataset, Date, Kind, ValueLabels};
+use crate::{Column, ColumnData, DataError, Dataset, Date, DateTime, Kind, ValueLabels};
 use rusqlite::types::Value;
 use rusqlite::{Connection, OpenFlags};
 use std::collections::HashMap;
@@ -99,7 +99,8 @@ pub fn read_table(path: &Path, table: &str) -> Result<Dataset, DataError> {
 fn field_kind(field_type_id: i64) -> Option<Kind> {
     match field_type_id {
         5 => Some(Kind::Number),
-        7 | 9 => Some(Kind::Date),
+        7 => Some(Kind::Date),
+        9 => Some(Kind::DateTime),
         10 | 11 => Some(Kind::YesNo),
         1 | 3 | 4 | 6 | 8 | 12 | 17 | 18 | 19 | 25 => Some(Kind::Text),
         _ => None,
@@ -275,6 +276,14 @@ fn convert(kind: Kind, vals: Vec<Value>) -> ColumnData {
             vals.into_iter()
                 .map(|v| match v {
                     Value::Text(s) => Date::parse(&s),
+                    _ => None,
+                })
+                .collect(),
+        ),
+        Kind::DateTime => ColumnData::DateTime(
+            vals.into_iter()
+                .map(|v| match v {
+                    Value::Text(s) => DateTime::parse(&s),
                     _ => None,
                 })
                 .collect(),

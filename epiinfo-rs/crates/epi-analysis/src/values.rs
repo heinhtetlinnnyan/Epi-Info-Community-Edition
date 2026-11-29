@@ -34,6 +34,7 @@ pub(crate) fn key(data: &ColumnData, i: usize) -> Key {
         ColumnData::Number(v) => v[i].map_or(Key::Missing, Key::Num),
         ColumnData::YesNo(v) => v[i].map_or(Key::Missing, |b| Key::Num(if b { 1.0 } else { 0.0 })),
         ColumnData::Date(v) => v[i].map_or(Key::Missing, |d| Key::Num(d.days as f64)),
+        ColumnData::DateTime(v) => v[i].map_or(Key::Missing, |d| Key::Num(d.seconds as f64)),
         ColumnData::Text(v) => v[i].clone().map_or(Key::Missing, Key::Text),
     }
 }

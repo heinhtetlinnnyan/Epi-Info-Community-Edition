@@ -103,3 +103,23 @@ fn oswego_means_age_by_ill() {
     assert!((t.anova.f - 1.560368).abs() < 1e-6);
     assert!(close(t.bartlett.p, 0.7297863334) && close(t.kruskal_wallis.p, 0.2812261664));
 }
+
+/// Oswego incubation: HOURS(TIMESUPPER, DATEONSET) for the 22 ill people with
+/// both recorded runs 3 to 7 hours, median 4, as CDC's case study (and as
+/// computed from the raw mdbtools export).
+#[test]
+fn oswego_incubation_hours() {
+    use epi_data::{Column, ColumnData};
+    let Some(mut d) = project("Sample/Sample.mdb", "Oswego") else { return };
+    assert_eq!(d.column("DATEONSET").unwrap().data.kind(), epi_data::Kind::DateTime);
+    let h = d.column("TIMESUPPER").unwrap().data.hours_until(&d.column("DATEONSET").unwrap().data).unwrap();
+    d.set_column(Column::new("INCUBATION", h));
+    // only the ill
+    let ColumnData::YesNo(ill_col) = &d.column("ILL").unwrap().data else { panic!("ILL is yes/no") };
+    let ill: Vec<usize> = (0..d.rows()).filter(|&i| ill_col[i] == Some(true)).collect();
+    let ColumnData::Number(inc) = &d.column("INCUBATION").unwrap().data else { panic!() };
+    let vals: Vec<f64> = ill.iter().filter_map(|&i| inc[i]).collect();
+    let s = epi_stats::means::describe(&vals).unwrap();
+    assert_eq!((s.obs, s.min, s.median, s.max), (22.0, 3.0, 4.0, 7.0));
+    assert!((s.mean - 4.2955).abs() < 1e-4);
+}

@@ -1,8 +1,8 @@
 //! Datasets for the Epi Info rebuild.
 //!
-//! A [`Dataset`] is a list of named, typed columns of equal length. The four
-//! kinds of variable match what Epi Info's Analysis works with: numbers,
-//! text, yes/no and dates. Every value may be missing (Epi Info shows these
+//! A [`Dataset`] is a list of named, typed columns of equal length. The kinds
+//! of variable match what Epi Info's Analysis works with: numbers, text,
+//! yes/no, dates and date-times. Every value may be missing (Epi Info shows these
 //! as "(.)").
 
 pub mod csv_reader;
@@ -13,7 +13,7 @@ pub mod open;
 pub use open::open;
 pub mod sqlite;
 
-pub use date::Date;
+pub use date::{Date, DateTime};
 
 /// The values of one variable.
 #[derive(Debug, Clone, PartialEq)]
@@ -22,6 +22,7 @@ pub enum ColumnData {
     Text(Vec<Option<String>>),
     YesNo(Vec<Option<bool>>),
     Date(Vec<Option<Date>>),
+    DateTime(Vec<Option<DateTime>>),
 }
 
 /// The kind of a variable, without its values.
@@ -31,6 +32,7 @@ pub enum Kind {
     Text,
     YesNo,
     Date,
+    DateTime,
 }
 
 impl ColumnData {
@@ -40,6 +42,7 @@ impl ColumnData {
             ColumnData::Text(v) => v.len(),
             ColumnData::YesNo(v) => v.len(),
             ColumnData::Date(v) => v.len(),
+            ColumnData::DateTime(v) => v.len(),
         }
     }
 
@@ -53,6 +56,7 @@ impl ColumnData {
             ColumnData::Text(_) => Kind::Text,
             ColumnData::YesNo(_) => Kind::YesNo,
             ColumnData::Date(_) => Kind::Date,
+            ColumnData::DateTime(_) => Kind::DateTime,
         }
     }
 
@@ -62,7 +66,25 @@ impl ColumnData {
             ColumnData::Text(v) => v[row].is_none(),
             ColumnData::YesNo(v) => v[row].is_none(),
             ColumnData::Date(v) => v[row].is_none(),
+            ColumnData::DateTime(v) => v[row].is_none(),
         }
+    }
+
+    /// Hours from this column's date-times (or dates, at midnight) to
+    /// `later`'s, row by row, as Epi Info's HOURS(); missing where either is
+    /// missing. `None` if either column is not a date or date-time.
+    pub fn hours_until(&self, later: &ColumnData) -> Option<ColumnData> {
+        fn as_dt(c: &ColumnData) -> Option<Vec<Option<DateTime>>> {
+            match c {
+                ColumnData::DateTime(v) => Some(v.clone()),
+                ColumnData::Date(v) => Some(v.iter().map(|d| d.and_then(|d| DateTime::new(d, 0, 0, 0))).collect()),
+                _ => None,
+            }
+        }
+        let (a, b) = (as_dt(self)?, as_dt(later)?);
+        Some(ColumnData::Number(
+            a.iter().zip(&b).map(|(x, y)| Some(x.as_ref()?.hours_until(*y.as_ref()?))).collect(),
+        ))
     }
 
     /// The value as Epi Info would print it: "Yes"/"No", ISO dates, numbers
@@ -73,6 +95,7 @@ impl ColumnData {
             ColumnData::Text(v) => v[row].clone(),
             ColumnData::YesNo(v) => v[row].map(|b| if b { "Yes" } else { "No" }.to_string()),
             ColumnData::Date(v) => v[row].map(|d| d.to_string()),
+            ColumnData::DateTime(v) => v[row].map(|d| d.to_string()),
         }
     }
 }
@@ -133,6 +156,14 @@ pub struct Dataset {
 }
 
 impl Dataset {
+    /// Add a column, replacing one with the same name (ignoring case).
+    pub fn set_column(&mut self, column: Column) {
+        match self.columns.iter_mut().find(|c| c.name.eq_ignore_ascii_case(&column.name)) {
+            Some(c) => *c = column,
+            None => self.columns.push(column),
+        }
+    }
+
     pub fn rows(&self) -> usize {
         self.columns.first().map_or(0, |c| c.data.len())
     }

@@ -1,5 +1,6 @@
-//! Calendar dates without a date library: days since 1970-01-01, with
-//! Howard Hinnant's civil-calendar conversions.
+//! Calendar dates and date-times without a date library: days (or seconds)
+//! since 1970-01-01, with Howard Hinnant's civil-calendar conversions. No
+//! time zones: values are taken as recorded, as Epi Info does.
 
 use std::fmt;
 
@@ -59,6 +60,89 @@ impl Date {
     }
 }
 
+/// A date with a time of day, as seconds since 1970-01-01 00:00:00.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DateTime {
+    pub seconds: i64,
+}
+
+impl DateTime {
+    pub fn new(date: Date, hour: u32, minute: u32, second: u32) -> Option<DateTime> {
+        (hour < 24 && minute < 60 && second < 60).then(|| DateTime {
+            seconds: date.days as i64 * 86_400 + (hour * 3600 + minute * 60 + second) as i64,
+        })
+    }
+
+    pub fn date(self) -> Date {
+        Date { days: self.seconds.div_euclid(86_400) as i32 }
+    }
+
+    /// (hour, minute, second)
+    pub fn time(self) -> (u32, u32, u32) {
+        let s = self.seconds.rem_euclid(86_400) as u32;
+        (s / 3600, s / 60 % 60, s % 60)
+    }
+
+    /// Hours from `self` to `later` (negative if `later` is earlier).
+    pub fn hours_until(self, later: DateTime) -> f64 {
+        (later.seconds - self.seconds) as f64 / 3600.0
+    }
+
+    /// Parse a date with an optional time: `1940-04-18 22:00:00`,
+    /// `1940-04-18T22:00`, `4/18/1940 10:00 PM`, `4/18/1940 22:00:00`. A date
+    /// alone is midnight. `None` if the time is malformed.
+    pub fn parse(s: &str) -> Option<DateTime> {
+        let s = s.trim();
+        let (date_part, rest) = match s.find([' ', 'T']) {
+            Some(i) => (&s[..i], s[i + 1..].trim()),
+            None => (s, ""),
+        };
+        let date = Date::parse(date_part)?;
+        if rest.is_empty() {
+            return DateTime::new(date, 0, 0, 0);
+        }
+        let (clock, ampm) = match rest.rsplit_once(' ') {
+            Some((c, m)) if m.eq_ignore_ascii_case("am") || m.eq_ignore_ascii_case("pm") => {
+                (c.trim(), Some(m.eq_ignore_ascii_case("pm")))
+            }
+            _ => (rest, None),
+        };
+        let mut it = clock.split(':');
+        let h: u32 = it.next()?.trim().parse().ok()?;
+        let m: u32 = it.next().unwrap_or("0").trim().parse().ok()?;
+        // Seconds may carry a fraction ("00.000"): keep whole seconds.
+        let sec: u32 = it.next().map_or(Some(0), |x| x.trim().split('.').next()?.parse().ok())?;
+        if it.next().is_some() {
+            return None;
+        }
+        let h = match ampm {
+            Some(pm) if (1..=12).contains(&h) => (h % 12) + if pm { 12 } else { 0 },
+            Some(_) => return None,
+            None => h,
+        };
+        DateTime::new(date, h, m, sec)
+    }
+
+    /// Whether the text is a date-time with a time other than midnight. Epi
+    /// Info writes plain dates as "1940-04-18 00:00:00", so midnight alone
+    /// does not make a column date-time.
+    pub fn has_time(s: &str) -> bool {
+        DateTime::parse(s).is_some_and(|t| t.time() != (0, 0, 0))
+    }
+}
+
+impl fmt::Display for DateTime {
+    /// `1940-04-18 22:00`, with seconds only when not zero.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (h, m, s) = self.time();
+        if s == 0 {
+            write!(f, "{} {h:02}:{m:02}", self.date())
+        } else {
+            write!(f, "{} {h:02}:{m:02}:{s:02}", self.date())
+        }
+    }
+}
+
 fn days_in_month(y: i32, m: u32) -> u32 {
     match m {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
@@ -88,6 +172,21 @@ mod tests {
             let (y, m, dd) = d.ymd();
             assert_eq!(Date::from_ymd(y, m, dd), Some(d));
         }
+    }
+
+    #[test]
+    fn date_times() {
+        let t = DateTime::parse("1940-04-18 22:00:00").unwrap();
+        assert_eq!(t.to_string(), "1940-04-18 22:00");
+        assert_eq!(DateTime::parse("4/18/1940 10:00 PM"), Some(t));
+        assert_eq!(DateTime::parse("1940-04-18T22:00"), Some(t));
+        assert_eq!(DateTime::parse("4/18/1940 12:30 AM").unwrap().to_string(), "1940-04-18 00:30");
+        let onset = DateTime::parse("1940-04-19 00:30").unwrap();
+        assert_eq!(DateTime::parse("1940-04-18 18:30").unwrap().hours_until(onset), 6.0);
+        assert_eq!(DateTime::parse("1940-04-18 25:00"), None);
+        assert!(DateTime::has_time("1940-04-18 22:00") && !DateTime::has_time("1940-04-18"));
+        assert!(!DateTime::has_time("1940-04-18 00:00:00"));
+        assert_eq!(DateTime::parse("1969-12-31 23:00").unwrap().date().to_string(), "1969-12-31");
     }
 
     #[test]

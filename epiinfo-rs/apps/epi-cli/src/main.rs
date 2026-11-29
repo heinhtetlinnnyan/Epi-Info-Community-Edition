@@ -11,6 +11,7 @@ const USAGE: &str = "usage: epi tables <a> <b> <c> <d> [--conf 0.95]
        epi tables <file> [--form NAME] [--strata VAR] EXPOSURE OUTCOME
        epi freq <file> [--form NAME] [--missing] [--codes] VARIABLE...
        epi means <file> [--form NAME] VARIABLE [BY]
+       epi means <file> [--form NAME] --hours FROM TO [BY]   (hours between two date-times)
 
   freq: file is .csv, .xlsx/.xls/.ods, .db (SQLite / Epi Info) or .mdb;
         --form picks the form, table or sheet; --missing counts (.) too;
@@ -354,12 +355,22 @@ fn means_cmd(args: &[String]) -> ExitCode {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
-    let (mut form, mut vars) = (None, Vec::new());
+    let (mut form, mut vars, mut hours) = (None, Vec::new(), None);
     while let Some(a) = it.next() {
         match a.as_str() {
             "--form" => form = it.next().cloned(),
+            "--hours" => match (it.next(), it.next()) {
+                (Some(f), Some(t)) => hours = Some((f.clone(), t.clone())),
+                _ => {
+                    eprintln!("--hours needs two date-time variables, e.g. --hours TIMESUPPER DATEONSET");
+                    return ExitCode::from(2);
+                }
+            },
             v => vars.push(v.to_string()),
         }
+    }
+    if let Some((from, to)) = &hours {
+        vars.insert(0, format!("HOURS({from},{to})"));
     }
     let (var, by) = match &vars[..] {
         [v] => (v, None),
@@ -369,13 +380,28 @@ fn means_cmd(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let data = match epi_data::open(std::path::Path::new(path), form.as_deref()) {
+    let mut data = match epi_data::open(std::path::Path::new(path), form.as_deref()) {
         Ok(d) => d,
         Err(e) => {
             eprintln!("{e}");
             return ExitCode::from(1);
         }
     };
+    if let Some((from, to)) = &hours {
+        let col = |n: &str| data.column(n).map(|c| c.data.clone());
+        let derived = match (col(from), col(to)) {
+            (Some(a), Some(b)) => a.hours_until(&b),
+            _ => {
+                eprintln!("no variable called \"{from}\" or \"{to}\"");
+                return ExitCode::from(1);
+            }
+        };
+        let Some(h) = derived else {
+            eprintln!("--hours needs date or date-time variables");
+            return ExitCode::from(1);
+        };
+        data.set_column(epi_data::Column::new(var.clone(), h));
+    }
     let m = match epi_analysis::means(&data, var, by) {
         Ok(m) => m,
         Err(e) => {

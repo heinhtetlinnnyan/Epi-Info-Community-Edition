@@ -46,3 +46,14 @@ fn one_zero_columns_stay_numbers() {
 fn ragged_rows_are_an_error() {
     assert!(read_csv("a,b\n1,2\n3\n".as_bytes()).is_err());
 }
+
+#[test]
+fn date_times_are_detected_and_subtract() {
+    let d = read_csv("Supper,Onset,Day\n4/18/1940 6:30 PM,1940-04-19 00:30,1940-04-18\n,1940-04-18 22:00,1940-04-19\n".as_bytes()).unwrap();
+    assert_eq!(d.column("Supper").unwrap().data.kind(), Kind::DateTime);
+    assert_eq!(d.column("Day").unwrap().data.kind(), Kind::Date);
+    assert_eq!(d.column("Supper").unwrap().data.display(0).as_deref(), Some("1940-04-18 18:30"));
+    let h = d.column("Supper").unwrap().data.hours_until(&d.column("Onset").unwrap().data).unwrap();
+    assert_eq!(h, ColumnData::Number(vec![Some(6.0), None]));
+    assert!(d.column("Day").unwrap().data.hours_until(&d.column("Onset").unwrap().data).is_some());
+}

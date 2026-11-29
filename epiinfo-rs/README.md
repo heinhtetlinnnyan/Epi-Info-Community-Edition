@@ -17,9 +17,9 @@ replaces, and the tests check the Rust results against CDC's own code.
 | `apps/statcalc` – StatCalc (egui), **all 8 calculators**: population survey, cohort, unmatched case-control, chi square for trend, Tables (2 x 2), Poisson, binomial, matched pair | `StatCalc/`, `EpiDashboard/StatCalc/*`, `Strat2X2.vb`, `Epi.Statistics/pmccTable.cs` | done |
 | `epi-stats::stratified` – 2 x 2 x N: crude, Mantel–Haenszel OR (RGB limits) and RR (Greenland–Robins), MH chi-square, exact adjusted OR; on StatCalc's Tables screen | `Strat2X2.vb`, `EpiDashboard/StatCalc/TwoByTwo.xaml.cs` | done |
 | `epi-stats::mxn` – M x N tables: Pearson chi-square, Fisher's exact (network algorithm, memory-capped; simulated p-value fallback) | `Epi.Statistics/SingleMxN.cs` | done (no screen yet: it belongs to Analysis) |
-| `crates/epi-data` – datasets (number, text, yes/no, date; missing values); read CSV, Excel (.xlsx, .xls, .ods), SQLite, Epi Info 7 forms and Access `.mdb` projects (via mdbtools) | `Epi.Data.*`, Analysis `READ` | done |
+| `crates/epi-data` – datasets (number, text, yes/no, date, date-time; missing values); read CSV, Excel (.xlsx, .xls, .ods), SQLite, Epi Info 7 forms and Access `.mdb` projects (via mdbtools) | `Epi.Data.*`, Analysis `READ` | done |
 | `crates/epi-analysis` – FREQ (counts, percents, exact/Wilson limits as Epi Info, value labels); TABLES (2 x 2 with full statistics, larger tables with chi-square and Fisher, strata with MH, exact and Breslow–Day/Woolf homogeneity); MEANS (descriptives, t-tests, ANOVA, Bartlett, Kruskal–Wallis); `epi freq`, `epi tables <file> [--strata VAR] EXPOSURE OUTCOME`, `epi means <file> VAR [BY]` | `Epi.Analysis.Statistics/Frequency.cs`, `freq.vb` | done |
-| Analysis: date-times, regression, survival, command language, window | `Epi.Windows.Analysis`, `Epi.Analysis.Statistics`, `Epi.Core.Interpreter` | next |
+| Analysis: regression, survival, command language, window | `Epi.Windows.Analysis`, `Epi.Analysis.Statistics`, `Epi.Core.Interpreter` | next |
 | Projects and data entry: SQLite by default, PostgreSQL for shared use, `.mdb` import | `Epi.Windows.MakeView`, `Epi.Windows.Enter`, `Epi.Data.*` | planned |
 | Maps: through [RustGIS](https://github.com/opengeos/RustGIS) (egui, Apache-2.0) instead of the discontinued ESRI WPF client | `Epi.Windows.Mapping` | planned |
 
@@ -54,6 +54,7 @@ cargo run -p epi-cli -- freq Sample.mdb --form Oswego ILL VANILLA
 cargo run -p epi-cli -- tables Sample.mdb --form Oswego VANILLA ILL
 cargo run -p epi-cli -- tables Sample.mdb --form Oswego --strata SEX VANILLA ILL
 cargo run -p epi-cli -- means Sample.mdb --form Oswego AGE ILL
+cargo run -p epi-cli -- means Sample.mdb --form Oswego --hours TIMESUPPER DATEONSET   # incubation
 RUSTC=rustc-1.97 cargo-1.97 run -p statcalc
 RUSTC=rustc-1.97 cargo-1.97 run -p statcalc -- --screenshot shot.png   # save the window and quit
 RUSTC=rustc-1.97 cargo-1.97 run -p statcalc -- --theme light --screenshot shot.png

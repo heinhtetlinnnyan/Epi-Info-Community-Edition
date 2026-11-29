@@ -7,7 +7,7 @@
 //! missing.
 
 use crate::csv_reader::infer;
-use crate::{Column, ColumnData, DataError, Dataset, Date};
+use crate::{Column, ColumnData, DataError, Dataset, Date, DateTime};
 use calamine::{open_workbook_auto, Data, Reader};
 use std::path::Path;
 
@@ -73,9 +73,14 @@ fn cell_text(c: &Data) -> Option<String> {
         Data::Int(i) => Some(i.to_string()),
         Data::Float(x) => Some(if x.fract() == 0.0 && x.abs() < 1e15 { (*x as i64).to_string() } else { x.to_string() }),
         Data::Bool(b) => Some(if *b { "Yes" } else { "No" }.into()),
+        Data::DateTime(d) if d.as_f64().fract() != 0.0 => Some(excel_datetime(d.as_f64()).to_string()),
         Data::DateTime(d) => Some(excel_date(d.as_f64()).to_string()),
         Data::DateTimeIso(s) | Data::DurationIso(s) => Some(s.clone()),
     }
+}
+
+fn excel_datetime(serial: f64) -> DateTime {
+    DateTime { seconds: ((serial - EXCEL_EPOCH_OFFSET) * 86_400.0).round() as i64 }
 }
 
 fn excel_date(serial: f64) -> Date {
@@ -100,6 +105,12 @@ fn column(col: Vec<Data>) -> ColumnData {
             );
         }
         if present().all(|c| matches!(c, Data::DateTime(_))) {
+            // Any time of day (a fractional serial) makes it a date-time column.
+            if present().any(|c| matches!(c, Data::DateTime(d) if d.as_f64().fract() != 0.0)) {
+                return ColumnData::DateTime(
+                    col.iter().map(|c| if let Data::DateTime(d) = c { Some(excel_datetime(d.as_f64())) } else { None }).collect(),
+                );
+            }
             return ColumnData::Date(
                 col.iter().map(|c| if let Data::DateTime(d) = c { Some(excel_date(d.as_f64())) } else { None }).collect(),
             );
@@ -116,6 +127,7 @@ mod tests {
     fn excel_serials() {
         assert_eq!(excel_date(25_569.0).to_string(), "1970-01-01");
         assert_eq!(excel_date(14_719.0).to_string(), "1940-04-18"); // Oswego supper
-        assert_eq!(excel_date(45_000.75).to_string(), "2023-03-15"); // time of day dropped
+        assert_eq!(excel_date(45_000.75).to_string(), "2023-03-15"); // date part
+        assert_eq!(excel_datetime(45_000.75).to_string(), "2023-03-15 18:00");
     }
 }

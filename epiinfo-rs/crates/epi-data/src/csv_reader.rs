@@ -1,10 +1,10 @@
 //! Read a CSV file (with a header row) into a [`Dataset`].
 //!
 //! Each column's kind is detected from its non-missing values, in this order:
-//! yes/no (only Yes/No/True/False/Y/N, any case), number, date, otherwise
-//! text. 1/0 columns stay numbers. Missing: an empty cell, `NA`, `.` or `(.)`.
+//! yes/no (only Yes/No/True/False/Y/N, any case), number, date-time (dates
+//! with a time of day), date, otherwise text. 1/0 columns stay numbers. Missing: an empty cell, `NA`, `.` or `(.)`.
 
-use crate::{Column, ColumnData, DataError, Dataset, Date};
+use crate::{Column, ColumnData, DataError, Dataset, Date, DateTime};
 use std::io::Read;
 use std::path::Path;
 
@@ -65,6 +65,10 @@ pub(crate) fn infer(values: Vec<Option<String>>) -> ColumnData {
     }
     if present().all(|v| v.parse::<f64>().is_ok_and(f64::is_finite)) {
         return ColumnData::Number(values.iter().map(|v| v.as_deref().and_then(|s| s.parse().ok())).collect());
+    }
+    // Dates with a time of day anywhere make a date-time column.
+    if present().all(|v| DateTime::parse(v).is_some()) && present().any(|v| DateTime::has_time(v)) {
+        return ColumnData::DateTime(values.iter().map(|v| v.as_deref().and_then(DateTime::parse)).collect());
     }
     if present().all(|v| Date::parse(v).is_some()) {
         return ColumnData::Date(values.iter().map(|v| v.as_deref().and_then(Date::parse)).collect());
