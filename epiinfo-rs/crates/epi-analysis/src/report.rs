@@ -1,6 +1,7 @@
 //! Text output for Analysis results, laid out as Epi Info prints them. Used
 //! by the `epi` command line and by programs run with the command language.
 
+use crate::logistic::LogisticResult;
 use crate::means::MeansResult;
 use crate::tables::{CrossTab, StratifiedTables, TableStats};
 use crate::FreqTable;
@@ -223,6 +224,34 @@ pub fn means(m: &MeansResult) -> String {
     let kw = if m.groups.len() == 2 { "Mann-Whitney/Wilcoxon two-sample test (Kruskal-Wallis for two groups)" } else { "Kruskal-Wallis test for inequality of population means" };
     writeln!(o, "\n  {kw}").unwrap();
     writeln!(o, "  H = {}, df = {}, p = {}\n", num(t.kruskal_wallis.statistic), t.kruskal_wallis.df, p(t.kruskal_wallis.p)).unwrap();
+    o
+}
+
+/// LOGISTIC output: the odds-ratio table, convergence, and the score and
+/// likelihood-ratio tests, as in Epi Info's "Unconditional Logistic Regression".
+pub fn logistic(r: &LogisticResult, confidence: f64) -> String {
+    let mut o = String::new();
+    let f = &r.fit;
+    let w = f.terms.iter().map(|t| t.name.chars().count()).max().unwrap_or(4).max(8) + 2;
+    let pct = format!("{:.0}%", confidence * 100.0);
+    writeln!(o, "\n  Unconditional Logistic Regression: {}", r.outcome).unwrap();
+    writeln!(o, "\n  {:<w$}{:>11}{:>11}{:>11}{:>13}{:>10}{:>13}{:>14}", "Term", "Odds Ratio", format!("{pct} C.I."), "", "Coefficient", "S. E.", "Z-Statistic", "P-Value").unwrap();
+    for t in &f.terms {
+        let or = |v: f64| if v.is_nan() { "*".to_string() } else { num(v) };
+        writeln!(o, "  {:<w$}{:>11}{:>11}{:>11}{:>13}{:>10}{:>13}{:>14}", t.name, or(t.odds_ratio), or(t.lower), or(t.upper), num(t.coef), num(t.se), num(t.z), p(t.p)).unwrap();
+    }
+    writeln!(o, "\n  {:<26}{}", "Convergence:", if f.converged { "Converged" } else { "Not converged (estimates are unreliable: check for a term that predicts the outcome perfectly)" }).unwrap();
+    writeln!(o, "  {:<26}{}", "Iterations:", f.iterations).unwrap();
+    writeln!(o, "  {:<26}{}", "Final -2*Log-Likelihood:", num(-2.0 * f.log_likelihood)).unwrap();
+    writeln!(o, "  {:<26}{}", "Cases included:", f.n).unwrap();
+    if r.missing > 0 {
+        writeln!(o, "  ({} records with a missing value left out)", r.missing).unwrap();
+    }
+    writeln!(o, "\n  {:<20}{:>12}{:>6}{:>14}", "Test", "Statistic", "D.F.", "P-Value").unwrap();
+    for (name, (s, df, pv)) in [("Score", f.score), ("Likelihood Ratio", f.likelihood_ratio)] {
+        writeln!(o, "  {:<20}{:>12}{:>6}{:>14}", name, num(s), df, p(pv)).unwrap();
+    }
+    o.push('\n');
     o
 }
 

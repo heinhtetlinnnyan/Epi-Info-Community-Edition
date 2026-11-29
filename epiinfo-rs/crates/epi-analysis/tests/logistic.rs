@@ -1,0 +1,109 @@
+//! LOGISTIC on data: dummy coding, Yes/No terms, missing values and
+//! interactions, checked against R glm(binomial).
+
+use epi_analysis::{logistic, TermSpec};
+use std::path::PathBuf;
+
+fn close(got: f64, want: f64, what: &str) {
+    assert!((got - want).abs() < 1e-7 * want.abs().max(1.0), "{what}: got {got}, R {want}");
+}
+
+/// (name, coefficient, SE) for each term, predictors then CONSTANT
+fn check(fit: &epi_stats::logistic::LogisticFit, want: &[(&str, f64, f64)]) {
+    let got: Vec<&str> = fit.terms.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(got, want.iter().map(|w| w.0).collect::<Vec<_>>());
+    for (t, (name, b, se)) in fit.terms.iter().zip(want) {
+        close(t.coef, *b, &format!("{name} coef"));
+        close(t.se, *se, &format!("{name} se"));
+    }
+}
+
+fn fixture() -> epi_data::Dataset {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/logistic_data.csv");
+    epi_data::open(&path, None).unwrap()
+}
+
+/// Text with three values: two dummies against the lowest ("city"); one
+/// record with DOSE missing is left out.
+#[test]
+fn text_dummies_and_yes_no() {
+    let d = fixture();
+    let terms: Vec<TermSpec> = ["GROUP", "DOSE", "SMOKER"].map(TermSpec::parse).into();
+    let r = logistic(&d, "Y", &terms, 0.95).unwrap();
+    assert_eq!((r.fit.n, r.missing), (79, 1));
+    check(
+        &r.fit,
+        &[
+            ("GROUP (rural/city)", -2.328246169589, 0.836987633930),
+            ("GROUP (town/city)", -1.375717319187, 0.769875767626),
+            ("DOSE", 0.366820946813, 0.123944357257),
+            ("SMOKER (Yes/No)", 2.093846390889, 0.649784542689),
+            ("CONSTANT", -0.817643041761, 0.864987910070),
+        ],
+    );
+    close(-2.0 * r.fit.log_likelihood, 77.6477249644, "-2LL");
+}
+
+/// (DOSE) in parentheses: a number made categorical, reference = 1.
+#[test]
+fn number_in_parentheses_is_categorical() {
+    let d = fixture();
+    let r = logistic(&d, "Y", &[TermSpec::parse("(DOSE)")], 0.95).unwrap();
+    assert_eq!(r.fit.terms.len(), 9); // 8 dummies + constant
+    check(
+        &epi_stats::logistic::LogisticFit { terms: r.fit.terms[..2].to_vec(), ..r.fit.clone() },
+        &[("DOSE (2/1)", 1.070441411701, 0.962387903182), ("DOSE (3/1)", -0.287682072452, 0.991631652043)],
+    );
+    close(r.fit.terms[8].coef, -0.223143551314, "constant");
+}
+
+#[test]
+fn errors() {
+    let d = fixture();
+    let t = [TermSpec::parse("DOSE")];
+    assert!(logistic(&d, "GROUP", &t, 0.95).unwrap_err().to_string().contains("Yes/No"));
+    assert!(logistic(&d, "Y", &[TermSpec::parse("NOPE")], 0.95).is_err());
+    assert!(logistic(&d, "Y", &[], 0.95).is_err());
+}
+
+fn oswego() -> Option<epi_data::Dataset> {
+    let dir = PathBuf::from(std::env::var_os("EPI_SAMPLES")?);
+    if !epi_data::mdb::mdbtools_available() {
+        return None;
+    }
+    Some(epi_data::open(&dir.join("Sample/Sample.mdb"), Some("Oswego")).unwrap())
+}
+
+/// CDC's Oswego data: ILL on VANILLA, CHOCOLATE, AGE and SEX; one record
+/// has CHOCOLATE missing. Then VANILLA with a VANILLA*SEX interaction.
+#[test]
+fn oswego_models() {
+    let Some(d) = oswego() else { return };
+    let terms: Vec<TermSpec> = ["VANILLA", "CHOCOLATE", "AGE", "SEX"].map(TermSpec::parse).into();
+    let r = logistic(&d, "ILL", &terms, 0.95).unwrap();
+    assert_eq!(r.fit.n, 74);
+    check(
+        &r.fit,
+        &[
+            ("VANILLA (Yes/No)", 3.42662005930132, 0.8111461041503),
+            ("CHOCOLATE (Yes/No)", -0.01182067359358, 0.6836878193705),
+            ("AGE", 0.00499319907551, 0.0143626962409),
+            ("SEX (Male/Female)", -1.37692430994931, 0.6660435150822),
+            ("CONSTANT", -1.56332570024678, 1.0658702235391),
+        ],
+    );
+    close(-2.0 * r.fit.log_likelihood, 66.4312270839, "-2LL");
+    close(r.fit.likelihood_ratio.0, 32.6676244918, "LR");
+
+    let r = logistic(&d, "ILL", &[TermSpec::parse("VANILLA"), TermSpec::parse("VANILLA * SEX")], 0.95).unwrap();
+    assert_eq!(r.fit.n, 75);
+    check(
+        &r.fit,
+        &[
+            ("VANILLA (Yes/No)", 3.70130197411, 0.822147143718),
+            ("VANILLA (Yes/No) * SEX (Male/Female)", -1.08286393170, 0.701708044625),
+            ("CONSTANT", -1.79175946923, 0.623609564462),
+        ],
+    );
+    print!("{}", epi_analysis::report::logistic(&r, 0.95));
+}
