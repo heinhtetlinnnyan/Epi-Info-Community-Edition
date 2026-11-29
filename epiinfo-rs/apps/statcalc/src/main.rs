@@ -1,12 +1,13 @@
 //! StatCalc — Epi Info's calculator for summary data, rebuilt with egui.
 //!
 //! Replaces `StatCalc/` (WinForms + WPF menu). The menu lists the same eight
-//! calculators as Epi Info 7; they are filled in one at a time.
+//! calculators as Epi Info 7.
 
 mod binomial;
 mod case_control;
 mod cohort;
 mod poisson;
+mod matched_pair;
 mod population_survey;
 mod trend;
 mod two_by_two;
@@ -62,13 +63,6 @@ impl Calculator {
             _ => "Analysis of summary data",
         }
     }
-
-    fn ready(self) -> bool {
-        matches!(self, Calculator::TwoByTwo | Calculator::PopulationSurvey | Calculator::Cohort | Calculator::UnmatchedCaseControl
-                | Calculator::ChiSquareForTrend
-                | Calculator::Poisson
-                | Calculator::Binomial)
-    }
 }
 
 struct StatCalcApp {
@@ -80,6 +74,7 @@ struct StatCalcApp {
     trend: trend::TrendPanel,
     poisson: poisson::PoissonPanel,
     binomial: binomial::BinomialPanel,
+    matched_pair: matched_pair::MatchedPairPanel,
     shot: Option<Screenshot>,
 }
 
@@ -103,6 +98,7 @@ impl StatCalcApp {
             trend: Default::default(),
             poisson: Default::default(),
             binomial: Default::default(),
+            matched_pair: Default::default(),
             shot: shot.map(|path| Screenshot {
                 path,
                 frames: 0,
@@ -160,16 +156,9 @@ impl eframe::App for StatCalcApp {
                     ui.label(egui::RichText::new(group).small().strong());
                     ui.separator();
                 }
-                ui.add_enabled_ui(calc.ready(), |ui| {
-                    let text = if calc.ready() {
-                        egui::RichText::new(calc.label())
-                    } else {
-                        egui::RichText::new(format!("{}  (coming)", calc.label()))
-                    };
-                    if ui.selectable_label(self.current == calc, text).clicked() {
-                        self.current = calc;
-                    }
-                });
+                if ui.selectable_label(self.current == calc, calc.label()).clicked() {
+                    self.current = calc;
+                }
             }
         });
 
@@ -182,10 +171,7 @@ impl eframe::App for StatCalcApp {
                 Calculator::ChiSquareForTrend => self.trend.ui(ui),
                 Calculator::Poisson => self.poisson.ui(ui),
                 Calculator::Binomial => self.binomial.ui(ui),
-                other => {
-                    ui.heading(other.label());
-                    ui.label("Not built yet.");
-                }
+                Calculator::MatchedPair => self.matched_pair.ui(ui),
             });
         });
     }

@@ -14,8 +14,8 @@ replaces, and the tests check the Rust results against CDC's own code.
 |---|---|---|
 | `crates/epi-stats` – 2x2 table: OR, RR, RD, chi-square, exact CMLE, Fisher and mid-p limits and p-values | `StatisticsRepository/Table.vb`, `EIExact.vb`, `StatLib.vb` | done, tested |
 | `apps/epi-cli` – `epi tables a b c d` | StatCalc "Tables 2x2" | done |
-| `apps/statcalc` – StatCalc window (egui): Tables (2 x 2), Population survey, Cohort or cross-sectional, Unmatched case-control, Chi square for trend, Poisson, Binomial | `StatCalc/`, `EpiDashboard/StatCalc/*.xaml.cs`, `Strat2X2.vb` (`poipdf`, `binpdf`) | done |
-| StatCalc: matched pair, 2 x 2 x N strata | `StatCalc/`, `EpiDashboard/Controls/StatCalc*` | next, one at a time |
+| `apps/statcalc` – StatCalc (egui), **all 8 calculators**: population survey, cohort, unmatched case-control, chi square for trend, Tables (2 x 2), Poisson, binomial, matched pair | `StatCalc/`, `EpiDashboard/StatCalc/*`, `Strat2X2.vb`, `Epi.Statistics/pmccTable.cs` | done |
+| Tables 2 x 2 x N (stratified, Mantel-Haenszel) | `Strat2X2.vb` | next |
 | Stratified 2x2 (Mantel-Haenszel, exact), MxN tables | `Strat2X2.vb`, `Epi.Statistics/SingleMxN.cs` | planned |
 | Analysis: data with `polars`; FREQ, MEANS, TABLES, regression, survival | `Epi.Windows.Analysis`, `StatisticsRepository/*` | planned |
 | Projects and data entry: SQLite by default, PostgreSQL for shared use, `.mdb` import | `Epi.Windows.MakeView`, `Epi.Windows.Enter`, `Epi.Data.*` | planned |
@@ -67,6 +67,14 @@ Known differences from Epi Info, all deliberate:
   It also accepts a numerator equal to the total, which Epi Info refuses, and
   shows the Clopper–Pearson interval as a percentage as well as Epi Info's
   rounded counts.
+- **Matched pairs.** CDC's exact two-tailed p (`pmccTable.twoFish`) leaves
+  out the mirror-image outcome and so is too small (30 vs 10 discordant pairs:
+  CDC 0.00145, correct 0.00222, as R's `binom.test`). When a discordant cell
+  is 0, CDC adds 0.5 to both cells, which also changes McNemar's statistic and
+  blanks the exact results; Rust reports an odds ratio of 0 or infinity with
+  exact limits. McNemar p-values are exact (CDC's are off by up to ~1.2e-6),
+  and exact limits are solved fully (CDC steps F by 0.0001). Odds ratio,
+  Taylor limits, McNemar statistics and one-tailed exact p match CDC.
 - **Confidence levels other than 90/95/99%.** CDC's fallback `ZFROMP(P)` returns
   a negative one-sided z. Rust uses the correct two-sided z. 90/95/99% keep
   CDC's rounded 1.64/1.96/2.58 so results match exactly.

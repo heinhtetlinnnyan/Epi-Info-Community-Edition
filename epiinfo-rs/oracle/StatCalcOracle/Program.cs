@@ -4,7 +4,8 @@
 //   CalculateSampleSizes, ANorm, Norm  <- EpiDashboard/StatCalc/PopulationSurvey.xaml.cs
 //   Calculate (cohort)                 <- EpiDashboard/StatCalc/Cohort.xaml.cs
 //   GetChiSquareForTrend, calcP        <- EpiDashboard/StatCalc/ChiSquareControl.xaml.cs
-// Poisson and binomial call CDC's own Strat2x2.poipdf / binpdf (Strat2X2.vb) directly.
+// Poisson and binomial call CDC's own Strat2x2.poipdf / binpdf (Strat2X2.vb) directly;
+// matched calls Epi.Statistics.pmccTable.statTable directly.
 // Only the lines that wrote to text boxes were changed to return the values.
 //
 //   dotnet run -- popsurvey < "pop,freq,margin,de,clusters"
@@ -13,6 +14,7 @@
 //   dotnet run -- trend     < "score cases controls;score cases controls;..."
 //   dotnet run -- poisson   < "observed,expected"
 //   dotnet run -- binomial  < "total,numerator,expectedPercent"
+//   dotnet run -- matched   < "X,Y"  (X = case exposed & control not, Y = the reverse)
 using System.Globalization;
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 
@@ -24,7 +26,8 @@ var header = mode switch
     "trend" => "rows|chi|p|oddsRatios",
     "poisson" => "observed,expected,lt,le,eq,ge,gt",
     "binomial" => "n,x,pct,lt,le,eq,ge,gt,p2,lcl,ucl",
-    _ => throw new ArgumentException("mode must be popsurvey, cohort, trend, poisson or binomial"),
+    "matched" => "X,Y,or,orLower,orUpper,fisherLower,fisherUpper,mcnUnc,mcnUncP,mcnCor,mcnCorP,fisherP,fisher2P",
+    _ => throw new ArgumentException("mode must be popsurvey, cohort, trend, poisson, binomial or matched"),
 };
 Console.WriteLine(header);
 string line;
@@ -45,6 +48,15 @@ while ((line = Console.ReadLine()) != null)
         double lt = 0, le = 0, eq = 0, ge = 0, gt = 0;
         new StatisticsRepository.Strat2x2().poipdf(int.Parse(p[0]), double.Parse(p[1], CultureInfo.InvariantCulture), ref lt, ref le, ref eq, ref ge, ref gt);
         Console.WriteLine($"{line},{string.Join(",", new[] { lt, le, eq, ge, gt }.Select(v => v.ToString("R", CultureInfo.InvariantCulture)))}");
+        continue;
+    }
+    if (mode == "matched")
+    {
+        var m = new Epi.Statistics.pmccTable().statTable(double.Parse(p[0], CultureInfo.InvariantCulture), double.Parse(p[1], CultureInfo.InvariantCulture));
+        var vals = new double[] { m.OddsRatioEstimate ?? double.NaN, m.OddsRatioLower ?? double.NaN, m.OddsRatioUpper ?? double.NaN,
+            m.OddsRatioFisherLower, m.OddsRatioFisherUpper, m.McNemarUncorrectedVal, m.McNemarUncorrected2P,
+            m.McNemarCorVal, m.McNemarCor2P, m.FisherExactP, m.FisherExact2P };
+        Console.WriteLine($"{line},{string.Join(",", vals.Select(v => v.ToString("R", CultureInfo.InvariantCulture)))}");
         continue;
     }
     if (mode == "binomial")
