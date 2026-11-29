@@ -15,7 +15,8 @@ replaces, and the tests check the Rust results against CDC's own code.
 | `crates/epi-stats` – 2x2 table: OR, RR, RD, chi-square, exact CMLE, Fisher and mid-p limits and p-values | `StatisticsRepository/Table.vb`, `EIExact.vb`, `StatLib.vb` | done, tested |
 | `apps/epi-cli` – `epi tables a b c d` | StatCalc "Tables 2x2" | done |
 | `apps/statcalc` – StatCalc (egui), **all 8 calculators**: population survey, cohort, unmatched case-control, chi square for trend, Tables (2 x 2), Poisson, binomial, matched pair | `StatCalc/`, `EpiDashboard/StatCalc/*`, `Strat2X2.vb`, `Epi.Statistics/pmccTable.cs` | done |
-| Stratified 2x2 (Mantel-Haenszel, exact; StatCalc's 2 x 2 x N), MxN tables | `Strat2X2.vb`, `Epi.Statistics/SingleMxN.cs` | next |
+| `epi-stats::stratified` – 2 x 2 x N: crude, Mantel–Haenszel OR (RGB limits) and RR (Greenland–Robins), MH chi-square, exact adjusted OR; on StatCalc's Tables screen | `Strat2X2.vb`, `EpiDashboard/StatCalc/TwoByTwo.xaml.cs` | done |
+| MxN tables | `Epi.Statistics/SingleMxN.cs` | next |
 | Analysis: data with `polars`; FREQ, MEANS, TABLES, regression, survival | `Epi.Windows.Analysis`, `StatisticsRepository/*` | planned |
 | Projects and data entry: SQLite by default, PostgreSQL for shared use, `.mdb` import | `Epi.Windows.MakeView`, `Epi.Windows.Enter`, `Epi.Data.*` | planned |
 | Maps: through [RustGIS](https://github.com/opengeos/RustGIS) (egui, Apache-2.0) instead of the discontinued ESRI WPF client | `Epi.Windows.Mapping` | planned |
@@ -74,6 +75,13 @@ Known differences from Epi Info, all deliberate:
   exact limits. McNemar p-values are exact (CDC's are off by up to ~1.2e-6),
   and exact limits are solved fully (CDC steps F by 0.0001). Odds ratio,
   Taylor limits, McNemar statistics and one-tailed exact p match CDC.
+- **Stratified tables.** MH estimates, limits (z = 1.96 at 95%, as Epi Info)
+  and chi-square match CDC to 1e-12 on 231 sets of strata. The corrected MH
+  chi-square follows R when |Σ(a − E[a])| < 0.5 (no correction); CDC still
+  subtracts 0.5 there, which makes the "corrected" value larger than the
+  uncorrected one. The exact adjusted odds ratio and limits are solved to full
+  precision in log space (CDC: root-finder to 1e-5 on raw products; R's
+  `mantelhaen.test(exact = TRUE)` drifts up to 0.3% on large limits).
 - **Confidence levels other than 90/95/99%.** CDC's fallback `ZFROMP(P)` returns
   a negative one-sided z. Rust uses the correct two-sided z. 90/95/99% keep
   CDC's rounded 1.64/1.96/2.58 so results match exactly.

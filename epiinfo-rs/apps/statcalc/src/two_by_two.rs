@@ -1,33 +1,40 @@
-//! "Tables (2 x 2)": type the four cells, results update as you type.
-//!
-//! Single stratum for now; Epi Info's 2 x 2 x N strata come with the
-//! stratified (Mantel-Haenszel) port.
+//! "Tables (2 x 2 x N)": type the four cells of each stratum; results update
+//! as you type. With two or more strata a summary shows crude and adjusted
+//! (Mantel–Haenszel and exact) estimates, as in Epi Info.
 
 use eframe::egui::{self, Align, Layout, RichText};
+use epi_stats::stratified::{analyze, StratifiedResults};
 use epi_stats::table2x2::Estimate;
 use epi_stats::{TwoByTwo, TwoByTwoResults};
 
 pub struct TwoByTwoPanel {
-    /// Cells as typed: a, b, c, d.
-    cells: [String; 4],
+    /// Cells as typed, a, b, c, d, one array per stratum.
+    strata: Vec<[String; 4]>,
     confidence: f64,
 }
 
 impl Default for TwoByTwoPanel {
     fn default() -> Self {
-        Self { cells: ["".into(), "".into(), "".into(), "".into()], confidence: 0.95 }
+        Self { strata: vec![Default::default()], confidence: 0.95 }
     }
 }
 
 impl TwoByTwoPanel {
     /// The table Epi Info's own examples use.
     pub fn fill_example(&mut self) {
-        self.cells = ["46".into(), "29".into(), "17".into(), "33".into()];
+        self.strata = vec![["46".into(), "29".into(), "17".into(), "33".into()]];
     }
 
-    fn parsed(&self) -> Result<[f64; 4], String> {
+    /// Two strata, each with OR 1.5, where exposure differs by stratum: the
+    /// crude odds ratio (about 5) is badly confounded.
+    pub fn fill_strata_example(&mut self) {
+        let s = |v: [u32; 4]| v.map(|x| x.to_string());
+        self.strata = vec![s([40, 40, 10, 15]), s([5, 45, 20, 270])];
+    }
+
+    fn parsed(cells: &[String; 4]) -> Result<[f64; 4], String> {
         let mut out = [0.0; 4];
-        for (i, s) in self.cells.iter().enumerate() {
+        for (i, s) in cells.iter().enumerate() {
             let s = s.trim();
             if s.is_empty() {
                 return Err(String::new());
@@ -42,8 +49,8 @@ impl TwoByTwoPanel {
 
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         ui.add_space(8.0);
-        ui.heading("Tables (2 x 2)");
-        ui.label("Counts of people by exposure and outcome. Results update as you type.");
+        ui.heading("Tables (2 x 2 x N)");
+        ui.label("Counts of people by exposure and outcome, in one or more strata. Results update as you type.");
         ui.add_space(12.0);
 
         ui.horizontal(|ui| {
@@ -52,64 +59,194 @@ impl TwoByTwoPanel {
                 ui.radio_value(&mut self.confidence, c, format!("{:.0}%", c * 100.0));
             }
             ui.add_space(24.0);
-            if ui.button("Example").on_hover_text("Fill in 46, 29, 17, 33").clicked() {
+            if ui.button("Example").on_hover_text("One table: 46, 29, 17, 33").clicked() {
                 self.fill_example();
             }
+            if ui.button("Stratified example").clicked() {
+                self.fill_strata_example();
+            }
             if ui.button("Clear").clicked() {
-                self.cells = Default::default();
+                *self = Self { confidence: self.confidence, ..Default::default() };
             }
         });
         ui.add_space(12.0);
 
-        let parsed = self.parsed();
-        self.input_grid(ui, parsed.as_ref().ok());
-
+        let parsed: Vec<Result<[f64; 4], String>> = self.strata.iter().map(Self::parsed).collect();
+        let multi = self.strata.len() > 1;
+        let mut remove = None;
+        ui.horizontal_wrapped(|ui| {
+            for (k, cells) in self.strata.iter_mut().enumerate() {
+                ui.vertical(|ui| {
+                    if multi {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(format!("Stratum {}", k + 1)).strong());
+                            if ui.small_button("Remove").clicked() {
+                                remove = Some(k);
+                            }
+                        });
+                    }
+                    input_grid(ui, k, cells, parsed[k].as_ref().ok());
+                });
+                ui.add_space(24.0);
+            }
+        });
+        if let Some(k) = remove {
+            self.strata.remove(k);
+            return;
+        }
+        ui.add_space(8.0);
+        if ui.button("Add stratum").clicked() {
+            self.strata.push(Default::default());
+        }
         ui.add_space(16.0);
-        match parsed {
-            Err(msg) if msg.is_empty() => {
+
+        if let Some((k, msg)) = parsed.iter().enumerate().find_map(|(k, p)| match p {
+            Err(m) if !m.is_empty() => Some((k, m.clone())),
+            _ => None,
+        }) {
+            let at = if multi { format!("Stratum {}: ", k + 1) } else { String::new() };
+            ui.colored_label(ui.visuals().error_fg_color, format!("{at}{msg}"));
+            return;
+        }
+        let tables: Vec<TwoByTwo> = parsed
+            .iter()
+            .filter_map(|p| p.as_ref().ok())
+            .map(|c| TwoByTwo::new(c[0], c[1], c[2], c[3]))
+            .collect();
+        match tables.len() {
+            0 => {
                 ui.label(RichText::new("Enter all four cells to see results.").weak());
             }
-            Err(msg) => {
-                ui.colored_label(ui.visuals().error_fg_color, msg);
+            1 if !multi => results(ui, &tables[0].analyze(self.confidence)),
+            1 => {
+                ui.label(RichText::new("Fill in at least two strata for the adjusted summary.").weak());
             }
-            Ok([a, b, c, d]) => {
-                let r = TwoByTwo::new(a, b, c, d).analyze(self.confidence);
-                results(ui, &r);
+            _ => {
+                let r = analyze(&tables, self.confidence);
+                summary(ui, &r);
+                for (k, s) in r.strata.iter().enumerate() {
+                    egui::CollapsingHeader::new(format!("Stratum {} results", k + 1))
+                        .id_salt(("stratum", k))
+                        .show(ui, |ui| results(ui, s));
+                }
+                egui::CollapsingHeader::new("Crude (all strata added together) results")
+                    .id_salt("crude")
+                    .show(ui, |ui| results(ui, &r.crude));
             }
         }
     }
+}
 
-    fn input_grid(&mut self, ui: &mut egui::Ui, cells: Option<&[f64; 4]>) {
-        let cell_w = 90.0;
-        egui::Grid::new("cells").spacing([12.0, 8.0]).show(ui, |ui| {
-            ui.label("");
-            ui.label(RichText::new("Outcome +").strong());
-            ui.label(RichText::new("Outcome −").strong());
-            ui.label(RichText::new("Total").strong());
-            ui.end_row();
+fn input_grid(ui: &mut egui::Ui, k: usize, cells: &mut [String; 4], parsed: Option<&[f64; 4]>) {
+    let cell_w = 80.0;
+    egui::Grid::new(("cells", k)).spacing([10.0, 8.0]).show(ui, |ui| {
+        ui.label("");
+        ui.label(RichText::new("Outcome +").strong());
+        ui.label(RichText::new("Outcome −").strong());
+        ui.label(RichText::new("Total").strong());
+        ui.end_row();
 
-            for (row, name) in [(0, "Exposed +"), (1, "Exposed −")] {
-                ui.label(RichText::new(name).strong());
-                for col in 0..2 {
-                    let i = row * 2 + col;
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.cells[i])
-                            .desired_width(cell_w)
-                            .align(egui::Align2::RIGHT_CENTER)
-                            .hint_text(["a", "b", "c", "d"][i]),
-                    );
-                }
-                ui.label(total(cells.map(|c| c[row * 2] + c[row * 2 + 1])));
-                ui.end_row();
+        for (row, name) in [(0, "Exposed +"), (1, "Exposed −")] {
+            ui.label(RichText::new(name).strong());
+            for col in 0..2 {
+                let i = row * 2 + col;
+                ui.add(
+                    egui::TextEdit::singleline(&mut cells[i])
+                        .desired_width(cell_w)
+                        .align(egui::Align2::RIGHT_CENTER)
+                        .hint_text(["a", "b", "c", "d"][i]),
+                );
             }
-
-            ui.label(RichText::new("Total").strong());
-            ui.label(total(cells.map(|c| c[0] + c[2])));
-            ui.label(total(cells.map(|c| c[1] + c[3])));
-            ui.label(total(cells.map(|c| c.iter().sum())));
+            ui.label(total(parsed.map(|c| c[row * 2] + c[row * 2 + 1])));
             ui.end_row();
-        });
+        }
+
+        ui.label(RichText::new("Total").strong());
+        ui.label(total(parsed.map(|c| c[0] + c[2])));
+        ui.label(total(parsed.map(|c| c[1] + c[3])));
+        ui.label(total(parsed.map(|c| c.iter().sum())));
+        ui.end_row();
+    });
+}
+
+/// Crude vs adjusted estimates and the Mantel–Haenszel test.
+fn summary(ui: &mut egui::Ui, r: &StratifiedResults) {
+    let pct = (r.crude.confidence * 100.0).round();
+    ui.label(RichText::new("Summary: crude and adjusted").heading().size(16.0));
+    ui.add_space(4.0);
+    egui::Grid::new("strata_summary").striped(true).spacing([24.0, 6.0]).min_col_width(80.0).show(ui, |ui| {
+        ui.label("");
+        right(ui, RichText::new("Estimate").strong());
+        right(ui, RichText::new(format!("Lower {pct}%")).strong());
+        right(ui, RichText::new(format!("Upper {pct}%")).strong());
+        ui.label("");
+        ui.end_row();
+
+        estimate_row(ui, "Crude odds ratio (cross product)", &r.crude.odds_ratio, "Taylor series");
+        if let Some(e) = r.crude.exact {
+            estimate_row(
+                ui,
+                "Crude odds ratio (MLE)",
+                &Estimate { value: Some(e.cmle), lower: Some(e.fisher_lower), upper: Some(e.fisher_upper) },
+                "Fisher exact",
+            );
+        }
+        bold_row(ui, "Adjusted odds ratio (MH)", &r.mh_odds_ratio, "Robins–Greenland–Breslow");
+        if let Some(e) = r.exact {
+            bold_row(
+                ui,
+                "Adjusted odds ratio (MLE)",
+                &Estimate { value: Some(e.cmle), lower: Some(e.fisher_lower), upper: Some(e.fisher_upper) },
+                "Exact",
+            );
+        }
+        estimate_row(ui, "Crude risk ratio", &r.crude.risk_ratio, "Taylor series");
+        bold_row(ui, "Adjusted risk ratio (MH)", &r.mh_risk_ratio, "Greenland–Robins");
+    });
+
+    ui.add_space(12.0);
+    egui::Grid::new("strata_tests").striped(true).spacing([24.0, 6.0]).min_col_width(80.0).show(ui, |ui| {
+        ui.label("");
+        right(ui, RichText::new("Chi-square").strong());
+        right(ui, RichText::new("2-tailed p").strong());
+        ui.end_row();
+        for (name, x) in [
+            ("Mantel–Haenszel summary, uncorrected", r.mh_chi),
+            ("Mantel–Haenszel summary, corrected", r.mh_chi_corrected),
+        ] {
+            ui.label(name);
+            right(ui, num(x.value));
+            right(ui, p(x.p));
+            ui.end_row();
+        }
+    });
+
+    if let (Some(c), Some(a)) = (r.crude.odds_ratio.value, r.mh_odds_ratio.value) {
+        if c.is_finite() && a.is_finite() && a > 0.0 {
+            let change = (c / a - 1.0) * 100.0;
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new(format!(
+                    "The crude odds ratio is {:.0}% {} the adjusted one. A change of more than \
+                     about 10–20% suggests the stratifying variable confounds the association.",
+                    change.abs(),
+                    if change >= 0.0 { "above" } else { "below" }
+                ))
+                .weak(),
+            );
+        }
     }
+    ui.add_space(12.0);
+}
+
+fn bold_row(ui: &mut egui::Ui, name: &str, e: &Estimate, method: &str) {
+    let f = |v: Option<f64>| v.map(num).unwrap_or_else(|| "Undefined".into());
+    ui.label(RichText::new(name).strong());
+    right(ui, RichText::new(f(e.value)).strong());
+    right(ui, RichText::new(f(e.lower)).strong());
+    right(ui, RichText::new(f(e.upper)).strong());
+    ui.label(RichText::new(method).weak());
+    ui.end_row();
 }
 
 fn total(v: Option<f64>) -> String {

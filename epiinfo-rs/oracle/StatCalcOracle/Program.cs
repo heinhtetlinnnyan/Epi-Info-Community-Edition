@@ -15,6 +15,8 @@
 //   dotnet run -- poisson   < "observed,expected"
 //   dotnet run -- binomial  < "total,numerator,expectedPercent"
 //   dotnet run -- matched   < "X,Y"  (X = case exposed & control not, Y = the reverse)
+//   dotnet run -- strata    < "a b c d;a b c d;..."  (summary of StatCalc's 2 x 2 x N,
+//       same calls and zero-cell branches as EpiDashboard/StatCalc/TwoByTwo.xaml.cs)
 using System.Globalization;
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 
@@ -26,8 +28,9 @@ var header = mode switch
     "trend" => "rows|chi|p|oddsRatios",
     "poisson" => "observed,expected,lt,le,eq,ge,gt",
     "binomial" => "n,x,pct,lt,le,eq,ge,gt,p2,lcl,ucl",
+    "strata" => "rows|mhOR|mhORlo|mhORhi|mhRR|mhRRlo|mhRRhi|cmle|exactLo|exactHi|chiUnc|pUnc|chiCor|pCor",
     "matched" => "X,Y,or,orLower,orUpper,fisherLower,fisherUpper,mcnUnc,mcnUncP,mcnCor,mcnCorP,fisherP,fisher2P",
-    _ => throw new ArgumentException("mode must be popsurvey, cohort, trend, poisson, binomial or matched"),
+    _ => throw new ArgumentException("mode must be popsurvey, cohort, trend, poisson, binomial, matched or strata"),
 };
 Console.WriteLine(header);
 string line;
@@ -35,6 +38,25 @@ while ((line = Console.ReadLine()) != null)
 {
     line = line.Trim();
     if (line.Length == 0 || line.StartsWith("#")) continue;
+    if (mode == "strata")
+    {
+        var t = line.Split(';').Select(r => r.Trim().Split(' ').Select(v => double.Parse(v, CultureInfo.InvariantCulture)).ToArray()).ToArray();
+        double[] yy = t.Select(r => r[0]).ToArray(), yn = t.Select(r => r[1]).ToArray(), ny = t.Select(r => r[2]).ToArray(), nn = t.Select(r => r[3]).ToArray();
+        var s2 = new StatisticsRepository.Strat2x2();
+        double or = (double)s2.ComputeOddsRatio(yy, yn, ny, nn);
+        double zor = (double)s2.ZSElnOR(yy, yn, ny, nn);
+        double rr = (double)s2.ComputedRR(yy, yn, ny, nn);
+        double zrr = (double)s2.ZSElnRR(yy, yn, ny, nn);
+        double mleOR, lo, hi;
+        if (yn.Sum() == 0.0 || ny.Sum() == 0.0) { mleOR = double.PositiveInfinity; lo = (double)s2.exactorln(yy, yn, ny, nn); hi = double.PositiveInfinity; }
+        else if (yy.Sum() == 0.0 || nn.Sum() == 0.0) { mleOR = 0.0; lo = 0.0; hi = (double)s2.exactorun(yy, yn, ny, nn, ref mleOR); }
+        else { mleOR = (double)s2.ucestimaten(yy, yn, ny, nn); lo = (double)s2.exactorln(yy, yn, ny, nn); hi = (double)s2.exactorun(yy, yn, ny, nn, ref mleOR); }
+        double cu = s2.ComputeUnChisq(yy, yn, ny, nn), cc = s2.ComputeCorrChisq(yy, yn, ny, nn);
+        var vals = new double[] { or, or * Math.Exp(-zor), or * Math.Exp(zor), rr, rr * Math.Exp(-zrr), rr * Math.Exp(zrr), mleOR, lo, hi,
+            cu, (double)s2.pForChisq(cu), cc, (double)s2.pForChisq(cc) };
+        Console.WriteLine($"{line}|{string.Join("|", vals.Select(v => v.ToString("R", CultureInfo.InvariantCulture)))}");
+        continue;
+    }
     if (mode == "trend")
     {
         var rows = line.Split(';').Select(r => r.Trim().Split(' ').Select(v => double.Parse(v, CultureInfo.InvariantCulture)).ToArray()).ToArray();

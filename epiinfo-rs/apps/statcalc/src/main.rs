@@ -48,7 +48,7 @@ impl Calculator {
             Calculator::Cohort => "Cohort or cross-sectional",
             Calculator::UnmatchedCaseControl => "Unmatched case-control",
             Calculator::ChiSquareForTrend => "Chi square for trend",
-            Calculator::TwoByTwo => "Tables (2 x 2)",
+            Calculator::TwoByTwo => "Tables (2 x 2 x N)",
             Calculator::Poisson => "Poisson (rare event vs. std.)",
             Calculator::Binomial => "Binomial (proportion vs. std.)",
             Calculator::MatchedPair => "Matched pair case-control",
@@ -181,9 +181,12 @@ fn main() -> eframe::Result {
     let mut args = std::env::args().skip(1);
     let mut shot = None;
     let mut start = None;
+    let mut strata_example = false;
     while let Some(a) = args.next() {
         match a.as_str() {
             "--screenshot" => shot = args.next().map(PathBuf::from),
+            // Fill the stratified example on the Tables screen (for screenshots).
+            "--strata-example" => strata_example = true,
             // --open <n>: start on the n-th calculator in the menu (1-8).
             "--open" => {
                 start = args
@@ -204,6 +207,12 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "StatCalc",
         options,
-        Box::new(move |_cc| Ok(Box::new(StatCalcApp::new(shot, start)))),
+        Box::new(move |_cc| {
+            let mut app = StatCalcApp::new(shot, start);
+            if strata_example {
+                app.two_by_two.fill_strata_example();
+            }
+            Ok(Box::new(app))
+        }),
     )
 }

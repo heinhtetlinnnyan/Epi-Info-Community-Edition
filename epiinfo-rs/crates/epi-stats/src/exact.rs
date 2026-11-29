@@ -1,10 +1,12 @@
-//! Exact (conditional) statistics for a single 2x2 table.
+//! Exact (conditional) statistics for one 2x2 table or several strata.
 //!
-//! Replaces `StatisticsRepository/EIExact.vb` (`Strat2x2` with one stratum).
-//! CDC builds the conditional distribution of the `a` cell as a polynomial in
-//! the odds ratio and solves it with a root finder. Here the same
-//! non-central hypergeometric distribution is evaluated directly in log space
-//! and solved by bisection on ln(OR), which always converges.
+//! Replaces `StatisticsRepository/EIExact.vb` (`Strat2x2`) and, for strata,
+//! `ucestimaten` / `exactorln` / `exactorun` in `Strat2X2.vb`. CDC builds the
+//! conditional distribution of the (summed) `a` cells as a polynomial in the
+//! odds ratio and solves it with a root finder. Here the same distribution is
+//! built in log space (the strata's non-central hypergeometric weights,
+//! convolved) and solved by bisection on ln(OR), which always converges and
+//! does not overflow.
 //!
 //! Table layout (as in Epi Info):
 //! ```text
@@ -45,26 +47,55 @@ impl ExactResults {
     }
 }
 
-/// Conditional distribution of the `a` cell given all margins.
+/// Conditional distribution of the `a` cell (summed over strata) given all
+/// margins.
 struct Conditional {
     lo: i64,
     obs: i64,
     hi: i64,
-    /// ln of the OR = 1 weights, index i <-> a = lo + i.
+    /// ln of the OR = 1 weights, index i <-> sum of a = lo + i.
     lw: Vec<f64>,
 }
 
+/// ln(e^x + e^y) without overflow.
+fn log_add(x: f64, y: f64) -> f64 {
+    if x == f64::NEG_INFINITY {
+        return y;
+    }
+    if y == f64::NEG_INFINITY {
+        return x;
+    }
+    let m = x.max(y);
+    m + ((x - m).exp() + (y - m).exp()).ln()
+}
+
 impl Conditional {
-    fn new(a: i64, b: i64, c: i64, d: i64) -> Self {
-        let n1 = (a + b) as f64; // exposed
-        let n0 = (c + d) as f64; // unexposed
-        let m1 = a + c; // cases
-        let lo = (m1 - (c + d)).max(0);
-        let hi = m1.min(a + b);
-        let lw = (lo..=hi)
-            .map(|x| ln_choose(n1, x as f64) + ln_choose(n0, (m1 - x) as f64))
-            .collect();
-        Self { lo, obs: a, hi, lw }
+    /// The distribution of Σa: each stratum's hypergeometric weights,
+    /// convolved in log space.
+    fn strata(tables: &[(i64, i64, i64, i64)]) -> Self {
+        let (mut lo, mut hi, mut obs) = (0, 0, 0);
+        let mut lw = vec![0.0]; // the empty sum: Σa = 0 with weight 1
+        for &(a, b, c, d) in tables {
+            let n1 = (a + b) as f64; // exposed
+            let n0 = (c + d) as f64; // unexposed
+            let m1 = a + c; // cases
+            let l = (m1 - (c + d)).max(0);
+            let h = m1.min(a + b);
+            let w: Vec<f64> = (l..=h)
+                .map(|x| ln_choose(n1, x as f64) + ln_choose(n0, (m1 - x) as f64))
+                .collect();
+            let mut out = vec![f64::NEG_INFINITY; lw.len() + w.len() - 1];
+            for (i, x) in lw.iter().enumerate() {
+                for (j, y) in w.iter().enumerate() {
+                    out[i + j] = log_add(out[i + j], x + y);
+                }
+            }
+            lw = out;
+            lo += l;
+            hi += h;
+            obs += a;
+        }
+        Self { lo, obs, hi, lw }
     }
 
     /// Normalised log-probabilities at ln(OR) = t.
@@ -135,15 +166,27 @@ fn solve_increasing(f: impl Fn(f64) -> f64, target: f64) -> f64 {
 /// information (an empty row or column, i.e. both a·d and b·c are 0) — the
 /// case where Epi Info reports "All tables have zero marginals".
 pub fn single_table(a: f64, b: f64, c: f64, d: f64, conf: f64) -> Option<ExactResults> {
-    let cells = [a, b, c, d];
-    if cells.iter().any(|x| *x < 0.0 || x.fract() != 0.0 || !x.is_finite()) {
+    stratified(&[(a, b, c, d)], conf)
+}
+
+/// Exact results adjusted for strata (the conditional MLE of the common odds
+/// ratio and its exact limits), or `None` if no stratum carries information.
+/// Strata with an empty row or column contribute nothing and are harmless.
+pub fn stratified(tables: &[(f64, f64, f64, f64)], conf: f64) -> Option<ExactResults> {
+    let mut ints = Vec::with_capacity(tables.len());
+    let mut informative = false;
+    for &(a, b, c, d) in tables {
+        if [a, b, c, d].iter().any(|x| *x < 0.0 || x.fract() != 0.0 || !x.is_finite()) {
+            return None;
+        }
+        informative |= a * d != 0.0 || b * c != 0.0;
+        ints.push((a as i64, b as i64, c as i64, d as i64));
+    }
+    if !informative {
         return None;
     }
-    if a * d == 0.0 && b * c == 0.0 {
-        return None;
-    }
-    let (a, b, c, d) = (a as i64, b as i64, c as i64, d as i64);
-    let dist = Conditional::new(a, b, c, d);
+    let dist = Conditional::strata(&ints);
+    let a = dist.obs;
     let alpha2 = 0.5 * (1.0 - conf);
 
     // p-values under OR = 1

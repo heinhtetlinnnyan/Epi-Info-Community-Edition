@@ -9,6 +9,7 @@ pub mod exact;
 pub mod matched;
 pub mod poisson;
 pub mod sample_size;
+pub mod stratified;
 pub mod table2x2;
 pub mod trend;
 
