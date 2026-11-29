@@ -14,8 +14,8 @@ replaces, and the tests check the Rust results against CDC's own code.
 |---|---|---|
 | `crates/epi-stats` – 2x2 table: OR, RR, RD, chi-square, exact CMLE, Fisher and mid-p limits and p-values | `StatisticsRepository/Table.vb`, `EIExact.vb`, `StatLib.vb` | done, tested |
 | `apps/epi-cli` – `epi tables a b c d` | StatCalc "Tables 2x2" | done |
-| `apps/statcalc` – StatCalc window (egui): Tables (2 x 2), Population survey | `StatCalc/`, `EpiDashboard/StatCalc/PopulationSurvey.xaml.cs` | done |
-| StatCalc: cohort and case-control sample size, chi-square for trend, Poisson, binomial, matched pair, 2 x 2 x N strata | `StatCalc/`, `EpiDashboard/Controls/StatCalc*` | next, one at a time |
+| `apps/statcalc` – StatCalc window (egui): Tables (2 x 2), Population survey, Cohort or cross-sectional | `StatCalc/`, `EpiDashboard/StatCalc/{PopulationSurvey,Cohort}.xaml.cs` | done |
+| StatCalc: unmatched case-control sample size, chi-square for trend, Poisson, binomial, matched pair, 2 x 2 x N strata | `StatCalc/`, `EpiDashboard/Controls/StatCalc*` | next, one at a time |
 | Stratified 2x2 (Mantel-Haenszel, exact), MxN tables | `Strat2X2.vb`, `Epi.Statistics/SingleMxN.cs` | planned |
 | Analysis: data with `polars`; FREQ, MEANS, TABLES, regression, survival | `Epi.Windows.Analysis`, `StatisticsRepository/*` | planned |
 | Projects and data entry: SQLite by default, PostgreSQL for shared use, `.mdb` import | `Epi.Windows.MakeView`, `Epi.Windows.Enter`, `Epi.Data.*` | planned |
@@ -51,6 +51,10 @@ Known differences from Epi Info, all deliberate:
   approximation; Rust uses the exact value. Sizes are identical at 80, 90, 95
   and 99.9%; at the other three, 83 of 1,524 test cases differ by at most 0.1%
   (defaults at 99.99%: Rust 1,511, Epi Info 1,512).
+- **Cohort sample size.** Same cause: 37 of 4,572 numbers differ by one
+  person per group (two in a total), always at a rounding boundary. Rust also
+  works from the typed effect directly, where Epi Info first rounds the odds
+  ratio to 5 decimals.
 - **Confidence levels other than 90/95/99%.** CDC's fallback `ZFROMP(P)` returns
   a negative one-sided z. Rust uses the correct two-sided z. 90/95/99% keep
   CDC's rounded 1.64/1.96/2.58 so results match exactly.
@@ -63,7 +67,7 @@ tolerance is ~1e-4; for 46,29,17,33 R gives 3.05005, CDC and Rust give
 3.050232). It also fails at extreme odds ratios, returning 0, 2^14 or 2^52.
 So CDC is the tight check, and R the independent one.
 
-`oracle/regenerate.sh` rebuilds both fixtures. It needs the .NET SDK and R.
+`oracle/regenerate.sh` rebuilds all fixtures (`StatCheck` for the 2x2 table, `StatCalcOracle` for the sample-size calculators, whose CDC functions are copied verbatim from the WPF controls). It needs the .NET SDK and R.
 
 ## License
 

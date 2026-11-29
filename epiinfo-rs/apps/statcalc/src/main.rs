@@ -3,6 +3,7 @@
 //! Replaces `StatCalc/` (WinForms + WPF menu). The menu lists the same eight
 //! calculators as Epi Info 7; they are filled in one at a time.
 
+mod cohort;
 mod population_survey;
 mod two_by_two;
 
@@ -58,7 +59,7 @@ impl Calculator {
     }
 
     fn ready(self) -> bool {
-        matches!(self, Calculator::TwoByTwo | Calculator::PopulationSurvey)
+        matches!(self, Calculator::TwoByTwo | Calculator::PopulationSurvey | Calculator::Cohort)
     }
 }
 
@@ -66,6 +67,7 @@ struct StatCalcApp {
     current: Calculator,
     two_by_two: two_by_two::TwoByTwoPanel,
     population_survey: population_survey::PopulationSurveyPanel,
+    cohort: cohort::CohortPanel,
     shot: Option<Screenshot>,
 }
 
@@ -84,6 +86,7 @@ impl StatCalcApp {
             current: Calculator::TwoByTwo,
             two_by_two: Default::default(),
             population_survey: Default::default(),
+            cohort: Default::default(),
             shot: shot.map(|path| Screenshot {
                 path,
                 frames: 0,
@@ -157,6 +160,7 @@ impl eframe::App for StatCalcApp {
             egui::ScrollArea::vertical().show(ui, |ui| match self.current {
                 Calculator::TwoByTwo => self.two_by_two.ui(ui),
                 Calculator::PopulationSurvey => self.population_survey.ui(ui),
+                Calculator::Cohort => self.cohort.ui(ui),
                 other => {
                     ui.heading(other.label());
                     ui.label("Not built yet.");
