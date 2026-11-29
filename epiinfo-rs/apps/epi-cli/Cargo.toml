@@ -1,0 +1,14 @@
+[package]
+name = "epi-cli"
+description = "Command-line Epi Info statistics"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "epi"
+path = "src/main.rs"
+
+[dependencies]
+epi-stats.workspace = true

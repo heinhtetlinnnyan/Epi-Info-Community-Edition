@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>EpiInfo.Plugin</AssemblyName>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../../EpiInfoPlugin/*.cs" Exclude="../../../EpiInfoPlugin/IEnterInterpreterHost.cs;../../../EpiInfoPlugin/IEnterInterpreter.cs" />
+  </ItemGroup>
+</Project>

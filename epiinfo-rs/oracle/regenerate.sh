@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Rebuilds the reference fixtures the Rust tests compare against.
+# Needs the .NET SDK (CDC's VB code) and R with tidyverse.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+fx="$here/../crates/epi-stats/tests/fixtures"
+python3 -I "$here/make_inputs.py" > "$here/inputs.csv"
+dotnet run --project "$here/StatCheck" -- --csv < "$here/inputs.csv" 2>/dev/null | grep -v warning > "$fx/sigtable_oracle.csv"
+Rscript "$here/r_reference.R" "$here/inputs.csv" > "$fx/r_reference.csv"
+echo "fixtures written to $fx"

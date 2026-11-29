@@ -1,0 +1,10 @@
+//! Epidemiologic statistics from CDC Epi Info 7, rebuilt in Rust.
+//!
+//! Each module names the Epi Info source it replaces. Results are checked
+//! against CDC's own code (see `oracle/` and `tests/`).
+
+pub mod dist;
+pub mod exact;
+pub mod table2x2;
+
+pub use table2x2::{TwoByTwo, TwoByTwoResults};

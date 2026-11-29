@@ -1,0 +1,58 @@
+# Epi Info in Rust
+
+A rebuild of [CDC Epi Info 7](https://github.com/Epi-Info/Epi-Info-Community-Edition)
+in Rust, so it runs natively on Linux, macOS and Windows. Epi Info 7 is .NET
+Framework / WinForms / WPF and runs only on Windows.
+
+This folder lives in a fork of the Community Edition. The original C# and VB.NET
+source next to it is the specification: each Rust module names the file it
+replaces, and the tests check the Rust results against CDC's own code.
+
+## Status
+
+| Part | Replaces | State |
+|---|---|---|
+| `crates/epi-stats` – 2x2 table: OR, RR, RD, chi-square, exact CMLE, Fisher and mid-p limits and p-values | `StatisticsRepository/Table.vb`, `EIExact.vb`, `StatLib.vb` | done, tested |
+| `apps/epi-cli` – `epi tables a b c d` | StatCalc "Tables 2x2" | done |
+| StatCalc GUI (egui) – 2x2xn, sample size, population survey, chi-square for trend, Poisson, binomial | `StatCalc/`, `Epi.Windows.*StatCalc*` | next |
+| Stratified 2x2 (Mantel-Haenszel, exact), MxN tables | `Strat2X2.vb`, `Epi.Statistics/SingleMxN.cs` | planned |
+| Analysis: data with `polars`; FREQ, MEANS, TABLES, regression, survival | `Epi.Windows.Analysis`, `StatisticsRepository/*` | planned |
+| Projects and data entry: SQLite by default, PostgreSQL for shared use, `.mdb` import | `Epi.Windows.MakeView`, `Epi.Windows.Enter`, `Epi.Data.*` | planned |
+| Maps: through [RustGIS](https://github.com/opengeos/RustGIS) (egui, Apache-2.0) instead of the discontinued ESRI WPF client | `Epi.Windows.Mapping` | planned |
+
+## Build and test
+
+```bash
+cargo test
+cargo run -p epi-cli -- tables 46 29 17 33
+```
+
+## How results are checked
+
+`tests/oracle.rs` runs 392 tables (random small and large tables, zero cells,
+90/95/99% confidence) and compares every field with CDC's `cTable.SigTable`.
+`tests/r_reference.rs` compares the same tables with R (`fisher.test`,
+`chisq.test`).
+
+Known differences from Epi Info, all deliberate:
+
+- **Small chi-square p-values.** CDC's `PfromX2` returns exactly 0 below about
+  1e-7. Rust returns the true value, which R confirms (e.g. 7.764e-9 for
+  100,50,50,100).
+- **Confidence levels other than 90/95/99%.** CDC's fallback `ZFROMP(P)` returns
+  a negative one-sided z. Rust uses the correct two-sided z. 90/95/99% keep
+  CDC's rounded 1.64/1.96/2.58 so results match exactly.
+
+Kept on purpose to match Epi Info: the risk-difference interval always uses
+1.96, and `LowNPQ` is NaN only when the exposed row is empty.
+
+R's `fisher.test` is less precise than CDC for the CMLE (its `uniroot`
+tolerance is ~1e-4; for 46,29,17,33 R gives 3.05005, CDC and Rust give
+3.050232). It also fails at extreme odds ratios, returning 0, 2^14 or 2^52.
+So CDC is the tight check, and R the independent one.
+
+`oracle/regenerate.sh` rebuilds both fixtures. It needs the .NET SDK and R.
+
+## License
+
+Apache-2.0, as the original.

@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>StatisticsRepository</RootNamespace>
+    <AssemblyName>StatisticsRepository</AssemblyName>
+    <OptionStrict>Off</OptionStrict>
+    <OptionInfer>On</OptionInfer>
+    <OptionExplicit>On</OptionExplicit>
+    <OptionCompare>Binary</OptionCompare>
+    <NoWarn>$(NoWarn);BC42016;BC42017;BC42018;BC42019;BC42020;BC42021;BC42022;BC42024;BC42025;BC42104;BC42105;BC42108;BC42109;BC42353;BC42354;BC42355;BC40000</NoWarn>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../../StatisticsRepository/Strat2X2.vb" Link="Strat2X2.vb" />
+    <Compile Include="../../../StatisticsRepository/Table.vb" Link="Table.vb" />
+    <Compile Include="../../../StatisticsRepository/StatLib.vb" Link="StatLib.vb" />
+    <Compile Include="../../../StatisticsRepository/EIExact.vb" Link="EIExact.vb" />
+    <Compile Include="Compat.vb" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../EpiInfo.Plugin/EpiInfo.Plugin.csproj" />
+    <ProjectReference Include="../Epi.Statistics/Epi.Statistics.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Import Include="System.Collections" />
+    <Import Include="System.Collections.Generic" />
+    <Import Include="System.Data" />
+    <Import Include="System.Diagnostics" />
+    <Import Include="System.Linq" />
+  </ItemGroup>
+</Project>

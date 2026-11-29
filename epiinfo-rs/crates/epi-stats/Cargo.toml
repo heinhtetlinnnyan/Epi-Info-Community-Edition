@@ -1,0 +1,11 @@
+[package]
+name = "epi-stats"
+description = "Epidemiologic statistics from CDC Epi Info 7, rebuilt in Rust"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+libm.workspace = true
