@@ -18,8 +18,8 @@ replaces, and the tests check the Rust results against CDC's own code.
 | `epi-stats::stratified` – 2 x 2 x N: crude, Mantel–Haenszel OR (RGB limits) and RR (Greenland–Robins), MH chi-square, exact adjusted OR; on StatCalc's Tables screen | `Strat2X2.vb`, `EpiDashboard/StatCalc/TwoByTwo.xaml.cs` | done |
 | `epi-stats::mxn` – M x N tables: Pearson chi-square, Fisher's exact (network algorithm, memory-capped; simulated p-value fallback) | `Epi.Statistics/SingleMxN.cs` | done (no screen yet: it belongs to Analysis) |
 | `crates/epi-data` – datasets (number, text, yes/no, date; missing values); read CSV, Excel (.xlsx, .xls, .ods), SQLite, Epi Info 7 forms and Access `.mdb` projects (via mdbtools) | `Epi.Data.*`, Analysis `READ` | done |
-| `crates/epi-analysis` – FREQ (counts, percents, exact/Wilson limits as Epi Info); `epi freq <file> VAR` | `Epi.Analysis.Statistics/Frequency.cs`, `freq.vb` | done |
-| Analysis: value labels, TABLES and MEANS on data, regression, survival, command language, window | `Epi.Windows.Analysis`, `Epi.Analysis.Statistics`, `Epi.Core.Interpreter` | next |
+| `crates/epi-analysis` – FREQ (counts, percents, exact/Wilson limits as Epi Info, value labels); `epi freq <file> VAR` | `Epi.Analysis.Statistics/Frequency.cs`, `freq.vb` | done |
+| Analysis: TABLES and MEANS on data, date-times, regression, survival, command language, window | `Epi.Windows.Analysis`, `Epi.Analysis.Statistics`, `Epi.Core.Interpreter` | next |
 | Projects and data entry: SQLite by default, PostgreSQL for shared use, `.mdb` import | `Epi.Windows.MakeView`, `Epi.Windows.Enter`, `Epi.Data.*` | planned |
 | Maps: through [RustGIS](https://github.com/opengeos/RustGIS) (egui, Apache-2.0) instead of the discontinued ESRI WPF client | `Epi.Windows.Mapping` | planned |
 
@@ -114,6 +114,10 @@ Known differences from Epi Info, all deliberate:
   compute Fisher's Exact"; Rust then gives a simulated p-value instead (10,000
   random tables, as R's `simulate.p.value = TRUE`), labelled as simulated,
   which agrees with R's exact value within Monte Carlo error.
+- **Value labels.** Epi Info's Analysis prints the stored codes of
+  comment-legal and option fields ("1", "2"). Rust reads the labels from the
+  project's code tables and option lists and shows "Male", "Female" (still in
+  code order); `--codes` gives Epi Info's output.
 - **Confidence levels other than 90/95/99%.** CDC's fallback `ZFROMP(P)` returns
   a negative one-sided z. Rust uses the correct two-sided z. 90/95/99% keep
   CDC's rounded 1.64/1.96/2.58 so results match exactly.

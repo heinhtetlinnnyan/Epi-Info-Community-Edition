@@ -76,9 +76,20 @@ impl std::fmt::Display for FreqError {
 
 impl std::error::Error for FreqError {}
 
-/// FREQ for one variable. `include_missing` adds a "(.)" row, as Epi Info's
-/// include-missing setting.
-pub fn freq(data: &Dataset, variable: &str, include_missing: bool) -> Result<FreqTable, FreqError> {
+/// Options for FREQ.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct FreqOptions {
+    /// Add a "(.)" row for missing values (Epi Info's include-missing setting).
+    pub include_missing: bool,
+    /// Show stored codes instead of value labels ("1" rather than "Male"), as
+    /// Epi Info itself prints comment-legal and option fields.
+    pub codes: bool,
+}
+
+/// FREQ for one variable. Rows are ordered by the stored value; with value
+/// labels the label is shown (unless `codes`).
+pub fn freq(data: &Dataset, variable: &str, opts: &FreqOptions) -> Result<FreqTable, FreqError> {
+    let include_missing = opts.include_missing;
     let col = data.column(variable).ok_or_else(|| FreqError::NoSuchVariable(variable.into()))?;
     let n = col.data.len();
     let key_of = |i: usize| -> Key {
@@ -103,7 +114,10 @@ pub fn freq(data: &Dataset, variable: &str, include_missing: bool) -> Result<Fre
         }
         match groups.iter_mut().find(|(k, _, _)| *k == key) {
             Some(g) => g.2 += 1,
-            None => groups.push((key, col.data.display(i).unwrap_or_else(|| "(.)".into()), 1)),
+            None => {
+                let shown = if opts.codes { col.data.display(i) } else { col.label(i) };
+                groups.push((key, shown.unwrap_or_else(|| "(.)".into()), 1))
+            }
         }
     }
     if groups.is_empty() {

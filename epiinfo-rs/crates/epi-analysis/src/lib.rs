@@ -3,4 +3,4 @@
 
 pub mod freq;
 
-pub use freq::{freq, FreqRow, FreqTable};
+pub use freq::{freq, FreqOptions, FreqRow, FreqTable};

@@ -85,10 +85,46 @@ fn fmt_number(x: f64) -> String {
     }
 }
 
+/// Value labels: stored code → text to show, e.g. "1" → "Male" (Epi Info
+/// comment-legal fields) or "0" → "Always" (option fields).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ValueLabels(pub Vec<(String, String)>);
+
+impl ValueLabels {
+    /// The label for a stored code; codes match as text or as numbers
+    /// ("1" matches "1.0").
+    pub fn get(&self, code: &str) -> Option<&str> {
+        let code = code.trim();
+        let num = code.parse::<f64>().ok();
+        self.0
+            .iter()
+            .find(|(c, _)| c == code || (num.is_some() && c.parse::<f64>().ok() == num))
+            .map(|(_, l)| l.as_str())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Column {
     pub name: String,
     pub data: ColumnData,
+    /// Labels for coded values, when the source defines them.
+    pub labels: Option<ValueLabels>,
+}
+
+impl Column {
+    pub fn new(name: impl Into<String>, data: ColumnData) -> Column {
+        Column { name: name.into(), data, labels: None }
+    }
+
+    /// The value to show: its label if it has one, else as stored; `None`
+    /// when missing.
+    pub fn label(&self, row: usize) -> Option<String> {
+        let shown = self.data.display(row)?;
+        match &self.labels {
+            Some(l) => Some(l.get(&shown).map_or(shown, str::to_string)),
+            None => Some(shown),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]

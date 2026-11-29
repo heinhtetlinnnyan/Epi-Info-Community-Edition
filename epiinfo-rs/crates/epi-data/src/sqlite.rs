@@ -9,7 +9,7 @@
 //! RECSTATUS = 0 are deleted and are left out, as in Epi Info's READ.
 
 use crate::csv_reader::infer;
-use crate::{Column, ColumnData, DataError, Dataset, Date, Kind};
+use crate::{Column, ColumnData, DataError, Dataset, Date, Kind, ValueLabels};
 use rusqlite::types::Value;
 use rusqlite::{Connection, OpenFlags};
 use std::collections::HashMap;
@@ -89,7 +89,7 @@ pub fn read_table(path: &Path, table: &str) -> Result<Dataset, DataError> {
         columns: names
             .into_iter()
             .zip(raw)
-            .map(|(name, values)| Column { name, data: infer(values) })
+            .map(|(name, values)| Column::new(name, infer(values)))
             .collect(),
     })
 }
@@ -110,6 +110,7 @@ struct Field {
     name: String,
     kind: Kind,
     table: String,
+    labels: Option<ValueLabels>,
 }
 
 /// Read an Epi Info 7 form: one row per non-deleted record, one column per
@@ -121,36 +122,45 @@ pub fn read_form(path: &Path, form: &str) -> Result<Dataset, DataError> {
         .query_row("SELECT ViewId FROM metaViews WHERE Name = ?1 COLLATE NOCASE", [form], |r| r.get(0))
         .map_err(|_| DataError::Format(format!("no form called \"{form}\" in this project")))?;
 
-    // Older or hand-made projects may lack DataTableName: then use NULL.
-    let has_dtn = conn
-        .prepare("SELECT 1 FROM pragma_table_info('metaFields') WHERE name = 'DataTableName' COLLATE NOCASE")
-        .and_then(|mut s| s.exists([]))
-        .map_err(sql)?;
-    let dtn = if has_dtn { "f.DataTableName" } else { "NULL" };
+    // Older or hand-made projects may lack some metaFields columns: use NULL.
+    let optional = |c: &str| -> Result<String, DataError> {
+        let has = conn
+            .prepare("SELECT 1 FROM pragma_table_info('metaFields') WHERE name = ?1 COLLATE NOCASE")
+            .and_then(|mut s| s.exists([c]))
+            .map_err(sql)?;
+        Ok(if has { format!("f.{c}") } else { "NULL".into() })
+    };
+    let (dtn, src, txt, list) =
+        (optional("DataTableName")?, optional("SourceTableName")?, optional("TextColumnName")?, optional("List")?);
     let mut st = conn
         .prepare(&format!(
-            "SELECT f.Name, f.FieldTypeId, f.PageId, {dtn} FROM metaFields f
+            "SELECT f.Name, f.FieldTypeId, f.PageId, {dtn}, {src}, {txt}, {list} FROM metaFields f
              LEFT JOIN metaPages p ON p.PageId = f.PageId
              WHERE f.ViewId = ?1 AND f.PageId IS NOT NULL
              ORDER BY p.Position, f.TabIndex, f.FieldId"
         ))
         .map_err(sql)?;
-    let rows: Vec<(String, i64, i64, Option<String>)> = st
-        .query_map([view_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+    type Row = (String, i64, i64, Option<String>, Option<String>, Option<String>, Option<String>);
+    let rows: Vec<Row> = st
+        .query_map([view_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))
         .map_err(sql)?
         .filter_map(Result::ok)
         .collect();
     // The data table: the fields' DataTableName (the form's name if unset).
     let base = rows
         .iter()
-        .find_map(|(_, _, _, t)| t.clone().filter(|t| !t.is_empty()))
+        .find_map(|r| r.3.clone().filter(|t| !t.is_empty()))
         .unwrap_or_else(|| form.to_string());
-    let fields: Vec<Field> = rows
-        .into_iter()
-        .filter_map(|(name, ty, page, _)| {
-            field_kind(ty).map(|kind| Field { name, kind, table: format!("{base}{page}") })
-        })
-        .collect();
+    let mut fields: Vec<Field> = Vec::new();
+    for (name, ty, page, _, src, txt, list) in rows {
+        let Some(kind) = field_kind(ty) else { continue };
+        let labels = match ty {
+            19 => comment_legal_labels(&conn, src.as_deref(), txt.as_deref())?,
+            12 => list.as_deref().map(option_labels),
+            _ => None,
+        };
+        fields.push(Field { name, kind, table: format!("{base}{page}"), labels });
+    }
 
     // Active records, in entry order. A form nobody has entered data into
     // yet has no data table: its columns come back with no rows.
@@ -202,19 +212,51 @@ pub fn read_form(path: &Path, form: &str) -> Result<Dataset, DataError> {
         }
     }
 
-    let mut columns = vec![Column {
-        name: "UniqueKey".into(),
-        data: ColumnData::Number(records.iter().map(|(k, _)| Some(*k as f64)).collect()),
-    }];
+    let mut columns = vec![Column::new(
+        "UniqueKey",
+        ColumnData::Number(records.iter().map(|(k, _)| Some(*k as f64)).collect()),
+    )];
     for f in &fields {
         let vals = match values.remove(&f.name.to_ascii_lowercase()) {
             Some(v) => v,
             None if n == 0 => Vec::new(), // no data yet: keep the column, empty
             None => continue,             // field without a data column
         };
-        columns.push(Column { name: f.name.clone(), data: convert(f.kind, vals) });
+        columns.push(Column { name: f.name.clone(), data: convert(f.kind, vals), labels: f.labels.clone() });
     }
     Ok(Dataset { columns })
+}
+
+/// Labels of a comment-legal field: its code table holds entries such as
+/// "1- Male"; records store the code before the hyphen ("1").
+fn comment_legal_labels(
+    conn: &Connection,
+    table: Option<&str>,
+    column: Option<&str>,
+) -> Result<Option<ValueLabels>, DataError> {
+    let (Some(table), Some(column)) = (table, column) else { return Ok(None) };
+    if !has_table(conn, table)? {
+        return Ok(None);
+    }
+    let mut st = conn.prepare(&format!("SELECT {} FROM {}", ident(column), ident(table))).map_err(sql)?;
+    let entries: Vec<String> =
+        st.query_map([], |r| r.get::<_, Option<String>>(0)).map_err(sql)?.filter_map(|r| r.ok().flatten()).collect();
+    let pairs: Vec<(String, String)> = entries
+        .iter()
+        .filter_map(|e| {
+            let (code, label) = e.split_once('-')?;
+            let (code, label) = (code.trim(), label.trim());
+            (!code.is_empty() && !label.is_empty()).then(|| (code.to_string(), label.to_string()))
+        })
+        .collect();
+    Ok((!pairs.is_empty()).then_some(ValueLabels(pairs)))
+}
+
+/// Labels of an option field: `List` holds "Always,Sometimes,Never||<layout>";
+/// records store the chosen option's position, from 0.
+fn option_labels(list: &str) -> ValueLabels {
+    let names = list.split("||").next().unwrap_or("");
+    ValueLabels(names.split(',').enumerate().map(|(i, n)| (i.to_string(), n.trim().to_string())).collect())
 }
 
 /// Convert stored values to the field's kind. Yes/No fields hold 1 (Yes) and
@@ -238,5 +280,19 @@ fn convert(kind: Kind, vals: Vec<Value>) -> ColumnData {
                 .collect(),
         ),
         Kind::Text => ColumnData::Text(vals.into_iter().map(as_text).collect()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn option_list_labels() {
+        let l = option_labels("Always,Sometimes,Never,Dont know||.02362:.01538,.02362:.12821");
+        assert_eq!(l.get("0"), Some("Always"));
+        assert_eq!(l.get("3"), Some("Dont know"));
+        assert_eq!(l.get("3.0"), Some("Dont know")); // stored as a number
+        assert_eq!(l.get("4"), None);
     }
 }

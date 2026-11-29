@@ -60,7 +60,7 @@ pub fn read_sheet(path: &Path, sheet: Option<&str>) -> Result<Dataset, DataError
             }
             other => cell_text(other).unwrap_or_else(|| format!("Column{}", j + 1)),
         };
-        columns.push(Column { name, data: column(col) });
+        columns.push(Column::new(name, column(col)));
     }
     Ok(Dataset { columns })
 }

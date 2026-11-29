@@ -8,10 +8,11 @@ use epi_stats::TwoByTwo;
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: epi tables <a> <b> <c> <d> [--conf 0.95]
-       epi freq <file> [--form NAME] [--missing] VARIABLE...
+       epi freq <file> [--form NAME] [--missing] [--codes] VARIABLE...
 
   freq: file is .csv, .xlsx/.xls/.ods, .db (SQLite / Epi Info) or .mdb;
-        --form picks the form, table or sheet; --missing counts (.) too.
+        --form picks the form, table or sheet; --missing counts (.) too;
+        --codes shows stored codes instead of value labels (as Epi Info).
 
                 Outcome+  Outcome-
     Exposed+       a         b
@@ -142,11 +143,13 @@ fn freq_cmd(args: &[String]) -> ExitCode {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
-    let (mut form, mut missing, mut vars) = (None, false, Vec::new());
+    let (mut form, mut vars) = (None, Vec::new());
+    let mut opts = epi_analysis::FreqOptions::default();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--form" => form = it.next().cloned(),
-            "--missing" => missing = true,
+            "--missing" => opts.include_missing = true,
+            "--codes" => opts.codes = true,
             v => vars.push(v.to_string()),
         }
     }
@@ -163,7 +166,7 @@ fn freq_cmd(args: &[String]) -> ExitCode {
     };
     println!("\n  {} records, {} variables", data.rows(), data.columns.len());
     for v in &vars {
-        match epi_analysis::freq(&data, v, missing) {
+        match epi_analysis::freq(&data, v, &opts) {
             Ok(t) => print_freq(&t),
             Err(e) => eprintln!("\n  {e}"),
         }

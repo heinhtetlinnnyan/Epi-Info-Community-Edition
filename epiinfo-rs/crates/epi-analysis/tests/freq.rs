@@ -1,10 +1,10 @@
-use epi_analysis::freq;
+use epi_analysis::{freq, FreqOptions};
 use epi_data::csv_reader::read_csv;
 
 #[test]
 fn counts_percents_order_and_missing() {
     let d = read_csv("Ill,Sex,Age\nYes,M,30\nNo,f,40\nYes,F,30\n,m,\nYes,,50\n".as_bytes()).unwrap();
-    let t = freq(&d, "ill", false).unwrap();
+    let t = freq(&d, "ill", &FreqOptions::default()).unwrap();
     // No before Yes (stored 0 and 1), missing left out.
     let got: Vec<(&str, u64)> = t.rows.iter().map(|r| (r.label.as_str(), r.count)).collect();
     assert_eq!(got, [("No", 1), ("Yes", 3)]);
@@ -13,11 +13,11 @@ fn counts_percents_order_and_missing() {
 
     // Text: alphabetical ignoring case, uppercase first on a tie; "F" and
     // "f" stay different values.
-    let sex: Vec<String> = freq(&d, "Sex", false).unwrap().rows.into_iter().map(|r| r.label).collect();
+    let sex: Vec<String> = freq(&d, "Sex", &FreqOptions::default()).unwrap().rows.into_iter().map(|r| r.label).collect();
     assert_eq!(sex, ["F", "f", "M", "m"]);
 
     // Numbers ascending; include-missing puts "(.)" first.
-    let age = freq(&d, "Age", true).unwrap();
+    let age = freq(&d, "Age", &FreqOptions { include_missing: true, ..Default::default() }).unwrap();
     let got: Vec<(&str, u64)> = age.rows.iter().map(|r| (r.label.as_str(), r.count)).collect();
     assert_eq!(got, [("(.)", 1), ("30", 2), ("40", 1), ("50", 1)]);
     assert_eq!(age.total, 5);
@@ -26,5 +26,5 @@ fn counts_percents_order_and_missing() {
 #[test]
 fn unknown_variable() {
     let d = read_csv("a\n1\n".as_bytes()).unwrap();
-    assert_eq!(freq(&d, "b", false).unwrap_err().to_string(), "there is no variable called \"b\"");
+    assert_eq!(freq(&d, "b", &FreqOptions::default()).unwrap_err().to_string(), "there is no variable called \"b\"");
 }

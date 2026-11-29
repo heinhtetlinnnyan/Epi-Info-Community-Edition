@@ -1,7 +1,7 @@
 //! FREQ on Epi Info's sample projects (skipped unless EPI_SAMPLES points at
 //! them and mdbtools is installed; see epi-data's tests/samples.rs).
 
-use epi_analysis::freq;
+use epi_analysis::{freq, FreqOptions};
 use epi_stats::freq::LimitMethod;
 use std::path::PathBuf;
 
@@ -18,14 +18,14 @@ fn project(rel: &str, form: &str) -> Option<epi_data::Dataset> {
 #[test]
 fn oswego_freq() {
     let Some(d) = project("Sample/Sample.mdb", "Oswego") else { return };
-    let t = freq(&d, "ILL", false).unwrap();
+    let t = freq(&d, "ILL", &FreqOptions::default()).unwrap();
     assert_eq!(t.method, LimitMethod::Exact);
     let rows: Vec<(&str, u64)> = t.rows.iter().map(|r| (r.label.as_str(), r.count)).collect();
     assert_eq!(rows, [("No", 29), ("Yes", 46)]);
     let yes = &t.rows[1];
     assert!((yes.percent - 61.333333).abs() < 1e-4);
     assert!((yes.lower - 49.379584).abs() < 1e-4 && (yes.upper - 72.363187).abs() < 1e-4);
-    let v = freq(&d, "VANILLA", false).unwrap();
+    let v = freq(&d, "VANILLA", &FreqOptions::default()).unwrap();
     assert_eq!(v.rows.iter().find(|r| r.label == "Yes").unwrap().count, 54);
 }
 
@@ -33,7 +33,23 @@ fn oswego_freq() {
 #[test]
 fn lyme_uses_wilson() {
     let Some(d) = project("Lyme/Lyme.mdb", "CaseReport") else { return };
-    let t = freq(&d, "Sex", false).unwrap();
+    let t = freq(&d, "Sex", &FreqOptions::default()).unwrap();
     assert_eq!(t.total, 1159);
     assert_eq!(t.method, LimitMethod::Wilson);
+}
+
+/// Lyme's Sex, Race and ErythemaMigrans are comment-legal fields: records
+/// store codes ("1", "2"), the code tables hold "1- Male" etc. FREQ shows the
+/// labels in code order; --codes shows what Epi Info prints.
+#[test]
+fn lyme_value_labels() {
+    let Some(d) = project("Lyme/Lyme.mdb", "CaseReport") else { return };
+    let rows = |var: &str, codes: bool| -> Vec<(String, u64)> {
+        let opts = FreqOptions { codes, ..Default::default() };
+        freq(&d, var, &opts).unwrap().rows.into_iter().map(|r| (r.label, r.count)).collect()
+    };
+    assert_eq!(rows("Sex", false), [("Male".to_string(), 672), ("Female".to_string(), 487)]);
+    assert_eq!(rows("Sex", true), [("1".to_string(), 672), ("2".to_string(), 487)]);
+    assert_eq!(rows("ErythemaMigrans", false), [("Yes".to_string(), 436), ("No".to_string(), 124)]);
+    assert_eq!(rows("Race", false).last().unwrap(), &("White".to_string(), 878));
 }

@@ -33,7 +33,7 @@ pub fn read_csv(reader: impl Read) -> Result<Dataset, DataError> {
     let columns = headers
         .into_iter()
         .enumerate()
-        .map(|(i, name)| Column { name: unique_name(&name, i), data: infer(std::mem::take(&mut raw[i])) })
+        .map(|(i, name)| Column::new(unique_name(&name, i), infer(std::mem::take(&mut raw[i]))))
         .collect();
     Ok(Dataset { columns })
 }
