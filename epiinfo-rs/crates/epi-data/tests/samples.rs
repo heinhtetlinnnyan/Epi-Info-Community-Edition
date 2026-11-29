@@ -22,3 +22,55 @@ fn beef_prevention_form_schema() {
     assert!(names.contains(&"PulseNetID") && names.contains(&"InterviewDate"));
     assert!(names.len() > 200);
 }
+
+/// Every sample Access project converts, and each form reads with records.
+#[test]
+fn all_sample_mdb_projects() {
+    use epi_data::mdb::{mdbtools_available, MdbProject};
+    let Some(dir) = samples() else { return };
+    if !mdbtools_available() {
+        return;
+    }
+    let mut mdbs: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .flat_map(|d| std::fs::read_dir(d.path()).into_iter().flatten().flatten())
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("mdb")))
+        .collect();
+    mdbs.sort();
+    let mut forms_read = 0;
+    for path in &mdbs {
+        let p = MdbProject::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let forms = p.forms().unwrap();
+        for form in &forms {
+            let d = p.read_form(form).unwrap_or_else(|e| panic!("{} / {form}: {e}", path.display()));
+            println!("{:<55} {:<28} {:>6} rows {:>4} cols", path.strip_prefix(&dir).unwrap().display(), form, d.rows(), d.columns.len());
+            forms_read += 1;
+        }
+        if forms.is_empty() {
+            println!("{:<55} (no Epi Info forms; {} tables)", path.strip_prefix(&dir).unwrap().display(), p.tables().unwrap().len());
+        }
+    }
+    assert!(forms_read >= 10, "only {forms_read} forms");
+}
+
+/// CDC's Oswego church-supper outbreak: 75 people, 46 ill and 29 not.
+#[test]
+fn oswego_matches_the_case_study() {
+    use epi_data::mdb::{mdbtools_available, MdbProject};
+    use epi_data::ColumnData;
+    let Some(dir) = samples() else { return };
+    if !mdbtools_available() {
+        return;
+    }
+    let p = MdbProject::open(&dir.join("Sample/Sample.mdb")).unwrap();
+    let d = p.read_form("Oswego").unwrap();
+    println!("Oswego columns: {:?}", d.names());
+    assert_eq!(d.rows(), 75);
+    let ill = &d.column("ILL").unwrap().data;
+    let ColumnData::YesNo(v) = ill else { panic!("ILL is {:?}", ill.kind()) };
+    let yes = v.iter().filter(|x| **x == Some(true)).count();
+    let no = v.iter().filter(|x| **x == Some(false)).count();
+    assert_eq!((yes, no), (46, 29));
+}

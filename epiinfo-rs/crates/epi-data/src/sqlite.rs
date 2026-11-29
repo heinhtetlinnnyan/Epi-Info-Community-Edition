@@ -1,8 +1,10 @@
 //! Read SQLite databases: any table, or an Epi Info 7 form.
 //!
-//! An Epi Info 7 form ("view") named F is stored as a base table `F`
-//! (UniqueKey, RECSTATUS, GlobalRecordId, save stamps) plus one table per page,
-//! `F<PageId>`, all keyed by GlobalRecordId. `metaFields` gives each field's
+//! An Epi Info 7 form ("view") is stored as a base data table T (UniqueKey,
+//! RECSTATUS, GlobalRecordId, save stamps) plus one table per page, `T<PageId>`,
+//! all keyed by GlobalRecordId. T is the fields' `DataTableName` in
+//! `metaFields` (often the form's name, but not always: Cholera's
+//! "Questionnaire" form lives in `Questionnaire_DataEntry`). `metaFields` gives each field's
 //! type, page and tab order; `metaPages` gives the page order. Records with
 //! RECSTATUS = 0 are deleted and are left out, as in Epi Info's READ.
 
@@ -121,33 +123,47 @@ pub fn read_form(path: &Path, form: &str) -> Result<Dataset, DataError> {
 
     let mut st = conn
         .prepare(
-            "SELECT f.Name, f.FieldTypeId, f.PageId FROM metaFields f
+            "SELECT f.Name, f.FieldTypeId, f.PageId, f.DataTableName FROM metaFields f
              LEFT JOIN metaPages p ON p.PageId = f.PageId
              WHERE f.ViewId = ?1 AND f.PageId IS NOT NULL
              ORDER BY p.Position, f.TabIndex, f.FieldId",
         )
         .map_err(sql)?;
-    let fields: Vec<Field> = st
-        .query_map([view_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)))
+    let rows: Vec<(String, i64, i64, Option<String>)> = st
+        .query_map([view_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
         .map_err(sql)?
         .filter_map(Result::ok)
-        .filter_map(|(name, ty, page)| {
-            field_kind(ty).map(|kind| Field { name, kind, table: format!("{form}{page}") })
+        .collect();
+    // The data table: the fields' DataTableName (the form's name if unset).
+    let base = rows
+        .iter()
+        .find_map(|(_, _, _, t)| t.clone().filter(|t| !t.is_empty()))
+        .unwrap_or_else(|| form.to_string());
+    let fields: Vec<Field> = rows
+        .into_iter()
+        .filter_map(|(name, ty, page, _)| {
+            field_kind(ty).map(|kind| Field { name, kind, table: format!("{base}{page}") })
         })
         .collect();
 
-    // Active records, in entry order.
-    let mut st = conn
-        .prepare(&format!(
-            "SELECT UniqueKey, GlobalRecordId FROM {} WHERE RECSTATUS <> 0 OR RECSTATUS IS NULL ORDER BY UniqueKey",
-            ident(form)
-        ))
-        .map_err(sql)?;
-    let records: Vec<(i64, String)> = st
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
-        .map_err(sql)?
-        .collect::<Result<_, _>>()
-        .map_err(sql)?;
+    // Active records, in entry order. A form nobody has entered data into
+    // yet has no data table: its columns come back with no rows.
+    let records: Vec<(i64, String)> = if has_table(&conn, &base)? {
+        let mut st = conn
+            .prepare(&format!(
+                "SELECT UniqueKey, GlobalRecordId FROM {} WHERE RECSTATUS <> 0 OR RECSTATUS IS NULL ORDER BY UniqueKey",
+                ident(&base)
+            ))
+            .map_err(sql)?;
+        let r = st
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(sql)?
+            .collect::<Result<_, _>>()
+            .map_err(sql)?;
+        r
+    } else {
+        Vec::new()
+    };
     let row_of: HashMap<&str, usize> = records.iter().enumerate().map(|(i, (_, g))| (g.as_str(), i)).collect();
     let n = records.len();
 
@@ -185,7 +201,11 @@ pub fn read_form(path: &Path, form: &str) -> Result<Dataset, DataError> {
         data: ColumnData::Number(records.iter().map(|(k, _)| Some(*k as f64)).collect()),
     }];
     for f in &fields {
-        let Some(vals) = values.remove(&f.name.to_ascii_lowercase()) else { continue };
+        let vals = match values.remove(&f.name.to_ascii_lowercase()) {
+            Some(v) => v,
+            None if n == 0 => Vec::new(), // no data yet: keep the column, empty
+            None => continue,             // field without a data column
+        };
         columns.push(Column { name: f.name.clone(), data: convert(f.kind, vals) });
     }
     Ok(Dataset { columns })
