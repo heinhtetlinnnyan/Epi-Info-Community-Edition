@@ -22,6 +22,8 @@ const USAGE: &str = "usage: epi tables <a> <b> <c> <d> [--conf 0.95]
        epi graph <file> [--form NAME] [--type epicurve|column|stacked|bar|line|area|pie|scatter] [--by VAR]
                  [--interval '6 hours'] [--start '1940-04-18 18:00'] [--theme dark] [--out FILE.svg] VARIABLE
              (an epidemic curve by default; prints the counts and writes the SVG)
+       epi write <file> [--form NAME] [--replace|--append] OUT.csv|OUT.db:TABLE [VARIABLE...]
+             (save or convert data; all variables when none are named)
        epi regress <file> [--form NAME] [--conf 0.95] OUTCOME TERM...   (linear)
              terms: AGE, (AGEGROUP) for a number as categories, VANILLA*SEX
 
@@ -55,6 +57,7 @@ fn main() -> ExitCode {
         Some("kmsurvival") => km_cmd(&args[1..]),
         Some("coxph") => cox_cmd(&args[1..]),
         Some("graph") => graph_cmd(&args[1..]),
+        Some("write") => write_cmd(&args[1..]),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
@@ -571,6 +574,61 @@ fn graph_cmd(args: &[String]) -> ExitCode {
     }
     println!("\n  graph written to {file}\n");
     ExitCode::SUCCESS
+}
+
+fn write_cmd(args: &[String]) -> ExitCode {
+    use epi_data::write::{write_csv, write_sqlite, WriteMode};
+    let mut it = args.iter();
+    let Some(path) = it.next() else {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    };
+    let (mut form, mut mode, mut rest) = (None, WriteMode::New, Vec::new());
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--form" => form = it.next().cloned(),
+            "--replace" => mode = WriteMode::Replace,
+            "--append" => mode = WriteMode::Append,
+            v => rest.push(v.to_string()),
+        }
+    }
+    let Some((target, vars)) = rest.split_first() else {
+        eprintln!("name where to write, e.g. epi write Sample.mdb --form Oswego oswego.csv");
+        return ExitCode::from(2);
+    };
+    let data = match open_data(path, form.as_deref()) {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(1);
+        }
+    };
+    let mut cols = Vec::new();
+    for v in vars {
+        match data.column(v) {
+            Some(c) => cols.push(c.clone()),
+            None => {
+                eprintln!("there is no variable called \"{v}\"");
+                return ExitCode::from(1);
+            }
+        }
+    }
+    let out = if cols.is_empty() { data } else { epi_data::Dataset { columns: cols } };
+    let here = std::env::current_dir().unwrap_or_default();
+    let written = match target.rsplit_once(':').filter(|(f, _)| f.ends_with(".db") || f.ends_with(".sqlite")) {
+        Some((file, table)) => write_sqlite(&epi_data::resolve(&here, file), table, &out, mode),
+        None => write_csv(&epi_data::resolve(&here, target), &out, mode),
+    };
+    match written {
+        Ok(n) => {
+            println!("  {n} records, {} variables written to {target}", out.columns.len());
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::from(1)
+        }
+    }
 }
 
 fn run_cmd(args: &[String]) -> ExitCode {

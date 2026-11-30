@@ -29,6 +29,7 @@ replaces, and the tests check the Rust results against CDC's own code.
 | Analysis window: variables listed first (with a search box), collapsible command groups; **Run all** (Ctrl+Enter, fresh session) and **Run selection** (Ctrl+Shift+Enter: the selected lines or the cursor's line, continuing the session as Epi Info does); **Save as web page** (results, graphs and the program in one .html; by default in `~/Documents/EpiInfo/`, name editable; then **Open page** / **Open folder**) | `Epi.Windows.Analysis` | done |
 | `crates/epi-ui` – shared fonts and text styles of the windows | | done |
 | `epi-stats::survey` + `epi_analysis::complex` – complex samples: FREQ, TABLES and MEANS with PSUVAR= (STRATAVAR= then the design's strata, WEIGHTVAR=): weighted percents with SE, t limits (df = PSUs − strata) and design effect; row percents and OR/RR/RD for 2 x 2; means by group and their difference; in programs, dialogs and `epi freq/tables/means --psu P [--weight W] [--design-strata S]` | `StatisticsRepository/EICSTables.vb`, `EICSMeans.vb` | done |
+| `epi_data::write` – WRITE: the current records (after SELECT/SORT) and chosen variables (`*`, a list, `* EXCEPT ...`) to CSV ("Text") or a SQLite table ("Epi7", `{file.db}:Table`); REPLACE, APPEND (columns matched by name) or refuse to overwrite; round-trips every kind of column; dialog, and `epi write` (also converts, e.g. .mdb → CSV) | `Epi.Core.Interpreter/Rules/Rule_Write.cs` | done (Excel output later) |
 | `epi_analysis::weights` – WEIGHTVAR without PSUVAR: frequency weights (a record of weight 3 counts as three). FREQ, TABLES, MEANS, KMSURVIVAL repeat records by whole-number weights (so a table of counts gives exactly what the records give); LOGISTIC, REGRESS, COXPH weight their likelihood (any positive weight); in programs, dialogs and `--weight` on the CLI | `Frequency.cs`, `Means.cs`, `EILogisticRegression.vb`, ... | done | `Epi.Windows.Analysis`, `Epi.Analysis.Statistics`, `Epi.Core.Interpreter` | next |
 | Projects and data entry: SQLite by default, PostgreSQL for shared use, `.mdb` import | `Epi.Windows.MakeView`, `Epi.Windows.Enter`, `Epi.Data.*` | planned |
 | Maps: through [RustGIS](https://github.com/opengeos/RustGIS) (egui, Apache-2.0) instead of the discontinued ESRI WPF client | `Epi.Windows.Mapping` | planned |
@@ -77,6 +78,7 @@ cargo run -p epi-cli -- logistic Sample.mdb --form Oswego ILL VANILLA CHOCOLATE 
 cargo run -p epi-cli -- regress Sample.mdb --form Oswego AGE ILL
 cargo run -p epi-cli -- kmsurvival Sample.mdb --form LEUKEM2 --by TREATMENT SURVTIME CENSORED 0
 cargo run -p epi-cli -- graph Sample.mdb --form Oswego --by SEX --interval '2 hours' DATEONSET   # epi curve → DATEONSET.svg
+cargo run -p epi-cli -- write Sample.mdb --form Oswego oswego.csv   # convert to CSV
 cargo run -p epi-cli -- coxph Sample.mdb --form Addicts Survival_Time_Days Status 1 "(Clinic)" Prison_Record Methadone_dose__mg_day_
 cargo run -p epi-cli -- run oswego.pgm   # an Epi Info Analysis program
 RUSTC=rustc-1.97 cargo-1.97 run -p statcalc

@@ -180,6 +180,19 @@ pub struct SimpleD {
     pub descending: bool,
 }
 
+/// WRITE: where, how, which variables.
+#[derive(Debug, Clone, Default)]
+pub struct WriteD {
+    pub path: String,
+    /// "" (new), "REPLACE", "APPEND"
+    pub mode: &'static str,
+    /// a database table (.db) instead of CSV
+    pub database: bool,
+    pub table: String,
+    /// empty = all
+    pub vars: Vec<String>,
+}
+
 #[derive(Debug, Clone)]
 pub enum Dialog {
     Read(ReadD),
@@ -194,6 +207,7 @@ pub enum Dialog {
     Select(SimpleD),
     Sort(SimpleD),
     List(SimpleD),
+    Write(WriteD),
 }
 
 impl Dialog {
@@ -211,6 +225,7 @@ impl Dialog {
             "SELECT" => Dialog::Select(SimpleD::default()),
             "SORT" => Dialog::Sort(SimpleD::default()),
             "LIST" => Dialog::List(SimpleD::default()),
+            "WRITE" => Dialog::Write(WriteD { path: "~/Documents/EpiInfo/out.csv".into(), mode: "REPLACE", ..Default::default() }),
             g if GRAPH_TYPES.iter().any(|t| t.eq_ignore_ascii_case(g)) || g == "Epi curve" => {
                 let kind = GRAPH_TYPES.iter().find(|t| t.eq_ignore_ascii_case(g)).copied().unwrap_or("Epi Curve");
                 Dialog::Graph(GraphD { kind, ..Default::default() })
@@ -233,6 +248,7 @@ impl Dialog {
             Dialog::Select(_) => "SELECT records",
             Dialog::Sort(_) => "SORT",
             Dialog::List(_) => "LIST records",
+            Dialog::Write(_) => "WRITE: save the data",
         }
     }
 
@@ -325,6 +341,16 @@ impl Dialog {
                 Ok(format!("SORT {}{}", q(&d.text), if d.descending { " DESCENDING" } else { "" }))
             }
             Dialog::List(d) => Ok(if d.vars.is_empty() { "LIST *".into() } else { format!("LIST {}", d.vars.iter().map(|v| q(v)).collect::<Vec<_>>().join(" ")) }),
+            Dialog::Write(d) => {
+                need(&d.path, "the file")?;
+                if d.database {
+                    need(&d.table, "the table name")?;
+                }
+                let mode = if d.mode.is_empty() { String::new() } else { format!("{} ", d.mode) };
+                let target = if d.database { format!("{{{}}}:{}", d.path.trim(), q(&d.table)) } else { format!("{{{}}}", d.path.trim()) };
+                let vars = if d.vars.is_empty() { "*".to_string() } else { d.vars.iter().map(|v| q(v)).collect::<Vec<_>>().join(" ") };
+                Ok(format!("WRITE {mode}\"{}\" {target} {vars}", if d.database { "Epi7" } else { "Text" }))
+            }
         }
     }
 
@@ -493,6 +519,45 @@ impl Dialog {
             Dialog::List(d) => {
                 ui.label("Variables");
                 checklist(ui, "list-vars", &mut d.vars, &vars.names(any));
+                ui.end_row();
+            }
+            Dialog::Write(d) => {
+                ui.label("Save as");
+                ui.horizontal(|ui| {
+                    if ui.radio(!d.database, "CSV file").clicked() {
+                        d.database = false;
+                        if d.path.ends_with(".db") {
+                            d.path = format!("{}.csv", d.path.trim_end_matches(".db"));
+                        }
+                    }
+                    if ui.radio(d.database, "Database table (.db)").clicked() {
+                        d.database = true;
+                        if d.path.ends_with(".csv") {
+                            d.path = format!("{}.db", d.path.trim_end_matches(".csv"));
+                        }
+                    }
+                });
+                ui.end_row();
+                ui.label("File");
+                ui.add(egui::TextEdit::singleline(&mut d.path).desired_width(320.0));
+                ui.end_row();
+                if d.database {
+                    ui.label("Table");
+                    ui.add(egui::TextEdit::singleline(&mut d.table).hint_text("e.g. Cases").desired_width(200.0));
+                    ui.end_row();
+                }
+                ui.label("If it exists");
+                ui.horizontal(|ui| {
+                    ui.radio_value(&mut d.mode, "REPLACE", "Replace");
+                    ui.radio_value(&mut d.mode, "APPEND", "Add records");
+                    ui.radio_value(&mut d.mode, "", "Stop");
+                });
+                ui.end_row();
+                ui.label("Variables");
+                ui.vertical(|ui| {
+                    ui.label(egui::RichText::new("none ticked = all; only selected records are written").small().weak());
+                    checklist(ui, "write-vars", &mut d.vars, &vars.names(any));
+                });
                 ui.end_row();
             }
         });
@@ -713,6 +778,8 @@ mod tests {
             Dialog::Graph(GraphD { kind: "Pie", var: "SEX".into(), second: "ILL".into(), ..Default::default() }),
             Dialog::Sort(SimpleD { text: "AGE".into(), descending: true, ..Default::default() }),
             Dialog::Select(SimpleD { text: "AGE > 10".into(), ..Default::default() }),
+            Dialog::Write(WriteD { path: "~/out.csv".into(), mode: "REPLACE", ..Default::default() }),
+            Dialog::Write(WriteD { path: "/data/p.db".into(), mode: "APPEND", database: true, table: "Cases".into(), vars: vec!["AGE".into(), "Onset date".into()] }),
         ];
         for d in all {
             let c = d.command().unwrap();

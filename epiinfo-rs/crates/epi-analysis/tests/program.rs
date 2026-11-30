@@ -198,3 +198,25 @@ fn complex_sample_options() {
     assert!(matches!(&p[1].stmt, Stmt::CsMeans { by: Some(b), .. } if b == "SEX"));
     assert!(matches!(&p[2].stmt, Stmt::Tables { weight: Some(w), .. } if w == "W"));
 }
+
+/// WRITE: selected records and chosen variables out to CSV and to a
+/// database table, then read back.
+#[test]
+fn write_command() {
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let out = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("write-cmd");
+    let _ = std::fs::remove_dir_all(&out);
+    let src = format!(
+        "READ {{km_data.csv}}\nSELECT TREATMENT = \"Placebo\"\nWRITE REPLACE \"Text\" {{{o}/placebo}} * EXCEPT RELAPSE\nWRITE \"Epi7\" {{{o}/trial.db}}:Placebo SURVTIME CENSORED\nWRITE \"Epi7\" {{{o}/trial.db}}:Placebo SURVTIME\n",
+        o = out.display()
+    );
+    let mut s = epi_analysis::program::Session::new(dir);
+    let e = s.run(&epi_analysis::program::parse(&src).unwrap()).unwrap_err().to_string();
+    // the third WRITE (no REPLACE/APPEND) refuses to overwrite the table
+    assert!(e.contains("already exists"), "{e}");
+    assert!(s.output.contains("WRITE: 21 records, 3 variables to"), "{}", s.output);
+    let csv = epi_data::open(&out.join("placebo.csv"), None).unwrap();
+    assert_eq!((csv.rows(), csv.names()), (21, vec!["SURVTIME", "CENSORED", "TREATMENT"]));
+    let db = epi_data::open(&out.join("trial.db"), Some("Placebo")).unwrap();
+    assert_eq!((db.rows(), db.columns.len()), (21, 2));
+}

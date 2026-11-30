@@ -82,6 +82,8 @@ pub enum Stmt {
     KmSurvival { time: String, group: String, status: String, failure: String, weight: Option<String> },
     /// GRAPH var [* by] GRAPHTYPE="Epi Curve" [STRATAVAR=x] [INTERVAL="6 Hours"] ...
     Graph(GraphSpec),
+    /// WRITE [REPLACE|APPEND] "Text"|"Epi7" {file}[:table] * [EXCEPT vars] | vars
+    Write { mode: Option<String>, format: String, path: String, table: Option<String>, vars: Vec<String>, except: Vec<String> },
     /// COXPH time = terms * status (failure value) [STRATAVAR=...]
     CoxPh { time: String, terms: Vec<crate::TermSpec>, status: String, failure: String, strata: Vec<String>, confidence: f64, weight: Option<String> },
     /// REGRESS outcome = terms [PVALUE=95%]
@@ -351,6 +353,53 @@ impl Parser {
         Ok(Stmt::Graph(g))
     }
 
+    /// WRITE REPLACE "Text" {out.csv} *
+    /// WRITE APPEND "Epi7" {project.db}:Cases AGE SEX ILL
+    /// WRITE "Text" {out.csv} * EXCEPT NAME
+    fn write(&mut self, line: usize) -> Result<Stmt, ParseError> {
+        let mode = if self.is_kw("REPLACE") || self.is_kw("APPEND") {
+            match self.next() {
+                Some(Tok::Ident(m)) => Some(m.to_ascii_uppercase()),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let format = match self.next() {
+            Some(Tok::Str(f)) => f,
+            _ => return Err(self.err_at(line, "WRITE needs the format in quotes, e.g. WRITE REPLACE \"Text\" {out.csv} *".into())),
+        };
+        let path = match self.next() {
+            Some(Tok::Brace(p)) | Some(Tok::Str(p)) => p,
+            _ => return Err(self.err_at(line, "WRITE needs the file in braces, e.g. {out.csv}".into())),
+        };
+        let table = if self.is_op(":") {
+            self.pos += 1;
+            Some(self.ident("the table name after ':'")?)
+        } else {
+            None
+        };
+        let (mut vars, mut except) = (Vec::new(), Vec::new());
+        let mut in_except = false;
+        while !self.at_eol() {
+            if self.is_op("*") {
+                self.pos += 1;
+                vars.push("*".to_string());
+            } else if self.is_kw("EXCEPT") {
+                self.pos += 1;
+                in_except = true;
+            } else {
+                let v = self.ident("a variable to write")?;
+                if in_except { except.push(v) } else { vars.push(v) }
+            }
+        }
+        self.skip_newlines();
+        if vars.is_empty() {
+            return Err(self.err_at(line, "WRITE needs the variables, or * for all".into()));
+        }
+        Ok(Stmt::Write { mode, format, path, table, vars, except })
+    }
+
     /// COXPH SURVIVAL_TIME = CLINIC (DOSE) PRISON * STATUS (1) [STRATAVAR=CLINIC] [PVALUE=95%]
     fn coxph(&mut self, line: usize) -> Result<Stmt, ParseError> {
         let time = self.ident("the survival time variable")?;
@@ -574,6 +623,7 @@ impl Parser {
             "REGRESS" => self.model(line, "REGRESS"),
             "KMSURVIVAL" => self.kmsurvival(line),
             "COXPH" => self.coxph(line),
+            "WRITE" => self.write(line),
             "GRAPH" => self.graph(line),
             "LIST" => {
                 let mut vars = Vec::new();

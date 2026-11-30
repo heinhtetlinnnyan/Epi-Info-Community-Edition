@@ -271,6 +271,49 @@ impl Session {
                 let r = crate::complex::cs_means(&cur, var, by.as_deref(), design, 0.95).map_err(|e| fail(e.to_string()))?;
                 self.say(report::cs_means(&r, 0.95));
             }
+            Stmt::Write { mode, format, path, table, vars, except } => {
+                let cur = self.current(line)?;
+                // which columns: *, a list, * EXCEPT a list
+                let mut cols: Vec<String> = if vars.iter().any(|v| v == "*") {
+                    cur.names().iter().map(|s| s.to_string()).collect()
+                } else {
+                    vars.clone()
+                };
+                for v in cols.iter().chain(except.iter()) {
+                    if cur.column(v).is_none() {
+                        return Err(fail(format!("there is no variable called \"{v}\"")));
+                    }
+                }
+                cols.retain(|c| !except.iter().any(|e| e.eq_ignore_ascii_case(c)));
+                let out = Dataset { columns: cols.iter().filter_map(|c| cur.column(c).cloned()).collect() };
+                let mode = match mode.as_deref() {
+                    Some("REPLACE") => epi_data::write::WriteMode::Replace,
+                    Some("APPEND") => epi_data::write::WriteMode::Append,
+                    _ => epi_data::write::WriteMode::New,
+                };
+                let mut file = epi_data::resolve(&self.base_dir, path);
+                let fmt = format.to_ascii_lowercase().replace(' ', "");
+                let written = if fmt == "text" {
+                    if !matches!(file.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref(), Some("csv" | "txt")) {
+                        file.set_extension("csv");
+                    }
+                    epi_data::write::write_csv(&file, &out, mode)
+                } else if fmt.starts_with("epi7") || fmt.starts_with("sqlite") {
+                    let t = table.clone().ok_or_else(|| fail("WRITE to a database needs a table: {file.db}:TableName".into()))?;
+                    if file.extension().is_none() {
+                        file.set_extension("db");
+                    }
+                    epi_data::write::write_sqlite(&file, &t, &out, mode)
+                } else {
+                    return Err(fail(format!("WRITE in format \"{format}\" is not supported yet; use \"Text\" (CSV) or \"Epi7\" (a .db database)")));
+                }
+                .map_err(|e| fail(e.to_string()))?;
+                let target = match table {
+                    Some(t) if fmt != "text" => format!("{}:{t}", file.display()),
+                    _ => file.display().to_string(),
+                };
+                self.say(format!("\n  WRITE: {written} records, {} variables to {target}\n", out.columns.len()));
+            }
             Stmt::Means { var, by, weight } => {
                 let before = self.current(line)?.rows();
                 let cur = weighted(self.current(line)?, weight).map_err(|m| fail(m))?;

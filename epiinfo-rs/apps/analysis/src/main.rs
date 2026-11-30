@@ -37,6 +37,7 @@ const COMMANDS: &[(&str, &[(&str, &str)])] = &[
             ("RECODE", "RECODE AGE TO AGEGROUP\n  LOVALUE - 14 = \"Child\"\n  15 - HIVALUE = \"Adult\"\nEND"),
             ("IF", "IF AGE >= 15 THEN\n  ASSIGN ADULT = (+)\nELSE\n  ASSIGN ADULT = (-)\nEND"),
             ("TYPEOUT", "TYPEOUT \"Note\""),
+            ("WRITE", "WRITE REPLACE \"Text\" {out.csv} *"),
         ],
     ),
     (
