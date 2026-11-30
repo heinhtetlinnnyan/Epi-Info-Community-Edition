@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 mod design;
 mod model;
-use design::{Action, Designer};
+use design::{Action, Ask, Designer};
 use model::{Entry, Position};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,7 +32,31 @@ struct App {
     status: String,
     mode: Mode,
     designer: Designer,
+    /// A permanent removal waiting for Yes.
+    confirm: Option<Confirm>,
+    /// For a project with no forms: the new form's name.
+    first_form: String,
     shot: Option<Screenshot>,
+}
+
+/// What a confirmation removes, for good.
+#[derive(Debug, Clone, PartialEq)]
+enum Confirm {
+    Record,
+    AllDeleted(usize),
+    FieldData(i64, String, usize),
+    Form(String),
+}
+
+impl Confirm {
+    fn text(&self) -> String {
+        match self {
+            Confirm::Record => "Remove this record from the file for good? It cannot be restored.".into(),
+            Confirm::AllDeleted(n) => format!("Remove the {n} record(s) marked deleted from the file for good? They cannot be restored."),
+            Confirm::FieldData(_, name, n) => format!("Remove the field {name} and what was entered in it in {n} record(s)? This cannot be undone."),
+            Confirm::Form(f) => format!("Remove the form {f} ({form}'s pages, fields and all its records)? This cannot be undone.", form = f),
+        }
+    }
 }
 
 struct Screenshot {
@@ -53,6 +77,8 @@ impl App {
             status: "Open a project (.db), make a new one, or try the demo project.".into(),
             mode: Mode::Enter,
             designer: Designer::default(),
+            confirm: None,
+            first_form: "Cases".into(),
             shot: shot.map(|path| Screenshot { path, frames: 0, requested: false, done: Arc::new(AtomicBool::new(false)) }),
         };
         if file.is_some() {
@@ -114,6 +140,66 @@ impl App {
             Ok(false) => "Not saved: fix the fields marked in red.".into(),
             Err(err) => format!("Problem: {err}"),
         };
+    }
+
+    /// The confirmation box for a permanent removal.
+    fn confirm_window(&mut self, ctx: &egui::Context) {
+        let Some(c) = self.confirm.clone() else { return };
+        let (mut yes, mut no) = (false, false);
+        egui::Window::new("Delete for good?")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, -40.0])
+            .show(ctx, |ui| {
+                ui.set_max_width(420.0);
+                ui.label(c.text());
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.button(egui::RichText::new("Delete for good").color(ui.visuals().error_fg_color)).clicked() {
+                        yes = true;
+                    }
+                    if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                        no = true;
+                    }
+                });
+            });
+        if no {
+            self.confirm = None;
+        }
+        if !yes {
+            return;
+        }
+        self.confirm = None;
+        let Some(e) = &mut self.entry else { return };
+        let form_def = e.form.clone();
+        let result = match &c {
+            Confirm::Record => match e.at {
+                Position::Record(i) => {
+                    let g = e.records[i].global_id.clone();
+                    e.project.purge_record(&form_def, &g).map(|_| "Record removed for good".to_string())
+                }
+                Position::New => Ok(String::new()),
+            },
+            Confirm::AllDeleted(_) => e.project.purge_deleted(&form_def).map(|n| format!("{n} deleted record(s) removed for good")),
+            Confirm::FieldData(id, name, _) => e.project.delete_field_and_data(&form_def, *id).map(|_| {
+                self.designer.draft = design::Draft::new_field();
+                format!("Field {name} and its data removed")
+            }),
+            Confirm::Form(_) => e.project.delete_form(&form_def).map(|_| format!("Form {} removed", form_def.name)),
+        };
+        match result {
+            Ok(m) => {
+                self.status = m.clone();
+                self.designer.message = m;
+                if matches!(c, Confirm::Form(_)) {
+                    // open another form of the project, if any
+                    self.open_project(None);
+                } else if let Some(e) = &mut self.entry {
+                    let _ = e.reload();
+                }
+            }
+            Err(err) => self.status = format!("Problem: {err}"),
+        }
     }
 
     fn screenshot_step(&mut self, ctx: &egui::Context) {
@@ -221,6 +307,13 @@ impl App {
             if ui.add_enabled(in_record, egui::Button::new(del_label)).on_hover_text("Deleted records stay in the file and can be restored").clicked() {
                 self.act(if deleted { "Restored" } else { "Marked deleted" }, |e| e.toggle_deleted().map(|_| true));
             }
+            if deleted && ui.button(egui::RichText::new("Delete for good…").color(ui.visuals().error_fg_color)).clicked() {
+                self.confirm = Some(Confirm::Record);
+            }
+            let marked = self.entry.as_ref().map_or(0, |e| e.records.iter().filter(|r| r.deleted).count());
+            if marked > 0 && ui.small_button(format!("Remove all deleted ({marked})…")).clicked() {
+                self.confirm = Some(Confirm::AllDeleted(marked));
+            }
             if changed {
                 ui.label(egui::RichText::new("● not saved").small().color(ui.visuals().warn_fg_color));
             }
@@ -261,6 +354,29 @@ impl App {
     fn welcome(&mut self, ui: &mut egui::Ui) {
         ui.add_space(30.0);
         ui.label(egui::RichText::new("No form open").heading());
+        // an open project without forms: make one here
+        let p = self.resolved();
+        if !self.path.trim().is_empty() && self.forms.is_empty() && p.exists() {
+            if let Ok(mut pr) = Project::open(&p) {
+                if pr.form_names().map(|f| f.is_empty()).unwrap_or(false) {
+                    ui.label(format!("{} has no forms. Make one:", p.display()));
+                    ui.horizontal(|ui| {
+                        ui.add(egui::TextEdit::singleline(&mut self.first_form).desired_width(160.0));
+                        if ui.button("New form").clicked() {
+                            match pr.add_form(self.first_form.trim()) {
+                                Ok(f) => {
+                                    let name = f.name.clone();
+                                    self.open_project(Some(&name));
+                                    self.mode = Mode::Design;
+                                }
+                                Err(e) => self.status = e.to_string(),
+                            }
+                        }
+                    });
+                    ui.add_space(16.0);
+                }
+            }
+        }
         ui.label("Type a project file at the top and press Open, press Demo project to try one, or start a new project:");
         ui.add_space(12.0);
         match design::new_project_panel(ui, &mut self.designer) {
@@ -499,6 +615,13 @@ impl eframe::App for App {
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.label(egui::RichText::new(&self.status).weak());
         });
+        if let Some(a) = self.designer.ask.take() {
+            self.confirm = Some(match a {
+                Ask::DeleteFieldData(id, name, n) => Confirm::FieldData(id, name, n),
+                Ask::DeleteForm(f) => Confirm::Form(f),
+            });
+        }
+        self.confirm_window(&ctx);
         egui::CentralPanel::default().show(ui, |ui| {
             if self.entry.is_none() {
                 self.welcome(ui);

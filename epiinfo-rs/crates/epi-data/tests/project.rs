@@ -187,3 +187,33 @@ fn design_changes() {
     // Analysis still reads it
     assert_eq!(epi_data::open(&path, Some("Cases")).unwrap().rows(), 1);
 }
+
+/// Permanent removal: records (one, or all marked deleted), a field with its
+/// data, a whole form.
+#[test]
+fn permanent_removal() {
+    let path = tmp("purge.db");
+    let (mut p, f) = outbreak(&path);
+    let a = p.save(&f, None, &[v("Age", FieldValue::Number(30.0)), v("Name", FieldValue::Text("dummy".into()))]).unwrap();
+    let b = p.save(&f, None, &[v("Age", FieldValue::Number(40.0))]).unwrap();
+    let c = p.save(&f, None, &[v("Age", FieldValue::Number(50.0))]).unwrap();
+    p.purge_record(&f, &a).unwrap();
+    assert_eq!(p.records(&f).unwrap().len(), 2);
+    p.set_deleted(&f, &b, true).unwrap();
+    assert_eq!(p.purge_deleted(&f).unwrap(), 1);
+    let left: Vec<String> = p.records(&f).unwrap().into_iter().map(|r| r.global_id).collect();
+    assert_eq!(left, [c.clone()]);
+    // a field with data: refused normally, removed with its data on request
+    let age = f.field("Age").unwrap().field_id;
+    assert_eq!(p.values_in(&f, age).unwrap(), 1);
+    assert!(p.delete_field(&f, age).is_err());
+    p.delete_field_and_data(&f, age).unwrap();
+    let f = p.form("Cases").unwrap();
+    assert!(f.field("Age").is_none());
+    assert_eq!(epi_data::open(&path, Some("Cases")).unwrap().rows(), 1);
+    // the whole form
+    p.delete_form(&f).unwrap();
+    assert!(p.form_names().unwrap().is_empty());
+    let g = p.add_form("Cases").unwrap(); // the name is free again
+    assert_eq!(g.fields.len(), 0);
+}

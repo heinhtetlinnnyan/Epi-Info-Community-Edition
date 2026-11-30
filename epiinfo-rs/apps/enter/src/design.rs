@@ -119,6 +119,16 @@ pub struct Designer {
     pub existing: Option<String>,
     /// What the preview holds (not saved anywhere).
     pub preview: Vec<String>,
+    /// A permanent removal to confirm (the app asks).
+    pub ask: Option<Ask>,
+}
+
+/// Removals that cannot be undone; the app confirms them first.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Ask {
+    /// field id, its name, records with a value
+    DeleteFieldData(i64, String, usize),
+    DeleteForm(String),
 }
 
 /// The first project name not taken yet: survey.db, survey2.db, ...
@@ -143,6 +153,7 @@ impl Default for Designer {
             create_error: None,
             existing: None,
             preview: Vec::new(),
+            ask: None,
         }
     }
 }
@@ -341,14 +352,20 @@ pub fn editor(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer) {
                 let _ = e.reload();
             }
             if ui.button("Delete field").clicked() {
-                d.message = match e.project.delete_field(&form, id) {
-                    Ok(()) => {
-                        d.draft = Draft::new_field();
-                        "Field deleted".into()
-                    }
-                    Err(err) => err.to_string(),
-                };
-                let _ = e.reload();
+                let used = e.project.values_in(&form, id).unwrap_or(0);
+                if used > 0 {
+                    // it holds data: ask before removing it with its data
+                    d.ask = Some(Ask::DeleteFieldData(id, d.draft.name.clone(), used));
+                } else {
+                    d.message = match e.project.delete_field(&form, id) {
+                        Ok(()) => {
+                            d.draft = Draft::new_field();
+                            "Field deleted".into()
+                        }
+                        Err(err) => err.to_string(),
+                    };
+                    let _ = e.reload();
+                }
             }
             if ui.button("New field").clicked() {
                 d.draft = Draft::new_field();
@@ -361,6 +378,13 @@ pub fn editor(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer) {
     }
     ui.add_space(16.0);
     ui.separator();
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new(format!("Form {}", form.name)).strong());
+        if ui.small_button("Delete this form…").clicked() {
+            d.ask = Some(Ask::DeleteForm(form.name.clone()));
+        }
+    });
+    ui.add_space(8.0);
     ui.label(egui::RichText::new("Another form in this project").strong());
     ui.horizontal(|ui| {
         ui.add(egui::TextEdit::singleline(&mut d.new_form).hint_text("e.g. Contacts").desired_width(160.0));

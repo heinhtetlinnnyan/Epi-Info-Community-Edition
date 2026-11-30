@@ -810,4 +810,72 @@ impl Project {
         Ok(())
     }
 
+
+    /// Remove a record for good (all its pages). Cannot be undone.
+    pub fn purge_record(&mut self, form: &Form, global_id: &str) -> Result<(), DataError> {
+        let tx = self.conn.transaction().map_err(sql)?;
+        for p in &form.pages {
+            tx.execute(&format!("DELETE FROM {} WHERE GlobalRecordId = ?1", q(&form.page_table(p.page_id))), [global_id]).map_err(sql)?;
+        }
+        let n = tx.execute(&format!("DELETE FROM {} WHERE GlobalRecordId = ?1", q(&form.name)), [global_id]).map_err(sql)?;
+        if n == 0 {
+            return Err(DataError::Format(format!("no record {global_id} in {}", form.name)));
+        }
+        tx.commit().map_err(sql)?;
+        Ok(())
+    }
+
+    /// Remove every record marked deleted, for good. Returns how many.
+    pub fn purge_deleted(&mut self, form: &Form) -> Result<usize, DataError> {
+        let gone: Vec<String> = self.records(form)?.into_iter().filter(|r| r.deleted).map(|r| r.global_id).collect();
+        for g in &gone {
+            self.purge_record(form, g)?;
+        }
+        Ok(gone.len())
+    }
+
+    /// How many records have a value in a field.
+    pub fn values_in(&self, form: &Form, field_id: i64) -> Result<usize, DataError> {
+        let f = form.fields.iter().find(|f| f.field_id == field_id).ok_or_else(|| DataError::Format(format!("no field {field_id}")))?;
+        if !f.def.kind.has_data() {
+            return Ok(0);
+        }
+        let n: i64 = self
+            .conn
+            .query_row(&format!("SELECT COUNT(*) FROM {} WHERE {} IS NOT NULL", q(&form.page_table(f.page_id)), q(&f.def.name)), [], |r| r.get(0))
+            .map_err(sql)?;
+        Ok(n as usize)
+    }
+
+    /// Remove a field together with whatever was entered in it. Cannot be
+    /// undone (ask first).
+    pub fn delete_field_and_data(&mut self, form: &Form, field_id: i64) -> Result<(), DataError> {
+        let f = form.fields.iter().find(|f| f.field_id == field_id).ok_or_else(|| DataError::Format(format!("no field {field_id}")))?.clone();
+        if f.def.kind.has_data() {
+            self.conn
+                .execute(&format!("UPDATE {} SET {} = NULL", q(&form.page_table(f.page_id)), q(&f.def.name)), [])
+                .map_err(sql)?;
+        }
+        self.delete_field(form, field_id)
+    }
+
+    /// Remove a form: its fields, pages, records and data tables. Cannot be
+    /// undone (ask first).
+    pub fn delete_form(&mut self, form: &Form) -> Result<(), DataError> {
+        let tx = self.conn.transaction().map_err(sql)?;
+        for f in &form.fields {
+            let code = format!("code{}{}", form.name, f.def.name).to_lowercase();
+            tx.execute_batch(&format!("DROP TABLE IF EXISTS {};", q(&code))).map_err(sql)?;
+        }
+        for p in &form.pages {
+            tx.execute_batch(&format!("DROP TABLE IF EXISTS {};", q(&form.page_table(p.page_id)))).map_err(sql)?;
+        }
+        tx.execute_batch(&format!("DROP TABLE IF EXISTS {};", q(&form.name))).map_err(sql)?;
+        tx.execute("DELETE FROM metaFields WHERE ViewId = ?1", [form.view_id]).map_err(sql)?;
+        tx.execute("DELETE FROM metaPages WHERE ViewId = ?1", [form.view_id]).map_err(sql)?;
+        tx.execute("DELETE FROM metaViews WHERE ViewId = ?1", [form.view_id]).map_err(sql)?;
+        tx.commit().map_err(sql)?;
+        Ok(())
+    }
+
 }
