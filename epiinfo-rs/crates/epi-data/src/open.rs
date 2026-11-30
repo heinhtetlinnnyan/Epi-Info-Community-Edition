@@ -16,6 +16,12 @@ pub fn open(path: &Path, what: Option<&str>) -> Result<Dataset, DataError> {
 /// [`open`], choosing which records of an Epi Info form to take (deleted,
 /// undeleted or both); other files have no deleted records.
 pub fn open_scoped(path: &Path, what: Option<&str>, scope: crate::sqlite::Scope) -> Result<Dataset, DataError> {
+    // an Epi Info project on a PostgreSQL server
+    if crate::db::is_url(&path.to_string_lossy()) {
+        let forms = sqlite::list_forms(path)?;
+        let tables = sqlite::list_tables(path)?;
+        return pick(what, &forms, &tables, |f| sqlite::read_form_scoped(path, f, scope), |t| sqlite::read_table(path, t));
+    }
     if !path.exists() {
         return Err(DataError::Format(format!("there is no file at \"{}\"", path.display())));
     }
@@ -74,6 +80,10 @@ fn pick(
 /// `\` separators turned round, and a relative name taken from `base`.
 pub fn resolve(base: &Path, written: &str) -> std::path::PathBuf {
     let mut s = written.trim().trim_matches(|c| c == '"' || c == '\'').trim().to_string();
+    // a database address stays as written
+    if crate::db::is_url(&s) {
+        return std::path::PathBuf::from(s);
+    }
     if let Some(rest) = s.strip_prefix("file://") {
         s = rest.to_string();
     }
@@ -90,6 +100,12 @@ pub fn resolve(base: &Path, written: &str) -> std::path::PathBuf {
 /// What a file offers to READ: its Epi Info forms, then raw tables (projects),
 /// or its sheets (spreadsheets); empty for a CSV (nothing to choose).
 pub fn parts(path: &Path) -> Result<Vec<String>, DataError> {
+    if crate::db::is_url(&path.to_string_lossy()) {
+        let mut v = sqlite::list_forms(path)?;
+        let more: Vec<String> = sqlite::list_tables(path)?.into_iter().filter(|t| !v.iter().any(|f| f.eq_ignore_ascii_case(t))).collect();
+        v.extend(more);
+        return Ok(v);
+    }
     if !path.exists() {
         return Err(DataError::Format(format!("there is no file at \"{}\"", path.display())));
     }

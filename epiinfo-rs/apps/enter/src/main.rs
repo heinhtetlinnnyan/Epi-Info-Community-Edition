@@ -36,6 +36,13 @@ struct App {
     confirm: Option<Confirm>,
     /// For a project with no forms: the new form's name.
     first_form: String,
+    /// A shared project on a PostgreSQL server: the connect form.
+    server: Server,
+    /// The password for the server project open now (kept only in memory,
+    /// never shown or saved).
+    secret: Option<String>,
+    /// A project open without forms (offered "New form").
+    pending: Option<Project>,
     /// Import: the old project (.mdb) and its problem, if any.
     import_from: String,
     import_error: Option<String>,
@@ -45,6 +52,61 @@ struct App {
     /// Related forms opened from parent records, outermost first: where to
     /// come back to (form, its parent filter, record, button text).
     trail: Vec<Back>,
+}
+
+/// Where a shared project lives.
+#[derive(Default)]
+struct Server {
+    host: String,
+    port: String,
+    database: String,
+    user: String,
+    password: String,
+    error: Option<String>,
+}
+
+impl Server {
+    /// The address without the password (shown, kept in the path box).
+    fn url(&self) -> String {
+        let host = self.host.trim();
+        let port = self.port.trim();
+        let user = self.user.trim();
+        let at = if user.is_empty() { String::new() } else { format!("{user}@") };
+        let hp = match (host.is_empty(), port.is_empty()) {
+            (true, _) => String::new(),
+            (false, true) => host.to_string(),
+            (false, false) => format!("{host}:{port}"),
+        };
+        format!("postgresql://{at}{hp}/{}", self.database.trim())
+    }
+}
+
+/// An address without its password (to show).
+fn redact(url: &str) -> String {
+    let Some(i) = url.find("://") else { return url.to_string() };
+    let (scheme, rest) = url.split_at(i + 3);
+    let end = rest.find('/').unwrap_or(rest.len());
+    let (auth, path) = rest.split_at(end);
+    match auth.split_once('@') {
+        Some((user, host)) => format!("{scheme}{}@{host}{path}", user.split(':').next().unwrap_or(user)),
+        None => url.to_string(),
+    }
+}
+
+/// An address with the password put in (percent-encoded).
+fn with_password(url: &str, password: &str) -> String {
+    let Some(i) = url.find("://") else { return url.to_string() };
+    let (scheme, rest) = url.split_at(i + 3);
+    let end = rest.find('/').unwrap_or(rest.len());
+    let (auth, path) = rest.split_at(end);
+    let enc: String = password.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+    match auth.split_once('@') {
+        Some((user, host)) => format!("{scheme}{}:{enc}@{host}{path}", user.split(':').next().unwrap_or(user)),
+        None => {
+            let user = std::env::var("USER").or_else(|_| std::env::var("USERNAME")).unwrap_or_default();
+            format!("{scheme}{user}:{enc}@{auth}{path}")
+        }
+    }
 }
 
 struct Back {
@@ -94,6 +156,9 @@ impl App {
             designer: Designer::default(),
             confirm: None,
             first_form: "Cases".into(),
+            server: Server { host: "localhost".into(), port: "5432".into(), ..Default::default() },
+            secret: None,
+            pending: None,
             import_from: String::new(),
             import_error: None,
             shot: shot.map(|path| Screenshot { path, frames: 0, requested: false, done: Arc::new(AtomicBool::new(false)) }),
@@ -107,12 +172,20 @@ impl App {
     }
 
     fn resolved(&self) -> PathBuf {
-        epi_data::resolve(&std::env::current_dir().unwrap_or_default(), &self.path)
+        let p = epi_data::resolve(&std::env::current_dir().unwrap_or_default(), &self.path);
+        match &self.secret {
+            Some(pw) if epi_data::db::is_url(&self.path) && !pw.is_empty() => PathBuf::from(with_password(&self.path, pw)),
+            _ => p,
+        }
     }
 
     fn open_project(&mut self, form: Option<&str>) {
         self.save_current();
         self.trail.clear();
+        self.pending = None;
+        if !epi_data::db::is_url(&self.path) {
+            self.secret = None;
+        }
         match Project::open(&self.resolved()) {
             Ok(p) => {
                 self.forms = p.form_names().unwrap_or_default();
@@ -121,7 +194,8 @@ impl App {
                     Some(f) => self.open_form_in(p, &f),
                     None => {
                         self.entry = None;
-                        self.status = "This project has no forms yet (make them in the Form Designer).".into();
+                        self.pending = Some(p);
+                        self.status = "This project has no forms yet: make one below.".into();
                     }
                 }
             }
@@ -449,11 +523,10 @@ impl App {
         ui.add_space(30.0);
         ui.label(egui::RichText::new("No form open").heading());
         // an open project without forms: make one here
-        let p = self.resolved();
-        if !self.path.trim().is_empty() && self.forms.is_empty() && p.exists() {
-            if let Ok(mut pr) = Project::open(&p) {
-                if pr.form_names().map(|f| f.is_empty()).unwrap_or(false) {
-                    ui.label(format!("{} has no forms. Make one:", p.display()));
+        if self.forms.is_empty() && self.pending.is_some() {
+            if let Some(mut pr) = self.pending.take() {
+                {
+                    ui.label(format!("{} has no forms. Make one:", self.path.trim()));
                     ui.horizontal(|ui| {
                         ui.add(egui::TextEdit::singleline(&mut self.first_form).desired_width(160.0));
                         if ui.button("New form").clicked() {
@@ -468,6 +541,9 @@ impl App {
                         }
                     });
                     ui.add_space(16.0);
+                }
+                if self.pending.is_none() && self.entry.is_none() && self.forms.is_empty() {
+                    self.pending = Some(pr);
                 }
             }
         }
@@ -501,6 +577,61 @@ impl App {
             }
             Action::None => {}
         }
+        ui.add_space(18.0);
+        self.server_panel(ui);
+    }
+
+    /// A shared project on a PostgreSQL server: several people enter into
+    /// it at once, each on their own computer.
+    fn server_panel(&mut self, ui: &mut egui::Ui) {
+        ui.label(egui::RichText::new("Shared project on a server (PostgreSQL)").strong());
+        ui.label(egui::RichText::new("for several people entering at once; the database is made by whoever runs the server").small().weak());
+        let sv = &mut self.server;
+        egui::Grid::new("server").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+            ui.label("Server");
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(&mut sv.host).hint_text("localhost or 10.0.0.5").desired_width(200.0));
+                ui.label("port");
+                ui.add(egui::TextEdit::singleline(&mut sv.port).desired_width(60.0));
+            });
+            ui.end_row();
+            ui.label("Database");
+            ui.add(egui::TextEdit::singleline(&mut sv.database).hint_text("e.g. survey").desired_width(200.0));
+            ui.end_row();
+            ui.label("User");
+            ui.add(egui::TextEdit::singleline(&mut sv.user).hint_text("your server user name").desired_width(200.0));
+            ui.end_row();
+            ui.label("Password");
+            ui.add(egui::TextEdit::singleline(&mut sv.password).password(true).hint_text("if the server asks for one").desired_width(200.0));
+            ui.end_row();
+        });
+        let ready = !self.server.database.trim().is_empty();
+        let (mut open, mut make) = (false, false);
+        ui.horizontal(|ui| {
+            open = ui.add_enabled(ready, egui::Button::new("Open project")).clicked();
+            make = ui.add_enabled(ready, egui::Button::new("Make a new project there")).on_hover_text(format!("first form: {}", self.first_form)).clicked();
+        });
+        if let Some(e) = &self.server.error {
+            ui.label(egui::RichText::new(e).color(ui.visuals().error_fg_color));
+        }
+        if open || make {
+            self.path = self.server.url();
+            self.secret = (!self.server.password.is_empty()).then(|| self.server.password.clone());
+            self.server.error = None;
+            if make {
+                let form = self.first_form.clone();
+                let full = self.resolved().display().to_string();
+                self.create_project(&full, &form);
+                if let Some(e) = self.designer.create_error.take() {
+                    self.server.error = Some(e);
+                }
+            } else {
+                self.open_project(None);
+                if self.entry.is_none() && self.pending.is_none() {
+                    self.server.error = Some(self.status.clone());
+                }
+            }
+        }
     }
 
     /// Import the .mdb named in the box into ~/Documents/EpiInfo/<name>.db
@@ -526,10 +657,13 @@ impl App {
     }
 
     fn create_project(&mut self, path: &str, form: &str) {
+        let url = epi_data::db::is_url(path);
         let mut p = epi_data::resolve(&std::env::current_dir().unwrap_or_default(), path);
-        if p.extension().is_none() {
+        if p.extension().is_none() && !url {
             p.set_extension("db");
         }
+        // what is shown: never the password
+        let shown = if url { redact(path) } else { p.display().to_string() };
         let form = form.trim();
         self.designer.create_error = None;
         self.designer.existing = None;
@@ -538,22 +672,28 @@ impl App {
             self.designer.create_error = Some(format!("Form name: {e}"));
             return;
         }
-        if p.exists() {
+        if !url && p.exists() {
             self.designer.create_error = Some(format!("{} already exists.", p.display()));
             self.designer.existing = Some(p.display().to_string());
             return;
         }
-        let name = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Project".into());
+        let name = if url {
+            path.rsplit('/').next().and_then(|d| d.split('?').next()).filter(|d| !d.is_empty()).unwrap_or("Project").to_string()
+        } else {
+            p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Project".into())
+        };
         let made = Project::create(&p, &name).and_then(|mut pr| pr.add_form(form).map(|_| pr));
         match made {
             Ok(_) => {
-                self.path = p.display().to_string();
+                self.path = if url { shown.clone() } else { p.display().to_string() };
                 self.open_project(Some(form));
                 self.mode = Mode::Design;
-                self.designer = Designer { message: format!("Project made: {}. Add fields to {form}.", p.display()), ..Designer::default() };
+                self.designer = Designer { message: format!("Project made: {shown}. Add fields to {form}.", ), ..Designer::default() };
             }
             Err(e) => {
-                let _ = std::fs::remove_file(&p);
+                if !url {
+                    let _ = std::fs::remove_file(&p);
+                }
                 self.designer.create_error = Some(format!("Could not make the project: {e}"));
             }
         }
@@ -1023,4 +1163,47 @@ mod tests {
 
         }
     }
+
+    #[test]
+    fn server_addresses() {
+        let sv = Server { host: "10.0.0.5".into(), port: "5432".into(), database: "survey".into(), user: "mya".into(), ..Default::default() };
+        assert_eq!(sv.url(), "postgresql://mya@10.0.0.5:5432/survey");
+        assert_eq!(Server { database: "survey".into(), ..Default::default() }.url(), "postgresql:///survey");
+        let full = with_password(&sv.url(), "p@ss word");
+        assert_eq!(full, "postgresql://mya:p%40ss%20word@10.0.0.5:5432/survey");
+        assert_eq!(redact(&full), sv.url());
+        assert_eq!(redact("survey.db"), "survey.db");
+    }
+
+    /// Enter on a PostgreSQL server (runs when EPI_PG names one, e.g.
+    /// postgresql:///): make a project there, enter, reopen.
+    #[test]
+    fn project_on_a_server() {
+        let Ok(server) = std::env::var("EPI_PG") else { return };
+        let admin = epi_data::db::Db::postgres(&format!("{server}postgres")).unwrap();
+        admin.batch("DROP DATABASE IF EXISTS epitest_enter WITH (FORCE)").unwrap();
+        admin.batch("CREATE DATABASE epitest_enter").unwrap();
+        let mut app = App::new(None, None, None);
+        app.server = Server { database: "epitest_enter".into(), ..Default::default() };
+        app.path = app.server.url();
+        let full = app.resolved().display().to_string();
+        app.create_project(&full, "Cases");
+        assert!(app.designer.create_error.is_none(), "{:?}", app.designer.create_error);
+        assert!(app.entry.is_some() && app.mode == Mode::Design);
+        let e = app.entry.as_mut().unwrap();
+        let page = e.form.pages[0].page_id;
+        e.project.add_field("Cases", page, &epi_data::project::FieldDef::new("Name", "Name", FieldType::Text)).unwrap();
+        e.reload().unwrap();
+        e.buf[0] = "Ma Hla".into();
+        assert!(e.save().unwrap());
+        // someone else opens the same project
+        let other = Project::open(std::path::Path::new(&format!("{server}epitest_enter"))).unwrap();
+        let f = other.form("Cases").unwrap();
+        assert_eq!(other.records(&f).unwrap().len(), 1);
+        // making it again is refused: it is there already
+        let mut again = App::new(None, None, None);
+        again.create_project(&format!("{server}epitest_enter"), "Cases");
+        assert!(again.designer.create_error.unwrap().contains("already holds"));
+    }
+
 }

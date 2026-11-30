@@ -6,6 +6,7 @@
 //! as "(.)").
 
 pub mod csv_reader;
+pub mod db;
 pub mod date;
 pub mod excel;
 pub mod mdb;

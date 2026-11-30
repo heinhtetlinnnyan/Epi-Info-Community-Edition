@@ -1,4 +1,6 @@
-//! Read SQLite databases: any table, or an Epi Info 7 form.
+//! Read SQLite databases (and Epi Info projects on PostgreSQL, through the
+//! same code: a `postgresql://` address in place of the file): any table,
+//! or an Epi Info 7 form.
 //!
 //! An Epi Info 7 form ("view") is stored as a base data table T (UniqueKey,
 //! RECSTATUS, GlobalRecordId, save stamps) plus one table per page, `T<PageId>`,
@@ -10,18 +12,15 @@
 
 use crate::csv_reader::infer;
 use crate::{Column, ColumnData, DataError, Dataset, Date, DateTime, Kind, ValueLabels};
-use rusqlite::types::Value;
-use rusqlite::{Connection, OpenFlags};
+use crate::db::{Db, Val as Value};
+use crate::vals;
 use std::collections::HashMap;
 use std::path::Path;
 
-fn sql(e: rusqlite::Error) -> DataError {
-    DataError::Sql(e.to_string())
-}
-
-fn open(path: &Path) -> Result<Connection, DataError> {
-    Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)
-        .map_err(sql)
+/// A file (read only) or a postgresql:// address.
+fn open(path: &Path) -> Result<Db, DataError> {
+    let loc = path.to_string_lossy();
+    if crate::db::is_url(&loc) { Db::postgres(&loc) } else { Db::sqlite_read(path) }
 }
 
 /// Quote an identifier for SQLite.
@@ -31,40 +30,27 @@ fn ident(name: &str) -> String {
 
 /// The tables in the database, in name order.
 pub fn list_tables(path: &Path) -> Result<Vec<String>, DataError> {
-    let conn = open(path)?;
-    let mut st = conn
-        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
-        .map_err(sql)?;
-    let names = st.query_map([], |r| r.get::<_, String>(0)).map_err(sql)?.collect::<Result<_, _>>().map_err(sql)?;
-    Ok(names)
+    open(path)?.tables()
 }
 
 /// The Epi Info forms in the database (from `metaViews`), or none if it is
 /// not an Epi Info project.
 pub fn list_forms(path: &Path) -> Result<Vec<String>, DataError> {
     let conn = open(path)?;
-    if !has_table(&conn, "metaViews")? {
+    if !conn.has_table("metaViews")? {
         return Ok(Vec::new());
     }
-    let mut st = conn.prepare("SELECT Name FROM metaViews ORDER BY ViewId").map_err(sql)?;
-    let names = st.query_map([], |r| r.get::<_, String>(0)).map_err(sql)?.collect::<Result<_, _>>().map_err(sql)?;
-    Ok(names)
+    Ok(conn.rows("SELECT Name FROM metaViews ORDER BY ViewId", &[])?.into_iter().filter_map(|r| r[0].text()).collect())
 }
 
-fn has_table(conn: &Connection, name: &str) -> Result<bool, DataError> {
-    conn.query_row(
-        "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?1 COLLATE NOCASE",
-        [name],
-        |r| r.get::<_, i64>(0),
-    )
-    .map(|n| n > 0)
-    .map_err(sql)
+fn has_table(conn: &Db, name: &str) -> Result<bool, DataError> {
+    conn.has_table(name)
 }
 
 fn as_text(v: Value) -> Option<String> {
     match v {
         Value::Null => None,
-        Value::Integer(i) => Some(i.to_string()),
+        Value::Int(i) => Some(i.to_string()),
         Value::Real(x) => Some(x.to_string()),
         Value::Text(s) if s.trim().is_empty() => None,
         Value::Text(s) => Some(s),
@@ -76,13 +62,12 @@ fn as_text(v: Value) -> Option<String> {
 /// for CSV files.
 pub fn read_table(path: &Path, table: &str) -> Result<Dataset, DataError> {
     let conn = open(path)?;
-    let mut st = conn.prepare(&format!("SELECT * FROM {}", ident(table))).map_err(sql)?;
-    let names: Vec<String> = st.column_names().iter().map(|s| s.to_string()).collect();
+    let actual = conn.table(table)?.unwrap_or_else(|| table.to_string());
+    let (names, rows) = conn.table_rows(&format!("SELECT * FROM {}", ident(&actual)))?;
     let mut raw: Vec<Vec<Option<String>>> = vec![Vec::new(); names.len()];
-    let mut rows = st.query([]).map_err(sql)?;
-    while let Some(row) = rows.next().map_err(sql)? {
-        for (i, col) in raw.iter_mut().enumerate() {
-            col.push(as_text(row.get::<_, Value>(i).map_err(sql)?));
+    for row in rows {
+        for (col, v) in raw.iter_mut().zip(row) {
+            col.push(as_text(v));
         }
     }
     Ok(Dataset {
@@ -137,32 +122,28 @@ pub enum Scope {
 pub fn read_form_scoped(path: &Path, form: &str, scope: Scope) -> Result<Dataset, DataError> {
     let conn = open(path)?;
     let view_id: i64 = conn
-        .query_row("SELECT ViewId FROM metaViews WHERE Name = ?1 COLLATE NOCASE", [form], |r| r.get(0))
-        .map_err(|_| DataError::Format(format!("no form called \"{form}\" in this project")))?;
+        .value("SELECT ViewId FROM metaViews WHERE lower(Name) = lower(?1)", &vals![form])?
+        .int()
+        .ok_or_else(|| DataError::Format(format!("no form called \"{form}\" in this project")))?;
 
     // Older or hand-made projects may lack some metaFields columns: use NULL.
-    let optional = |c: &str| -> Result<String, DataError> {
-        let has = conn
-            .prepare("SELECT 1 FROM pragma_table_info('metaFields') WHERE name = ?1 COLLATE NOCASE")
-            .and_then(|mut s| s.exists([c]))
-            .map_err(sql)?;
-        Ok(if has { format!("f.{c}") } else { "NULL".into() })
-    };
+    let meta_cols = conn.columns("metaFields")?;
+    let optional = |c: &str| -> Result<String, DataError> { Ok(if meta_cols.iter().any(|x| x.eq_ignore_ascii_case(c)) { format!("f.{c}") } else { "NULL".into() }) };
     let (dtn, src, txt, list) =
         (optional("DataTableName")?, optional("SourceTableName")?, optional("TextColumnName")?, optional("List")?);
-    let mut st = conn
-        .prepare(&format!(
-            "SELECT f.Name, f.FieldTypeId, f.PageId, {dtn}, {src}, {txt}, {list} FROM metaFields f
+    type Row = (String, i64, i64, Option<String>, Option<String>, Option<String>, Option<String>);
+    let rows: Vec<Row> = conn
+        .rows(
+            &format!(
+                "SELECT f.Name, f.FieldTypeId, f.PageId, {dtn}, {src}, {txt}, {list} FROM metaFields f
              LEFT JOIN metaPages p ON p.PageId = f.PageId
              WHERE f.ViewId = ?1 AND f.PageId IS NOT NULL
              ORDER BY p.Position, f.TabIndex, f.FieldId"
-        ))
-        .map_err(sql)?;
-    type Row = (String, i64, i64, Option<String>, Option<String>, Option<String>, Option<String>);
-    let rows: Vec<Row> = st
-        .query_map([view_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))
-        .map_err(sql)?
-        .filter_map(Result::ok)
+            ),
+            &vals![view_id],
+        )?
+        .into_iter()
+        .map(|r| (r[0].text().unwrap_or_default(), r[1].int().unwrap_or(0), r[2].int().unwrap_or(0), r[3].text(), r[4].text(), r[5].text(), r[6].text()))
         .collect();
     // The data table: the fields' DataTableName (the form's name if unset).
     let base = rows
@@ -182,35 +163,29 @@ pub fn read_form_scoped(path: &Path, form: &str, scope: Scope) -> Result<Dataset
 
     // Forms in a parent-child link show their keys (so RELATE can join
     // them): a parent its GlobalRecordId, a child its FKEY.
-    let is_parent: bool = conn
-        .query_row("SELECT COUNT(*) FROM metaFields WHERE ViewId = ?1 AND FieldTypeId = 20", [view_id], |r| r.get::<_, i64>(0))
-        .unwrap_or(0)
-        > 0;
-    let is_child: bool = conn
-        .query_row("SELECT COUNT(*) FROM metaFields WHERE FieldTypeId = 20 AND RelatedViewId = ?1", [view_id], |r| r.get::<_, i64>(0))
-        .unwrap_or(0)
-        > 0;
+    let count = |q: &str| conn.value(q, &vals![view_id]).ok().and_then(|v| v.int()).unwrap_or(0);
+    let is_parent = count("SELECT COUNT(*) FROM metaFields WHERE ViewId = ?1 AND FieldTypeId = 20") > 0;
+    let is_child = count("SELECT COUNT(*) FROM metaFields WHERE FieldTypeId = 20 AND RelatedViewId = ?1") > 0;
     // Active records, in entry order. A form nobody has entered data into
     // yet has no data table: its columns come back with no rows.
     let records: Vec<(i64, String, Option<String>)> = if has_table(&conn, &base)? {
         let fkey = if is_child { "FKEY" } else { "NULL" };
-        let mut st = conn
-            .prepare(&format!(
+        let base_t = conn.table(&base)?.unwrap_or_else(|| base.clone());
+        conn.rows(
+            &format!(
                 "SELECT UniqueKey, GlobalRecordId, {fkey} FROM {} WHERE {} ORDER BY UniqueKey",
-                ident(&base),
+                ident(&base_t),
                 match scope {
                     Scope::Undeleted => "RECSTATUS <> 0 OR RECSTATUS IS NULL",
                     Scope::Deleted => "RECSTATUS = 0",
-                    Scope::Both => "1",
+                    Scope::Both => "1 = 1",
                 }
-            ))
-            .map_err(sql)?;
-        let r = st
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-            .map_err(sql)?
-            .collect::<Result<_, _>>()
-            .map_err(sql)?;
-        r
+            ),
+            &[],
+        )?
+        .into_iter()
+        .map(|r| (r[0].int().unwrap_or(0), r[1].text().unwrap_or_default(), r[2].text()))
+        .collect()
     } else {
         Vec::new()
     };
@@ -224,20 +199,16 @@ pub fn read_form_scoped(path: &Path, form: &str, scope: Scope) -> Result<Dataset
     }
     let mut values: HashMap<String, Vec<Value>> = HashMap::new();
     for (table, fs) in by_table {
-        if !has_table(&conn, table)? {
-            continue;
-        }
-        let cols: Vec<String> = fs.iter().map(|f| ident(&f.name)).collect();
-        let mut st = conn
-            .prepare(&format!("SELECT GlobalRecordId, {} FROM {}", cols.join(", "), ident(table)))
-            .map_err(sql)?;
+        let Some(actual) = conn.table(table)? else { continue };
+        // the columns as stored (names match ignoring case)
+        let stored = conn.columns(&actual)?;
+        let cols: Vec<String> = fs.iter().map(|f| ident(stored.iter().find(|c| c.eq_ignore_ascii_case(&f.name)).unwrap_or(&f.name))).collect();
         let mut out: Vec<Vec<Value>> = vec![vec![Value::Null; n]; fs.len()];
-        let mut rows = st.query([]).map_err(sql)?;
-        while let Some(row) = rows.next().map_err(sql)? {
-            let gid: String = row.get(0).map_err(sql)?;
+        for row in conn.rows(&format!("SELECT GlobalRecordId, {} FROM {}", cols.join(", "), ident(&actual)), &[])? {
+            let gid = row[0].text().unwrap_or_default();
             if let Some(&i) = row_of.get(gid.as_str()) {
                 for (k, col) in out.iter_mut().enumerate() {
-                    col[i] = row.get(k + 1).map_err(sql)?;
+                    col[i] = row[k + 1].clone();
                 }
             }
         }
@@ -270,17 +241,13 @@ pub fn read_form_scoped(path: &Path, form: &str, scope: Scope) -> Result<Dataset
 /// Labels of a comment-legal field: its code table holds entries such as
 /// "1- Male"; records store the code before the hyphen ("1").
 fn comment_legal_labels(
-    conn: &Connection,
+    conn: &Db,
     table: Option<&str>,
     column: Option<&str>,
 ) -> Result<Option<ValueLabels>, DataError> {
     let (Some(table), Some(column)) = (table, column) else { return Ok(None) };
-    if !has_table(conn, table)? {
-        return Ok(None);
-    }
-    let mut st = conn.prepare(&format!("SELECT {} FROM {}", ident(column), ident(table))).map_err(sql)?;
-    let entries: Vec<String> =
-        st.query_map([], |r| r.get::<_, Option<String>>(0)).map_err(sql)?.filter_map(|r| r.ok().flatten()).collect();
+    let Some(table) = conn.table(table)? else { return Ok(None) };
+    let entries: Vec<String> = conn.rows(&format!("SELECT {} FROM {}", ident(column), ident(&table)), &[])?.into_iter().filter_map(|r| r[0].text()).collect();
     let pairs: Vec<(String, String)> = entries
         .iter()
         .filter_map(|e| {
@@ -303,7 +270,7 @@ fn option_labels(list: &str) -> ValueLabels {
 /// 0 (No); checkboxes hold 1 or, from Access, -1 for checked.
 fn convert(kind: Kind, vals: Vec<Value>) -> ColumnData {
     let num = |v: &Value| match v {
-        Value::Integer(i) => Some(*i as f64),
+        Value::Int(i) => Some(*i as f64),
         Value::Real(x) => Some(*x),
         Value::Text(s) => s.trim().parse().ok(),
         _ => None,

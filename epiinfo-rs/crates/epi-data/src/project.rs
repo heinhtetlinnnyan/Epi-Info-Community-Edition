@@ -1,4 +1,5 @@
-//! Epi Info 7 projects in SQLite, for data entry: create a project, forms,
+//! Epi Info 7 projects in SQLite (a file) or PostgreSQL (a server shared
+//! by several people entering at once), for data entry: create a project, forms,
 //! pages and fields; add, load, save and delete records.
 //!
 //! The layout is Epi Info 7's own (as in its Access projects): `metaDbInfo`,
@@ -13,7 +14,8 @@
 //! in the file and can be restored.
 
 use crate::{DataError, Date, DateTime};
-use rusqlite::{params, Connection, OptionalExtension};
+use crate::db::{Db, Val};
+use crate::vals;
 use std::path::{Path, PathBuf};
 
 /// Epi Info's field types (metaFields.FieldTypeId) that this rebuild enters.
@@ -220,15 +222,6 @@ pub struct RecordId {
     pub deleted: bool,
     /// The parent record's GlobalRecordId (records of a related form).
     pub fkey: Option<String>,
-}
-
-fn sql(e: rusqlite::Error) -> DataError {
-    DataError::Format(e.to_string())
-}
-
-/// A name as an SQL string literal.
-fn lit(name: &str) -> String {
-    format!("'{}'", name.replace('\'', "''"))
 }
 
 fn q(name: &str) -> String {
@@ -440,55 +433,76 @@ pub fn parse_entry(kind: FieldType, text: &str) -> Result<FieldValue, String> {
 }
 
 pub struct Project {
+    /// The file, or the postgresql:// address.
     pub path: PathBuf,
-    conn: Connection,
+    db: Db,
+}
+
+const META: &str = "CREATE TABLE metaDbInfo (ProjectId TEXT NOT NULL, ProjectLocation TEXT NOT NULL, ProjectName TEXT NOT NULL, EpiVersion TEXT NOT NULL, Purpose INTEGER NOT NULL);
+     CREATE TABLE metaViews (ViewId INTEGER PRIMARY KEY, Name TEXT NOT NULL UNIQUE COLLATE NOCASE, IsRelatedView INTEGER NOT NULL DEFAULT 0,
+        CheckCode TEXT, CheckCodeBefore TEXT, CheckCodeAfter TEXT, RecordCheckCodeBefore TEXT, RecordCheckCodeAfter TEXT, CheckCodeVariableDefinitions TEXT,
+        Width INTEGER, Height INTEGER, Orientation TEXT NOT NULL DEFAULT 'Portrait', LabelAlign TEXT NOT NULL DEFAULT 'Vertical',
+        EIWSOrganizationKey TEXT, EIWSFormId TEXT, EWEOrganizationKey TEXT, EWEFormId TEXT);
+     CREATE TABLE metaPages (PageId INTEGER PRIMARY KEY, Name TEXT NOT NULL, Position INTEGER NOT NULL, CheckCodeBefore TEXT, CheckCodeAfter TEXT,
+        BackgroundId INTEGER NOT NULL DEFAULT 0, ViewId INTEGER NOT NULL);
+     CREATE TABLE metaFields (FieldId INTEGER PRIMARY KEY, UniqueId TEXT, Name TEXT NOT NULL, PromptText TEXT,
+        ControlFontFamily TEXT, ControlFontStyle TEXT, ControlFontSize REAL,
+        ControlTopPositionPercentage REAL, ControlLeftPositionPercentage REAL, ControlHeightPercentage REAL, ControlWidthPercentage REAL,
+        TabIndex INTEGER, HasTabStop INTEGER NOT NULL DEFAULT 1, PromptFontFamily TEXT, PromptFontStyle TEXT, PromptFontSize REAL, PromptScriptName TEXT,
+        PromptTopPositionPercentage REAL, PromptLeftPositionPercentage REAL, ControlScriptName TEXT,
+        ShouldRepeatLast INTEGER NOT NULL DEFAULT 0, IsRequired INTEGER NOT NULL DEFAULT 0, IsReadOnly INTEGER NOT NULL DEFAULT 0,
+        ShouldRetainImageSize INTEGER NOT NULL DEFAULT 0, MaxLength INTEGER, Lower TEXT, Upper TEXT, Pattern TEXT,
+        ShowTextOnRight INTEGER NOT NULL DEFAULT 0, CheckCodeBefore TEXT, CheckCodeAfter TEXT, RelateCondition TEXT,
+        ShouldReturnToParent INTEGER NOT NULL DEFAULT 0, SourceTableName TEXT, CodeColumnName TEXT, TextColumnName TEXT,
+        Sort INTEGER NOT NULL DEFAULT 0, IsExclusiveTable INTEGER NOT NULL DEFAULT 0, DataTableName TEXT, SourceFieldId INTEGER,
+        FieldTypeId INTEGER NOT NULL, RelatedViewId INTEGER, List TEXT, BackgroundColor INTEGER, ViewId INTEGER NOT NULL, PageId INTEGER,
+        IsEncrypted INTEGER NOT NULL DEFAULT 0);";
+
+const RULES: &str = "CREATE TABLE IF NOT EXISTS metaRules (ViewId INTEGER NOT NULL, FieldName TEXT NOT NULL COLLATE NOCASE, Kind TEXT NOT NULL,
+       Expression TEXT NOT NULL, Message TEXT, PRIMARY KEY (ViewId, FieldName, Kind));";
+
+fn txt(v: &Val) -> String {
+    v.text().unwrap_or_default()
 }
 
 impl Project {
-    /// Create a new project file (it must not exist yet).
+    /// Create a new project: a file (it must not exist yet), or in a
+    /// PostgreSQL database (postgresql://…; it must not hold one yet).
     pub fn create(path: &Path, name: &str) -> Result<Project, DataError> {
-        if path.exists() {
-            return Err(DataError::Format(format!("\"{}\" already exists", path.display())));
-        }
-        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-            std::fs::create_dir_all(dir).map_err(|e| DataError::Format(e.to_string()))?;
-        }
-        let conn = Connection::open(path).map_err(sql)?;
-        conn.execute_batch(
-            "CREATE TABLE metaDbInfo (ProjectId TEXT NOT NULL, ProjectLocation TEXT NOT NULL, ProjectName TEXT NOT NULL, EpiVersion TEXT NOT NULL, Purpose INTEGER NOT NULL);
-             CREATE TABLE metaViews (ViewId INTEGER PRIMARY KEY, Name TEXT NOT NULL UNIQUE COLLATE NOCASE, IsRelatedView INTEGER NOT NULL DEFAULT 0,
-                CheckCode TEXT, CheckCodeBefore TEXT, CheckCodeAfter TEXT, RecordCheckCodeBefore TEXT, RecordCheckCodeAfter TEXT, CheckCodeVariableDefinitions TEXT,
-                Width INTEGER, Height INTEGER, Orientation TEXT NOT NULL DEFAULT 'Portrait', LabelAlign TEXT NOT NULL DEFAULT 'Vertical',
-                EIWSOrganizationKey TEXT, EIWSFormId TEXT, EWEOrganizationKey TEXT, EWEFormId TEXT);
-             CREATE TABLE metaPages (PageId INTEGER PRIMARY KEY, Name TEXT NOT NULL, Position INTEGER NOT NULL, CheckCodeBefore TEXT, CheckCodeAfter TEXT,
-                BackgroundId INTEGER NOT NULL DEFAULT 0, ViewId INTEGER NOT NULL);
-             CREATE TABLE metaFields (FieldId INTEGER PRIMARY KEY, UniqueId TEXT, Name TEXT NOT NULL, PromptText TEXT,
-                ControlFontFamily TEXT, ControlFontStyle TEXT, ControlFontSize REAL,
-                ControlTopPositionPercentage REAL, ControlLeftPositionPercentage REAL, ControlHeightPercentage REAL, ControlWidthPercentage REAL,
-                TabIndex INTEGER, HasTabStop INTEGER NOT NULL DEFAULT 1, PromptFontFamily TEXT, PromptFontStyle TEXT, PromptFontSize REAL, PromptScriptName TEXT,
-                PromptTopPositionPercentage REAL, PromptLeftPositionPercentage REAL, ControlScriptName TEXT,
-                ShouldRepeatLast INTEGER NOT NULL DEFAULT 0, IsRequired INTEGER NOT NULL DEFAULT 0, IsReadOnly INTEGER NOT NULL DEFAULT 0,
-                ShouldRetainImageSize INTEGER NOT NULL DEFAULT 0, MaxLength INTEGER, Lower TEXT, Upper TEXT, Pattern TEXT,
-                ShowTextOnRight INTEGER NOT NULL DEFAULT 0, CheckCodeBefore TEXT, CheckCodeAfter TEXT, RelateCondition TEXT,
-                ShouldReturnToParent INTEGER NOT NULL DEFAULT 0, SourceTableName TEXT, CodeColumnName TEXT, TextColumnName TEXT,
-                Sort INTEGER NOT NULL DEFAULT 0, IsExclusiveTable INTEGER NOT NULL DEFAULT 0, DataTableName TEXT, SourceFieldId INTEGER,
-                FieldTypeId INTEGER NOT NULL, RelatedViewId INTEGER, List TEXT, BackgroundColor INTEGER, ViewId INTEGER NOT NULL, PageId INTEGER,
-                IsEncrypted INTEGER NOT NULL DEFAULT 0);",
-        )
-        .map_err(sql)?;
-        let location = path.parent().map(|p| p.display().to_string()).unwrap_or_default();
-        conn.execute(
+        let loc = path.to_string_lossy().to_string();
+        let db = if crate::db::is_url(&loc) {
+            let db = Db::postgres(&loc)?;
+            if db.has_table("metaViews")? {
+                return Err(DataError::Format("this database already holds an Epi Info project: open it instead".into()));
+            }
+            db
+        } else {
+            if path.exists() {
+                return Err(DataError::Format(format!("\"{}\" already exists", path.display())));
+            }
+            if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+                std::fs::create_dir_all(dir).map_err(|e| DataError::Format(e.to_string()))?;
+            }
+            Db::sqlite(path)?
+        };
+        let tx = db.begin()?;
+        db.batch(META)?;
+        let location = if db.is_pg() { "PostgreSQL".to_string() } else { path.parent().map(|p| p.display().to_string()).unwrap_or_default() };
+        db.exec(
             "INSERT INTO metaDbInfo VALUES (?1, ?2, ?3, '7.2 (Epi Info Rust rebuild)', 0)",
-            params![format!("{{{}}}", new_guid().to_uppercase()), location, name],
-        )
-        .map_err(sql)?;
-        Ok(Project { path: path.to_path_buf(), conn })
+            &vals![format!("{{{}}}", new_guid().to_uppercase()), location, name],
+        )?;
+        tx.commit()?;
+        Ok(Project { path: path.to_path_buf(), db })
     }
 
     /// Import an Epi Info 7 Access project (.mdb) as a new SQLite project at
     /// `dest`, with its forms, fields and records, ready for entry. (Reading
     /// .mdb needs mdbtools.)
     pub fn import_mdb(mdb: &Path, dest: &Path) -> Result<Project, DataError> {
+        if crate::db::is_url(&dest.to_string_lossy()) {
+            return Err(DataError::Format("import into a project file (.db) first; copying into PostgreSQL comes later".into()));
+        }
         if dest.exists() {
             return Err(DataError::Format(format!("\"{}\" already exists", dest.display())));
         }
@@ -508,47 +522,47 @@ impl Project {
     /// table gets the save-time columns.
     fn upgrade(&self) -> Result<(), DataError> {
         for f in self.form_names()? {
-            let has = |c: &str| -> Result<bool, DataError> {
-                self.conn
-                    .prepare(&format!("SELECT 1 FROM pragma_table_info({}) WHERE name = ?1 COLLATE NOCASE", lit(&f)))
-                    .and_then(|mut st| st.exists([c]))
-                    .map_err(sql)
-            };
-            if !has("GlobalRecordId")? {
+            let cols = self.db.columns(&f)?;
+            let has = |c: &str| cols.iter().any(|x| x.eq_ignore_ascii_case(c));
+            if !has("GlobalRecordId") {
                 continue; // a form nobody has entered into: no data table yet
             }
             for c in ["FKEY", "FirstSaveLogonName", "FirstSaveTime", "LastSaveLogonName", "LastSaveTime"] {
-                if !has(c)? {
-                    self.conn.execute_batch(&format!("ALTER TABLE {} ADD COLUMN {} TEXT;", q(&f), q(c))).map_err(sql)?;
+                if !has(c) {
+                    self.db.batch(&format!("ALTER TABLE {} ADD COLUMN {} TEXT;", q(&f), c))?;
                 }
             }
         }
         Ok(())
     }
 
-    /// Open an existing project.
+    /// Open an existing project: a file, or a postgresql:// address.
     pub fn open(path: &Path) -> Result<Project, DataError> {
-        if !path.exists() {
-            return Err(DataError::Format(format!("there is no file at \"{}\"", path.display())));
+        let loc = path.to_string_lossy().to_string();
+        let db = if crate::db::is_url(&loc) {
+            Db::postgres(&loc)?
+        } else {
+            if !path.exists() {
+                return Err(DataError::Format(format!("there is no file at \"{}\"", path.display())));
+            }
+            Db::sqlite(path)?
+        };
+        if !db.has_table("metaViews")? {
+            let what = if db.is_pg() { "this database holds no Epi Info project yet (make one with New project)".to_string() } else { format!("\"{}\" is not an Epi Info project (no forms)", path.display()) };
+            return Err(DataError::Format(what));
         }
-        let conn = Connection::open(path).map_err(sql)?;
-        let has: bool = conn
-            .query_row("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'metaViews'", [], |_| Ok(()))
-            .optional()
-            .map_err(sql)?
-            .is_some();
-        if !has {
-            return Err(DataError::Format(format!("\"{}\" is not an Epi Info project (no forms)", path.display())));
-        }
-        let p = Project { path: path.to_path_buf(), conn };
+        let p = Project { path: path.to_path_buf(), db };
         p.upgrade()?;
         Ok(p)
     }
 
+    /// Whether the project is on a PostgreSQL server.
+    pub fn is_shared(&self) -> bool {
+        self.db.is_pg()
+    }
+
     pub fn form_names(&self) -> Result<Vec<String>, DataError> {
-        let mut st = self.conn.prepare("SELECT Name FROM metaViews ORDER BY ViewId").map_err(sql)?;
-        let v = st.query_map([], |r| r.get(0)).map_err(sql)?.collect::<Result<Vec<String>, _>>().map_err(sql)?;
-        Ok(v)
+        Ok(self.db.rows("SELECT Name FROM metaViews ORDER BY ViewId", &[])?.iter().map(|r| txt(&r[0])).collect())
     }
 
     /// Add a form with one page ("Page 1"); its data tables are made.
@@ -557,15 +571,14 @@ impl Project {
         if self.form_names()?.iter().any(|f| f.eq_ignore_ascii_case(name)) {
             return Err(DataError::Format(format!("there is already a form called \"{name}\"")));
         }
-        let tx = self.conn.transaction().map_err(sql)?;
-        tx.execute("INSERT INTO metaViews (Name, Width, Height) VALUES (?1, 780, 1016)", [name]).map_err(sql)?;
-        tx.execute_batch(&format!(
+        let tx = self.db.begin()?;
+        self.db.exec("INSERT INTO metaViews (Name, Width, Height) VALUES (?1, 780, 1016)", &vals![name])?;
+        self.db.batch(&format!(
             "CREATE TABLE {} (UniqueKey INTEGER PRIMARY KEY AUTOINCREMENT, RECSTATUS INTEGER NOT NULL DEFAULT 1, GlobalRecordId TEXT NOT NULL UNIQUE,
               FKEY TEXT, FirstSaveLogonName TEXT, FirstSaveTime TEXT, LastSaveLogonName TEXT, LastSaveTime TEXT);",
             q(name)
-        ))
-        .map_err(sql)?;
-        tx.commit().map_err(sql)?;
+        ))?;
+        tx.commit()?;
         self.add_page(name, "Page 1")?;
         self.form(name)
     }
@@ -573,23 +586,23 @@ impl Project {
     /// Add a page at the end of a form.
     pub fn add_page(&mut self, form: &str, page_name: &str) -> Result<Page, DataError> {
         let view: i64 = self.view_id(form)?;
-        let tx = self.conn.transaction().map_err(sql)?;
-        let position: i64 = tx.query_row("SELECT COUNT(*) FROM metaPages WHERE ViewId = ?1", [view], |r| r.get(0)).map_err(sql)?;
-        tx.execute("INSERT INTO metaPages (Name, Position, ViewId) VALUES (?1, ?2, ?3)", params![page_name, position, view]).map_err(sql)?;
-        let page_id = tx.last_insert_rowid();
-        let fname: String = tx.query_row("SELECT Name FROM metaViews WHERE ViewId = ?1", [view], |r| r.get(0)).map_err(sql)?;
+        let tx = self.db.begin()?;
+        let position = self.db.value("SELECT COUNT(*) FROM metaPages WHERE ViewId = ?1", &vals![view])?.int().unwrap_or(0);
+        let page_id = self.db.insert("INSERT INTO metaPages (Name, Position, ViewId) VALUES (?1, ?2, ?3)", &vals![page_name, position, view], "PageId")?;
+        let fname = txt(&self.db.value("SELECT Name FROM metaViews WHERE ViewId = ?1", &vals![view])?);
         let table = format!("{fname}{page_id}");
-        tx.execute_batch(&format!("CREATE TABLE {} (GlobalRecordId TEXT PRIMARY KEY);", q(&table))).map_err(sql)?;
+        self.db.batch(&format!("CREATE TABLE {} (GlobalRecordId TEXT PRIMARY KEY);", q(&table)))?;
         // existing records get an (empty) row on the new page
-        tx.execute(&format!("INSERT INTO {} (GlobalRecordId) SELECT GlobalRecordId FROM {}", q(&table), q(&fname)), []).map_err(sql)?;
-        tx.commit().map_err(sql)?;
+        self.db.exec(&format!("INSERT INTO {} (GlobalRecordId) SELECT GlobalRecordId FROM {}", q(&table), q(&fname)), &[])?;
+        tx.commit()?;
         Ok(Page { page_id, name: page_name.into(), position })
     }
 
     fn view_id(&self, form: &str) -> Result<i64, DataError> {
-        self.conn
-            .query_row("SELECT ViewId FROM metaViews WHERE Name = ?1 COLLATE NOCASE", [form], |r| r.get(0))
-            .map_err(|_| DataError::Format(format!("no form called \"{form}\" in this project")))
+        self.db
+            .value("SELECT ViewId FROM metaViews WHERE lower(Name) = lower(?1)", &vals![form])?
+            .int()
+            .ok_or_else(|| DataError::Format(format!("no form called \"{form}\" in this project")))
     }
 
     /// Add a field to a page (at the end of the tab order).
@@ -607,11 +620,11 @@ impl Project {
         }
         let related_id = self.related_view(&f, def)?;
         let tab: i64 = f.fields.iter().filter(|x| x.page_id == page_id).map(|x| x.tab_index + 1).max().unwrap_or(1);
-        let tx = self.conn.transaction().map_err(sql)?;
+        let tx = self.db.begin()?;
         // lists: option fields keep theirs in List; legal values and comment
         // legal in a code table, as Epi Info does
-        let (list, source, column) = Self::store_choices(&tx, &f.name, def)?;
-        tx.execute(
+        let (list, source, column) = self.store_choices(&f.name, def)?;
+        let field_id = self.db.insert(
             "INSERT INTO metaFields (UniqueId, Name, PromptText, ControlFontFamily, ControlFontStyle, ControlFontSize,
                 ControlTopPositionPercentage, ControlLeftPositionPercentage, ControlHeightPercentage, ControlWidthPercentage,
                 TabIndex, PromptFontFamily, PromptFontStyle, PromptFontSize, PromptTopPositionPercentage, PromptLeftPositionPercentage,
@@ -619,10 +632,10 @@ impl Project {
                 DataTableName, FieldTypeId, List, ViewId, PageId)
              VALUES (?1, ?2, ?3, 'Lato', 'Regular', 10, ?4, ?5, ?6, ?7, ?8, 'Lato', 'Regular', 10, ?4, ?9,
                 ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?16, ?17, ?18, ?19, ?20, ?21)",
-            params![
+            &vals![
                 format!("{{{}}}", new_guid().to_uppercase()),
-                def.name,
-                def.prompt,
+                &def.name,
+                &def.prompt,
                 def.top,
                 def.left,
                 def.height,
@@ -632,83 +645,82 @@ impl Project {
                 def.required,
                 def.read_only,
                 def.max_length,
-                def.lower,
-                def.upper,
+                &def.lower,
+                &def.upper,
                 source,
                 column,
-                f.name,
+                &f.name,
                 def.kind as i64,
                 list,
                 f.view_id,
                 page_id
             ],
-        )
-        .map_err(sql)?;
-        let field_id = tx.last_insert_rowid();
+            "FieldId",
+        )?;
         if let Some(r) = related_id {
-            tx.execute("UPDATE metaFields SET RelatedViewId = ?1 WHERE FieldId = ?2", params![r, field_id]).map_err(sql)?;
-            tx.execute("UPDATE metaViews SET IsRelatedView = 1 WHERE ViewId = ?1", [r]).map_err(sql)?;
+            self.db.exec("UPDATE metaFields SET RelatedViewId = ?1 WHERE FieldId = ?2", &vals![r, field_id])?;
+            self.db.exec("UPDATE metaViews SET IsRelatedView = 1 WHERE ViewId = ?1", &vals![r])?;
         }
         if def.kind.has_data() {
-            tx.execute_batch(&format!("ALTER TABLE {} ADD COLUMN {} {};", q(&f.page_table(page_id)), q(&def.name), def.kind.sql_type())).map_err(sql)?;
+            self.db.batch(&format!("ALTER TABLE {} ADD COLUMN {} {};", q(&f.page_table(page_id)), q(&def.name), def.kind.sql_type()))?;
         }
-        tx.commit().map_err(sql)?;
+        tx.commit()?;
         Ok(StoredField { field_id, page_id, tab_index: tab, def: def.clone() })
     }
 
     /// A form's pages and fields.
     pub fn form(&self, name: &str) -> Result<Form, DataError> {
         let view_id = self.view_id(name)?;
-        let fname: String = self.conn.query_row("SELECT Name FROM metaViews WHERE ViewId = ?1", [view_id], |r| r.get(0)).map_err(sql)?;
-        let mut st = self.conn.prepare("SELECT PageId, Name, Position FROM metaPages WHERE ViewId = ?1 ORDER BY Position").map_err(sql)?;
-        let pages = st
-            .query_map([view_id], |r| Ok(Page { page_id: r.get(0)?, name: r.get(1)?, position: r.get(2)? }))
-            .map_err(sql)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(sql)?;
-        let mut st = self
-            .conn
-            .prepare(
-                "SELECT f.FieldId, f.PageId, IFNULL(f.TabIndex, 0), f.Name, IFNULL(f.PromptText, ''), f.FieldTypeId, f.IsRequired, f.IsReadOnly,
-                        f.Lower, f.Upper, f.MaxLength, f.List, f.SourceTableName, f.TextColumnName,
-                        IFNULL(f.ControlTopPositionPercentage, 0), IFNULL(f.ControlLeftPositionPercentage, 0),
-                        IFNULL(f.ControlWidthPercentage, 0.3), IFNULL(f.ControlHeightPercentage, 0.04),
-                        (SELECT v.Name FROM metaViews v WHERE v.ViewId = f.RelatedViewId)
-                 FROM metaFields f JOIN metaPages p ON p.PageId = f.PageId
-                 WHERE f.ViewId = ?1 ORDER BY p.Position, f.TabIndex, f.FieldId",
-            )
-            .map_err(sql)?;
-        type Raw = (i64, i64, i64, String, String, i64, bool, bool, Option<String>, Option<String>, Option<u32>, Option<String>, Option<String>, Option<String>, f64, f64, f64, f64, Option<String>);
-        let raws: Vec<Raw> = st
-            .query_map([view_id], |r| {
-                Ok((
-                    r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get::<_, i64>(6)? != 0, r.get::<_, i64>(7)? != 0,
-                    r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?, r.get(12)?, r.get(13)?, r.get(14)?, r.get(15)?, r.get(16)?, r.get(17)?, r.get(18)?,
-                ))
-            })
-            .map_err(sql)?
-            .collect::<Result<_, _>>()
-            .map_err(sql)?;
+        let fname = txt(&self.db.value("SELECT Name FROM metaViews WHERE ViewId = ?1", &vals![view_id])?);
+        let pages = self
+            .db
+            .rows("SELECT PageId, Name, Position FROM metaPages WHERE ViewId = ?1 ORDER BY Position", &vals![view_id])?
+            .iter()
+            .map(|r| Page { page_id: r[0].int().unwrap_or(0), name: txt(&r[1]), position: r[2].int().unwrap_or(0) })
+            .collect();
+        let rows = self.db.rows(
+            "SELECT f.FieldId, f.PageId, COALESCE(f.TabIndex, 0), f.Name, COALESCE(f.PromptText, ''), f.FieldTypeId, f.IsRequired, f.IsReadOnly,
+                    f.Lower, f.Upper, f.MaxLength, f.List, f.SourceTableName, f.TextColumnName,
+                    COALESCE(f.ControlTopPositionPercentage, 0), COALESCE(f.ControlLeftPositionPercentage, 0),
+                    COALESCE(f.ControlWidthPercentage, 0.3), COALESCE(f.ControlHeightPercentage, 0.04),
+                    (SELECT v.Name FROM metaViews v WHERE v.ViewId = f.RelatedViewId)
+             FROM metaFields f JOIN metaPages p ON p.PageId = f.PageId
+             WHERE f.ViewId = ?1 ORDER BY p.Position, f.TabIndex, f.FieldId",
+            &vals![view_id],
+        )?;
         let mut fields = Vec::new();
-        for (field_id, page_id, tab_index, fname_, prompt, ty, required, read_only, lower, upper, max_length, list, src, col, top, left, width, height, related) in raws {
-            let Some(kind) = FieldType::from_id(ty) else { continue };
+        for r in rows {
+            let Some(kind) = FieldType::from_id(r[5].int().unwrap_or(0)) else { continue };
+            let opt = |v: &Val| v.text();
+            let (list, src, col) = (opt(&r[11]), opt(&r[12]), opt(&r[13]));
             let choices = match kind {
                 FieldType::Option => list.as_deref().map(|l| l.split("||").next().unwrap_or("").split(',').map(|s| s.trim().to_string()).collect()).unwrap_or_default(),
                 FieldType::LegalValues | FieldType::CommentLegal => match (src, col) {
-                    (Some(t), Some(c)) => {
-                        let mut s2 = self.conn.prepare(&format!("SELECT {} FROM {}", q(&c), q(&t))).map_err(sql)?;
-                        let v = s2.query_map([], |r| r.get::<_, Option<String>>(0)).map_err(sql)?.filter_map(|x| x.ok().flatten()).collect();
-                        v
-                    }
+                    (Some(t), Some(c)) => self.db.rows(&format!("SELECT {} FROM {}", q(&c), q(&t)), &[])?.iter().filter_map(|x| x[0].text()).collect(),
                     _ => Vec::new(),
                 },
                 _ => Vec::new(),
             };
             fields.push(StoredField {
-                field_id,
-                page_id,
-                tab_index,
-                def: FieldDef { name: fname_, prompt, kind, required, read_only, lower, upper, max_length, choices, top, left, width, height, related },
+                field_id: r[0].int().unwrap_or(0),
+                page_id: r[1].int().unwrap_or(0),
+                tab_index: r[2].int().unwrap_or(0),
+                def: FieldDef {
+                    name: txt(&r[3]),
+                    prompt: txt(&r[4]),
+                    kind,
+                    required: r[6].int().unwrap_or(0) != 0,
+                    read_only: r[7].int().unwrap_or(0) != 0,
+                    lower: opt(&r[8]),
+                    upper: opt(&r[9]),
+                    max_length: r[10].int().map(|x| x as u32),
+                    choices,
+                    top: r[14].real().unwrap_or(0.0),
+                    left: r[15].real().unwrap_or(0.0),
+                    width: r[16].real().unwrap_or(0.3),
+                    height: r[17].real().unwrap_or(0.04),
+                    related: opt(&r[18]),
+                },
             });
         }
         Ok(Form { view_id, name: fname, pages, fields })
@@ -716,16 +728,12 @@ impl Project {
 
     /// The form's records in entry order (deleted ones too, marked).
     pub fn records(&self, form: &Form) -> Result<Vec<RecordId>, DataError> {
-        let mut st = self
-            .conn
-            .prepare(&format!("SELECT UniqueKey, GlobalRecordId, IFNULL(RECSTATUS, 1), FKEY FROM {} ORDER BY UniqueKey", q(&form.name)))
-            .map_err(sql)?;
-        let v = st
-            .query_map([], |r| Ok(RecordId { unique_key: r.get(0)?, global_id: r.get(1)?, deleted: r.get::<_, i64>(2)? == 0, fkey: r.get(3)? }))
-            .map_err(sql)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(sql)?;
-        Ok(v)
+        Ok(self
+            .db
+            .rows(&format!("SELECT UniqueKey, GlobalRecordId, COALESCE(RECSTATUS, 1), FKEY FROM {} ORDER BY UniqueKey", q(&form.name)), &[])?
+            .iter()
+            .map(|r| RecordId { unique_key: r[0].int().unwrap_or(0), global_id: txt(&r[1]), deleted: r[2].int() == Some(0), fkey: r[3].text() })
+            .collect())
     }
 
     /// Save a record: a new one (`global_id` None) or changes to an
@@ -735,27 +743,29 @@ impl Project {
             let f = form.field(name).ok_or_else(|| DataError::Format(format!("no field called \"{name}\" in {}", form.name)))?;
             validate(&f.def, v).map_err(DataError::Format)?;
         }
-        let tx = self.conn.transaction().map_err(sql)?;
+        let tx = self.db.begin()?;
         let gid = match global_id {
             Some(g) => {
-                tx.execute(&format!("UPDATE {} SET LastSaveLogonName = ?1, LastSaveTime = ?2 WHERE GlobalRecordId = ?3", q(&form.name)), params![logon(), now_text(), g])
-                    .map_err(sql)?;
+                self.db.exec(&format!("UPDATE {} SET LastSaveLogonName = ?1, LastSaveTime = ?2 WHERE GlobalRecordId = ?3", q(&form.name)), &vals![logon(), now_text(), g])?;
                 g.to_string()
             }
             None => {
                 let g = new_guid();
                 let (who, when) = (logon(), now_text());
-                tx.execute(
+                if self.db.is_pg() {
+                    // several people may save at once: one new number at a time
+                    self.db.batch(&format!("LOCK TABLE {} IN SHARE ROW EXCLUSIVE MODE", q(&form.name)))?;
+                }
+                self.db.exec(
                     &format!(
                         "INSERT INTO {0} (UniqueKey, RECSTATUS, GlobalRecordId, FirstSaveLogonName, FirstSaveTime, LastSaveLogonName, LastSaveTime)
-                         VALUES ((SELECT IFNULL(MAX(UniqueKey), 0) + 1 FROM {0}), 1, ?1, ?2, ?3, ?2, ?3)",
+                         VALUES ((SELECT COALESCE(MAX(UniqueKey), 0) + 1 FROM {0}), 1, ?1, ?2, ?3, ?2, ?3)",
                         q(&form.name)
                     ),
-                    params![g, who, when],
-                )
-                .map_err(sql)?;
+                    &vals![&g, who, when],
+                )?;
                 for p in &form.pages {
-                    tx.execute(&format!("INSERT INTO {} (GlobalRecordId) VALUES (?1)", q(&form.page_table(p.page_id))), [&g]).map_err(sql)?;
+                    self.db.exec(&format!("INSERT INTO {} (GlobalRecordId) VALUES (?1)", q(&form.page_table(p.page_id))), &vals![&g])?;
                 }
                 g
             }
@@ -765,26 +775,24 @@ impl Project {
             if !f.def.kind.has_data() {
                 continue;
             }
-            let val: rusqlite::types::Value = match v {
-                FieldValue::Missing => rusqlite::types::Value::Null,
-                FieldValue::Text(t) if t.trim().is_empty() => rusqlite::types::Value::Null,
-                FieldValue::Text(t) if f.def.kind == FieldType::CommentLegal => rusqlite::types::Value::Text(comment_code(t).to_string()),
-                FieldValue::Text(t) => rusqlite::types::Value::Text(t.clone()),
-                FieldValue::Number(x) => rusqlite::types::Value::Real(*x),
-                FieldValue::Date(d) => rusqlite::types::Value::Text(d.to_string()),
-                FieldValue::DateTime(d) => rusqlite::types::Value::Text(d.to_string()),
-                FieldValue::Bool(b) => rusqlite::types::Value::Integer(*b as i64),
-                FieldValue::Choice(i) => rusqlite::types::Value::Integer(*i),
-                FieldValue::Image(b) => rusqlite::types::Value::Blob(b.clone()),
+            let val = match v {
+                FieldValue::Missing => Val::Null,
+                FieldValue::Text(t) if t.trim().is_empty() => Val::Null,
+                FieldValue::Text(t) if f.def.kind == FieldType::CommentLegal => Val::Text(comment_code(t).to_string()),
+                FieldValue::Text(t) => Val::Text(t.clone()),
+                FieldValue::Number(x) => Val::Real(*x),
+                FieldValue::Date(d) => Val::Text(d.to_string()),
+                FieldValue::DateTime(d) => Val::Text(d.to_string()),
+                FieldValue::Bool(b) => Val::Int(*b as i64),
+                FieldValue::Choice(i) => Val::Int(*i),
+                FieldValue::Image(b) => Val::Blob(b.clone()),
             };
-            let n = tx
-                .execute(&format!("UPDATE {} SET {} = ?1 WHERE GlobalRecordId = ?2", q(&form.page_table(f.page_id)), q(&f.def.name)), params![val, gid])
-                .map_err(sql)?;
+            let n = self.db.exec(&format!("UPDATE {} SET {} = ?1 WHERE GlobalRecordId = ?2", q(&form.page_table(f.page_id)), q(&f.def.name)), &[val, Val::Text(gid.clone())])?;
             if n == 0 {
                 return Err(DataError::Format(format!("no record {gid} in {}", form.name)));
             }
         }
-        tx.commit().map_err(sql)?;
+        tx.commit()?;
         Ok(gid)
     }
 
@@ -792,32 +800,23 @@ impl Project {
     pub fn load(&self, form: &Form, global_id: &str) -> Result<Vec<(String, FieldValue)>, DataError> {
         let mut out = Vec::new();
         for f in form.fields.iter().filter(|f| f.def.kind.has_data()) {
-            let v: Option<rusqlite::types::Value> = self
-                .conn
-                .query_row(
-                    &format!("SELECT {} FROM {} WHERE GlobalRecordId = ?1", q(&f.def.name), q(&form.page_table(f.page_id))),
-                    [global_id],
-                    |r| r.get(0),
-                )
-                .optional()
-                .map_err(sql)?;
-            use rusqlite::types::Value as V;
+            let v = self.db.value(&format!("SELECT {} FROM {} WHERE GlobalRecordId = ?1", q(&f.def.name), q(&form.page_table(f.page_id))), &vals![global_id])?;
             let val = match (f.def.kind, v) {
-                (_, None | Some(V::Null)) => FieldValue::Missing,
-                (FieldType::Number, Some(V::Real(x))) => FieldValue::Number(x),
-                (FieldType::Number, Some(V::Integer(i))) => FieldValue::Number(i as f64),
-                (FieldType::Checkbox | FieldType::YesNo, Some(V::Integer(i))) => FieldValue::Bool(i != 0),
-                (FieldType::Option, Some(V::Integer(i))) => FieldValue::Choice(i),
-                (FieldType::Date, Some(V::Text(t))) => match Date::parse(&t).or_else(|| DateTime::parse(&t).map(|d| d.date())) {
+                (_, Val::Null) => FieldValue::Missing,
+                (FieldType::Number, Val::Real(x)) => FieldValue::Number(x),
+                (FieldType::Number, Val::Int(i)) => FieldValue::Number(i as f64),
+                (FieldType::Checkbox | FieldType::YesNo, Val::Int(i)) => FieldValue::Bool(i != 0),
+                (FieldType::Option, Val::Int(i)) => FieldValue::Choice(i),
+                (FieldType::Date, Val::Text(t)) => match Date::parse(&t).or_else(|| DateTime::parse(&t).map(|d| d.date())) {
                     Some(d) => FieldValue::Date(d),
                     None => FieldValue::Text(t),
                 },
-                (FieldType::DateTime, Some(V::Text(t))) => DateTime::parse(&t).map_or(FieldValue::Text(t), FieldValue::DateTime),
-                (_, Some(V::Text(t))) => FieldValue::Text(t),
-                (_, Some(V::Real(x))) => FieldValue::Number(x),
-                (_, Some(V::Integer(i))) => FieldValue::Number(i as f64),
-                (FieldType::Image, Some(V::Blob(b))) => FieldValue::Image(b),
-                (_, Some(V::Blob(_))) => FieldValue::Missing,
+                (FieldType::DateTime, Val::Text(t)) => DateTime::parse(&t).map_or(FieldValue::Text(t), FieldValue::DateTime),
+                (_, Val::Text(t)) => FieldValue::Text(t),
+                (_, Val::Real(x)) => FieldValue::Number(x),
+                (_, Val::Int(i)) => FieldValue::Number(i as f64),
+                (FieldType::Image, Val::Blob(b)) => FieldValue::Image(b),
+                (_, Val::Blob(_)) => FieldValue::Missing,
             };
             out.push((f.def.name.clone(), val));
         }
@@ -826,10 +825,7 @@ impl Project {
 
     /// Mark a record deleted (or restore it). It stays in the file.
     pub fn set_deleted(&mut self, form: &Form, global_id: &str, deleted: bool) -> Result<(), DataError> {
-        let n = self
-            .conn
-            .execute(&format!("UPDATE {} SET RECSTATUS = ?1 WHERE GlobalRecordId = ?2", q(&form.name)), params![if deleted { 0 } else { 1 }, global_id])
-            .map_err(sql)?;
+        let n = self.db.exec(&format!("UPDATE {} SET RECSTATUS = ?1 WHERE GlobalRecordId = ?2", q(&form.name)), &vals![if deleted { 0i64 } else { 1 }, global_id])?;
         if n == 0 {
             return Err(DataError::Format(format!("no record {global_id} in {}", form.name)));
         }
@@ -838,20 +834,19 @@ impl Project {
 
     /// Whether the form has any record (deleted ones count).
     pub fn has_records(&self, form: &Form) -> Result<bool, DataError> {
-        let n: i64 = self.conn.query_row(&format!("SELECT COUNT(*) FROM {}", q(&form.name)), [], |r| r.get(0)).map_err(sql)?;
-        Ok(n > 0)
+        Ok(self.db.value(&format!("SELECT COUNT(*) FROM {}", q(&form.name)), &[])?.int().unwrap_or(0) > 0)
     }
 
     /// Lists of a field as stored: (List, SourceTableName, column), making
     /// the code table for legal values / comment legal.
-    fn store_choices(tx: &rusqlite::Transaction, form: &str, def: &FieldDef) -> Result<(Option<String>, Option<String>, Option<String>), DataError> {
+    fn store_choices(&self, form: &str, def: &FieldDef) -> Result<(Option<String>, Option<String>, Option<String>), DataError> {
         Ok(match def.kind {
             FieldType::Option => (Some(def.choices.join(",")), None, None),
             FieldType::LegalValues | FieldType::CommentLegal => {
                 let table = format!("code{form}{}", def.name).to_lowercase();
-                tx.execute_batch(&format!("DROP TABLE IF EXISTS {0}; CREATE TABLE {0} ({1} TEXT);", q(&table), q(&def.name))).map_err(sql)?;
+                self.db.batch(&format!("DROP TABLE IF EXISTS {0}; CREATE TABLE {0} ({1} TEXT);", q(&table), q(&def.name)))?;
                 for c in &def.choices {
-                    tx.execute(&format!("INSERT INTO {} VALUES (?1)", q(&table)), [c]).map_err(sql)?;
+                    self.db.exec(&format!("INSERT INTO {} VALUES (?1)", q(&table)), &vals![c])?;
                 }
                 (None, Some(table), Some(def.name.clone()))
             }
@@ -883,48 +878,42 @@ impl Project {
         }
         let table = form.page_table(old.page_id);
         let related_id = self.related_view(form, def)?;
-        let tx = self.conn.transaction().map_err(sql)?;
+        let tx = self.db.begin()?;
         if retyped {
             if old.def.kind.has_data() {
-                tx.execute_batch(&format!("ALTER TABLE {} DROP COLUMN {};", q(&table), q(&old.def.name))).map_err(sql)?;
+                self.db.batch(&format!("ALTER TABLE {} DROP COLUMN {};", q(&table), q(&old.def.name)))?;
             }
             if def.kind.has_data() {
-                tx.execute_batch(&format!("ALTER TABLE {} ADD COLUMN {} {};", q(&table), q(&def.name), def.kind.sql_type())).map_err(sql)?;
+                self.db.batch(&format!("ALTER TABLE {} ADD COLUMN {} {};", q(&table), q(&def.name), def.kind.sql_type()))?;
             }
         } else if renamed && def.kind.has_data() {
-            tx.execute_batch(&format!("ALTER TABLE {} RENAME COLUMN {} TO {};", q(&table), q(&old.def.name), q(&def.name))).map_err(sql)?;
+            self.db.batch(&format!("ALTER TABLE {} RENAME COLUMN {} TO {};", q(&table), q(&old.def.name), q(&def.name)))?;
         }
         if renamed || retyped {
             // an old code table goes with the old name
             let old_code = format!("code{}{}", form.name, old.def.name).to_lowercase();
-            tx.execute_batch(&format!("DROP TABLE IF EXISTS {};", q(&old_code))).map_err(sql)?;
+            self.db.batch(&format!("DROP TABLE IF EXISTS {};", q(&old_code)))?;
         }
-        let (list, source, column) = Self::store_choices(&tx, &form.name, def)?;
+        let (list, source, column) = self.store_choices(&form.name, def)?;
         if def.kind == FieldType::Related {
-            let r = related_id;
-            tx.execute("UPDATE metaFields SET RelatedViewId = ?1 WHERE FieldId = ?2", params![r, field_id]).map_err(sql)?;
-            if let Some(r) = r {
-                tx.execute("UPDATE metaViews SET IsRelatedView = 1 WHERE ViewId = ?1", [r]).map_err(sql)?;
+            self.db.exec("UPDATE metaFields SET RelatedViewId = ?1 WHERE FieldId = ?2", &vals![related_id, field_id])?;
+            if let Some(r) = related_id {
+                self.db.exec("UPDATE metaViews SET IsRelatedView = 1 WHERE ViewId = ?1", &vals![r])?;
             }
         }
-        tx.execute(
+        self.db.exec(
             "UPDATE metaFields SET Name = ?1, PromptText = ?2, FieldTypeId = ?3, IsRequired = ?4, IsReadOnly = ?5, MaxLength = ?6,
                 Lower = ?7, Upper = ?8, List = ?9, SourceTableName = ?10, CodeColumnName = ?11, TextColumnName = ?11 WHERE FieldId = ?12",
-            params![def.name, def.prompt, def.kind as i64, def.required, def.read_only, def.max_length, def.lower, def.upper, list, source, column, field_id],
-        )
-        .map_err(sql)?;
-        tx.commit().map_err(sql)?;
+            &vals![&def.name, &def.prompt, def.kind as i64, def.required, def.read_only, def.max_length, &def.lower, &def.upper, list, source, column, field_id],
+        )?;
+        tx.commit()?;
         if renamed {
             for r in self.rules(form)? {
                 let f2 = if r.field.eq_ignore_ascii_case(&old.def.name) { def.name.clone() } else { r.field.clone() };
                 let e2 = rename_in(&r.expression, &old.def.name, &def.name);
                 if f2 != r.field || e2 != r.expression {
-                    self.conn
-                        .execute("DELETE FROM metaRules WHERE ViewId = ?1 AND FieldName = ?2 AND Kind = ?3", params![form.view_id, r.field, r.kind.name()])
-                        .map_err(sql)?;
-                    self.conn
-                        .execute("INSERT OR REPLACE INTO metaRules VALUES (?1, ?2, ?3, ?4, ?5)", params![form.view_id, f2, r.kind.name(), e2, r.message])
-                        .map_err(sql)?;
+                    self.db.exec("DELETE FROM metaRules WHERE ViewId = ?1 AND FieldName = ?2 AND Kind = ?3", &vals![form.view_id, &r.field, r.kind.name()])?;
+                    self.put_rule(form.view_id, &f2, r.kind, &e2, &r.message)?;
                 }
             }
             let fresh = self.form(&form.name)?;
@@ -938,24 +927,21 @@ impl Project {
         let f = form.fields.iter().find(|f| f.field_id == field_id).ok_or_else(|| DataError::Format(format!("no field {field_id} in {}", form.name)))?.clone();
         let table = form.page_table(f.page_id);
         if f.def.kind.has_data() {
-            let used: i64 = self
-                .conn
-                .query_row(&format!("SELECT COUNT(*) FROM {} WHERE {} IS NOT NULL", q(&table), q(&f.def.name)), [], |r| r.get(0))
-                .map_err(sql)?;
+            let used = self.db.value(&format!("SELECT COUNT(*) FROM {} WHERE {} IS NOT NULL", q(&table), q(&f.def.name)), &[])?.int().unwrap_or(0);
             if used > 0 {
                 return Err(DataError::Format(format!("{} has data in {used} record(s), so it stays; you can hide it later with check code", f.def.name)));
             }
         }
-        let tx = self.conn.transaction().map_err(sql)?;
+        let tx = self.db.begin()?;
         if f.def.kind.has_data() {
-            tx.execute_batch(&format!("ALTER TABLE {} DROP COLUMN {};", q(&table), q(&f.def.name))).map_err(sql)?;
+            self.db.batch(&format!("ALTER TABLE {} DROP COLUMN {};", q(&table), q(&f.def.name)))?;
         }
         let code = format!("code{}{}", form.name, f.def.name).to_lowercase();
-        tx.execute_batch(&format!("DROP TABLE IF EXISTS {};", q(&code))).map_err(sql)?;
-        tx.execute("DELETE FROM metaFields WHERE FieldId = ?1", [field_id]).map_err(sql)?;
-        tx.commit().map_err(sql)?;
+        self.db.batch(&format!("DROP TABLE IF EXISTS {};", q(&code)))?;
+        self.db.exec("DELETE FROM metaFields WHERE FieldId = ?1", &vals![field_id])?;
+        tx.commit()?;
         self.ensure_rules()?;
-        self.conn.execute("DELETE FROM metaRules WHERE ViewId = ?1 AND FieldName = ?2", params![form.view_id, f.def.name]).map_err(sql)?;
+        self.db.exec("DELETE FROM metaRules WHERE ViewId = ?1 AND FieldName = ?2", &vals![form.view_id, &f.def.name])?;
         let fresh = self.form(&form.name)?;
         self.write_check_code(&fresh)?;
         Ok(())
@@ -969,11 +955,11 @@ impl Project {
         let j = if up { i.checked_sub(1) } else { (i + 1 < on_page.len()).then_some(i + 1) };
         let Some(j) = j else { return Ok(()) };
         on_page.swap(i, j);
-        let tx = self.conn.transaction().map_err(sql)?;
+        let tx = self.db.begin()?;
         for (k, id) in on_page.iter().enumerate() {
-            tx.execute("UPDATE metaFields SET TabIndex = ?1 WHERE FieldId = ?2", params![k as i64 + 1, id]).map_err(sql)?;
+            self.db.exec("UPDATE metaFields SET TabIndex = ?1 WHERE FieldId = ?2", &vals![k as i64 + 1, *id])?;
         }
-        tx.commit().map_err(sql)?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -981,7 +967,7 @@ impl Project {
         if name.trim().is_empty() {
             return Err(DataError::Format("a page needs a name".into()));
         }
-        self.conn.execute("UPDATE metaPages SET Name = ?1 WHERE PageId = ?2", params![name.trim(), page_id]).map_err(sql)?;
+        self.db.exec("UPDATE metaPages SET Name = ?1 WHERE PageId = ?2", &vals![name.trim(), page_id])?;
         Ok(())
     }
 
@@ -993,29 +979,28 @@ impl Project {
         if form.fields.iter().any(|f| f.page_id == page_id) {
             return Err(DataError::Format("move or delete the page's fields first".into()));
         }
-        let tx = self.conn.transaction().map_err(sql)?;
-        tx.execute_batch(&format!("DROP TABLE IF EXISTS {};", q(&form.page_table(page_id)))).map_err(sql)?;
-        tx.execute("DELETE FROM metaPages WHERE PageId = ?1", [page_id]).map_err(sql)?;
+        let tx = self.db.begin()?;
+        self.db.batch(&format!("DROP TABLE IF EXISTS {};", q(&form.page_table(page_id))))?;
+        self.db.exec("DELETE FROM metaPages WHERE PageId = ?1", &vals![page_id])?;
         let rest: Vec<i64> = form.pages.iter().filter(|p| p.page_id != page_id).map(|p| p.page_id).collect();
         for (k, id) in rest.iter().enumerate() {
-            tx.execute("UPDATE metaPages SET Position = ?1 WHERE PageId = ?2", params![k as i64, id]).map_err(sql)?;
+            self.db.exec("UPDATE metaPages SET Position = ?1 WHERE PageId = ?2", &vals![k as i64, *id])?;
         }
-        tx.commit().map_err(sql)?;
+        tx.commit()?;
         Ok(())
     }
 
-
     /// Remove a record for good (all its pages). Cannot be undone.
     pub fn purge_record(&mut self, form: &Form, global_id: &str) -> Result<(), DataError> {
-        let tx = self.conn.transaction().map_err(sql)?;
+        let tx = self.db.begin()?;
         for p in &form.pages {
-            tx.execute(&format!("DELETE FROM {} WHERE GlobalRecordId = ?1", q(&form.page_table(p.page_id))), [global_id]).map_err(sql)?;
+            self.db.exec(&format!("DELETE FROM {} WHERE GlobalRecordId = ?1", q(&form.page_table(p.page_id))), &vals![global_id])?;
         }
-        let n = tx.execute(&format!("DELETE FROM {} WHERE GlobalRecordId = ?1", q(&form.name)), [global_id]).map_err(sql)?;
+        let n = self.db.exec(&format!("DELETE FROM {} WHERE GlobalRecordId = ?1", q(&form.name)), &vals![global_id])?;
         if n == 0 {
             return Err(DataError::Format(format!("no record {global_id} in {}", form.name)));
         }
-        tx.commit().map_err(sql)?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -1034,10 +1019,7 @@ impl Project {
         if !f.def.kind.has_data() {
             return Ok(0);
         }
-        let n: i64 = self
-            .conn
-            .query_row(&format!("SELECT COUNT(*) FROM {} WHERE {} IS NOT NULL", q(&form.page_table(f.page_id)), q(&f.def.name)), [], |r| r.get(0))
-            .map_err(sql)?;
+        let n = self.db.value(&format!("SELECT COUNT(*) FROM {} WHERE {} IS NOT NULL", q(&form.page_table(f.page_id)), q(&f.def.name)), &[])?.int().unwrap_or(0);
         Ok(n as usize)
     }
 
@@ -1046,9 +1028,7 @@ impl Project {
     pub fn delete_field_and_data(&mut self, form: &Form, field_id: i64) -> Result<(), DataError> {
         let f = form.fields.iter().find(|f| f.field_id == field_id).ok_or_else(|| DataError::Format(format!("no field {field_id}")))?.clone();
         if f.def.kind.has_data() {
-            self.conn
-                .execute(&format!("UPDATE {} SET {} = NULL", q(&form.page_table(f.page_id)), q(&f.def.name)), [])
-                .map_err(sql)?;
+            self.db.exec(&format!("UPDATE {} SET {} = NULL", q(&form.page_table(f.page_id)), q(&f.def.name)), &[])?;
         }
         self.delete_field(form, field_id)
     }
@@ -1056,47 +1036,43 @@ impl Project {
     /// Remove a form: its fields, pages, records and data tables. Cannot be
     /// undone (ask first).
     pub fn delete_form(&mut self, form: &Form) -> Result<(), DataError> {
-        let tx = self.conn.transaction().map_err(sql)?;
+        self.ensure_rules()?;
+        let tx = self.db.begin()?;
         for f in &form.fields {
             let code = format!("code{}{}", form.name, f.def.name).to_lowercase();
-            tx.execute_batch(&format!("DROP TABLE IF EXISTS {};", q(&code))).map_err(sql)?;
+            self.db.batch(&format!("DROP TABLE IF EXISTS {};", q(&code)))?;
         }
         for p in &form.pages {
-            tx.execute_batch(&format!("DROP TABLE IF EXISTS {};", q(&form.page_table(p.page_id)))).map_err(sql)?;
+            self.db.batch(&format!("DROP TABLE IF EXISTS {};", q(&form.page_table(p.page_id))))?;
         }
-        tx.execute_batch(&format!("DROP TABLE IF EXISTS {};", q(&form.name))).map_err(sql)?;
-        tx.execute("DELETE FROM metaFields WHERE ViewId = ?1", [form.view_id]).map_err(sql)?;
-        tx.execute("DELETE FROM metaPages WHERE ViewId = ?1", [form.view_id]).map_err(sql)?;
-        tx.execute("DELETE FROM metaViews WHERE ViewId = ?1", [form.view_id]).map_err(sql)?;
-        tx.execute_batch(
-            "CREATE TABLE IF NOT EXISTS metaRules (ViewId INTEGER NOT NULL, FieldName TEXT NOT NULL COLLATE NOCASE, Kind TEXT NOT NULL,
-               Expression TEXT NOT NULL, Message TEXT, PRIMARY KEY (ViewId, FieldName, Kind));",
-        )
-        .map_err(sql)?;
-        tx.execute("DELETE FROM metaRules WHERE ViewId = ?1", [form.view_id]).map_err(sql)?;
-        tx.commit().map_err(sql)?;
+        self.db.batch(&format!("DROP TABLE IF EXISTS {};", q(&form.name)))?;
+        self.db.exec("DELETE FROM metaFields WHERE ViewId = ?1", &vals![form.view_id])?;
+        self.db.exec("DELETE FROM metaPages WHERE ViewId = ?1", &vals![form.view_id])?;
+        self.db.exec("DELETE FROM metaViews WHERE ViewId = ?1", &vals![form.view_id])?;
+        self.db.exec("DELETE FROM metaRules WHERE ViewId = ?1", &vals![form.view_id])?;
+        tx.commit()?;
         Ok(())
     }
 
-
     fn ensure_rules(&self) -> Result<(), DataError> {
-        self.conn
-            .execute_batch(
-                "CREATE TABLE IF NOT EXISTS metaRules (ViewId INTEGER NOT NULL, FieldName TEXT NOT NULL COLLATE NOCASE, Kind TEXT NOT NULL,
-                   Expression TEXT NOT NULL, Message TEXT, PRIMARY KEY (ViewId, FieldName, Kind));",
-            )
-            .map_err(sql)
+        self.db.batch(RULES)
+    }
+
+    /// Store one rule, replacing the field's rule of that kind.
+    fn put_rule(&self, view: i64, field: &str, kind: RuleKind, expression: &str, message: &str) -> Result<(), DataError> {
+        self.db.exec("DELETE FROM metaRules WHERE ViewId = ?1 AND lower(FieldName) = lower(?2) AND Kind = ?3", &vals![view, field, kind.name()])?;
+        self.db.exec("INSERT INTO metaRules (ViewId, FieldName, Kind, Expression, Message) VALUES (?1, ?2, ?3, ?4, ?5)", &vals![view, field, kind.name(), expression, message])?;
+        Ok(())
     }
 
     /// The form's check-code rules, in field order.
     pub fn rules(&self, form: &Form) -> Result<Vec<Rule>, DataError> {
         self.ensure_rules()?;
-        let mut st = self.conn.prepare("SELECT FieldName, Kind, Expression, IFNULL(Message, '') FROM metaRules WHERE ViewId = ?1").map_err(sql)?;
-        let mut v: Vec<Rule> = st
-            .query_map([form.view_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))
-            .map_err(sql)?
-            .filter_map(Result::ok)
-            .filter_map(|(field, kind, expression, message)| RuleKind::from_name(&kind).map(|kind| Rule { field, kind, expression, message }))
+        let mut v: Vec<Rule> = self
+            .db
+            .rows("SELECT FieldName, Kind, Expression, COALESCE(Message, '') FROM metaRules WHERE ViewId = ?1", &vals![form.view_id])?
+            .iter()
+            .filter_map(|r| RuleKind::from_name(&txt(&r[1])).map(|kind| Rule { field: txt(&r[0]), kind, expression: txt(&r[2]), message: txt(&r[3]) }))
             .collect();
         v.sort_by_key(|r| (form.fields.iter().position(|x| x.def.name.eq_ignore_ascii_case(&r.field)).unwrap_or(usize::MAX), r.kind as u8));
         Ok(v)
@@ -1110,18 +1086,11 @@ impl Project {
             return Err(DataError::Format(format!("no field called \"{field}\" in {}", form.name)));
         }
         match rule.filter(|(e, _)| !e.trim().is_empty()) {
-            Some((e, m)) => self
-                .conn
-                .execute(
-                    "INSERT OR REPLACE INTO metaRules (ViewId, FieldName, Kind, Expression, Message) VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![form.view_id, field, kind.name(), e.trim(), m.trim()],
-                )
-                .map_err(sql)?,
-            None => self
-                .conn
-                .execute("DELETE FROM metaRules WHERE ViewId = ?1 AND FieldName = ?2 AND Kind = ?3", params![form.view_id, field, kind.name()])
-                .map_err(sql)?,
-        };
+            Some((e, m)) => self.put_rule(form.view_id, field, kind, e.trim(), m.trim())?,
+            None => {
+                self.db.exec("DELETE FROM metaRules WHERE ViewId = ?1 AND lower(FieldName) = lower(?2) AND Kind = ?3", &vals![form.view_id, field, kind.name()])?;
+            }
+        }
         self.write_check_code(form)
     }
 
@@ -1173,10 +1142,9 @@ impl Project {
                 code.push_str(&format!("Field {name}\n    After\n{body}    End-After\nEnd-Field\n"));
             }
         }
-        self.conn.execute("UPDATE metaViews SET CheckCode = ?1 WHERE ViewId = ?2", params![code, form.view_id]).map_err(sql)?;
+        self.db.exec("UPDATE metaViews SET CheckCode = ?1 WHERE ViewId = ?2", &vals![code, form.view_id])?;
         Ok(())
     }
-
 
     /// The ViewId a related-form field opens (checked: another form of
     /// this project).
@@ -1193,9 +1161,7 @@ impl Project {
 
     /// Link a record of a related form to its parent record (FKEY).
     pub fn set_parent(&mut self, form: &Form, global_id: &str, parent: &str) -> Result<(), DataError> {
-        self.conn
-            .execute(&format!("UPDATE {} SET FKEY = ?1 WHERE GlobalRecordId = ?2", q(&form.name)), params![parent, global_id])
-            .map_err(sql)?;
+        self.db.exec(&format!("UPDATE {} SET FKEY = ?1 WHERE GlobalRecordId = ?2", q(&form.name)), &vals![parent, global_id])?;
         Ok(())
     }
 
@@ -1204,5 +1170,4 @@ impl Project {
         let f = self.form(child)?;
         Ok(self.records(&f)?.iter().filter(|r| !r.deleted && r.fkey.as_deref() == Some(parent)).count())
     }
-
 }

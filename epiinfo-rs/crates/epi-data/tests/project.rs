@@ -6,7 +6,17 @@ use epi_data::project::{validate, FieldDef, FieldType, FieldValue, Project};
 use epi_data::{ColumnData, Date};
 use std::path::PathBuf;
 
+/// A fresh place for a test project: a file, or — with EPI_PG set to a
+/// server address such as postgresql:/// — a fresh PostgreSQL database, so
+/// every test here also runs on PostgreSQL.
 fn tmp(name: &str) -> PathBuf {
+    if let Ok(server) = std::env::var("EPI_PG") {
+        let db = format!("epitest_{}", name.replace(['.', '-'], "_"));
+        let admin = epi_data::db::Db::postgres(&format!("{server}postgres")).unwrap();
+        admin.batch(&format!("DROP DATABASE IF EXISTS {db} WITH (FORCE)")).unwrap();
+        admin.batch(&format!("CREATE DATABASE {db}")).unwrap();
+        return PathBuf::from(format!("{server}{db}"));
+    }
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("project-tests");
     std::fs::create_dir_all(&dir).unwrap();
     let p = dir.join(name);
@@ -287,4 +297,40 @@ fn related_forms() {
     let fk = text(md.column("FKEY").unwrap());
     assert_eq!(gid, vec![Some(a.clone()), Some(b.clone())]);
     assert_eq!(fk, vec![Some(a.clone()), Some(a), Some(b)]);
+}
+
+/// Several people entering at once (PostgreSQL only): every record is kept
+/// and gets its own number.
+#[test]
+fn several_people_at_once() {
+    if std::env::var("EPI_PG").is_err() {
+        return;
+    }
+    let path = tmp("together.db");
+    let mut p = Project::create(&path, "Shared").unwrap();
+    let f = p.add_form("Cases").unwrap();
+    p.add_field("Cases", f.pages[0].page_id, &field("Name", FieldType::Text)).unwrap();
+    drop(p);
+    let threads: Vec<_> = (0..4)
+        .map(|k| {
+            let path = path.clone();
+            std::thread::spawn(move || {
+                let mut p = Project::open(&path).unwrap();
+                let f = p.form("Cases").unwrap();
+                for i in 0..25 {
+                    p.save(&f, None, &[v("Name", FieldValue::Text(format!("person {k} record {i}")))]).unwrap();
+                }
+            })
+        })
+        .collect();
+    for t in threads {
+        t.join().unwrap();
+    }
+    let p = Project::open(&path).unwrap();
+    let r = p.records(&p.form("Cases").unwrap()).unwrap();
+    assert_eq!(r.len(), 100);
+    let mut keys: Vec<i64> = r.iter().map(|x| x.unique_key).collect();
+    keys.dedup();
+    assert_eq!(keys, (1..=100).collect::<Vec<_>>());
+    assert_eq!(epi_data::open(&path, Some("Cases")).unwrap().rows(), 100);
 }
