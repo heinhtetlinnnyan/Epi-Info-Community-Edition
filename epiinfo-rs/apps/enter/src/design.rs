@@ -31,6 +31,8 @@ pub struct Draft {
     pub default: String,
     /// The "show only if" builder's rows (field, comparison, value).
     pub conditions: Vec<(String, &'static str, String)>,
+    /// Related form fields: the form the button opens (made if new).
+    pub related: String,
 }
 
 /// The comparisons the builder offers: (label, operator).
@@ -72,6 +74,7 @@ impl Draft {
             check_message: String::new(),
             default: String::new(),
             conditions: Vec::new(),
+            related: String::new(),
         }
     }
 
@@ -135,6 +138,7 @@ impl Draft {
             upper: d.upper.clone().unwrap_or_default(),
             max_length: d.max_length.map(|m| m.to_string()).unwrap_or_default(),
             choices: d.choices.join("\n"),
+            related: d.related.clone().unwrap_or_default(),
             ..Draft::new_field()
         }
     }
@@ -180,6 +184,14 @@ impl Draft {
                 if self.kind == FieldType::CommentLegal && d.choices.iter().any(|c| !c.contains('-')) {
                     return Err("comment legal choices are \"code- meaning\", e.g. 1- Male".into());
                 }
+            }
+            FieldType::Related => {
+                let t = self.related.trim();
+                if t.is_empty() {
+                    return Err("choose the form the button opens, or type a new form's name".into());
+                }
+                epi_data::project::check_name(t)?;
+                d.related = Some(t.to_string());
             }
             _ => {}
         }
@@ -338,6 +350,16 @@ pub fn outline(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer) {
     }
 }
 
+/// A related-form field naming a form that does not exist yet: make it.
+fn make_target(e: &mut Entry, def: &epi_data::project::FieldDef) -> Result<(), epi_data::DataError> {
+    if let (FieldType::Related, Some(t)) = (def.kind, &def.related) {
+        if !t.eq_ignore_ascii_case(&e.form.name) && !e.project.form_names()?.iter().any(|f| f.eq_ignore_ascii_case(t)) {
+            e.project.add_form(t)?;
+        }
+    }
+    Ok(())
+}
+
 /// A short name for a field type, for the field list.
 fn short(k: FieldType) -> &'static str {
     match k {
@@ -353,6 +375,7 @@ fn short(k: FieldType) -> &'static str {
         FieldType::Option => "option",
         FieldType::LegalValues => "list",
         FieldType::CommentLegal => "coded list",
+        FieldType::Related => "→ form",
     }
 }
 
@@ -404,6 +427,28 @@ pub fn editor(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer) {
                 ui.add(egui::TextEdit::multiline(&mut d.draft.choices).hint_text(hint).desired_rows(5).desired_width(260.0));
                 ui.end_row();
             }
+            FieldType::Related => {
+                ui.label("Opens form");
+                ui.vertical(|ui| {
+                    let others: Vec<String> = e.project.form_names().unwrap_or_default().into_iter().filter(|f| !f.eq_ignore_ascii_case(&form.name)).collect();
+                    if !others.is_empty() {
+                        ui.horizontal_wrapped(|ui| {
+                            for f in &others {
+                                if ui.selectable_label(d.draft.related.eq_ignore_ascii_case(f), f).clicked() {
+                                    d.draft.related = f.clone();
+                                }
+                            }
+                        });
+                    }
+                    ui.add(egui::TextEdit::singleline(&mut d.draft.related).hint_text("or a new form, e.g. Members").desired_width(220.0));
+                    let t = d.draft.related.trim();
+                    if !t.is_empty() && !others.iter().any(|f| f.eq_ignore_ascii_case(t)) && !t.eq_ignore_ascii_case(&form.name) {
+                        ui.label(egui::RichText::new(format!("{t} will be made as a new form")).small().weak());
+                    }
+                    ui.label(egui::RichText::new("In Enter the button lists that form's records for this record; new ones are linked to it.").small().weak());
+                });
+                ui.end_row();
+            }
             _ => {}
         }
     });
@@ -424,7 +469,7 @@ pub fn editor(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer) {
         if new {
             if ui.add_enabled(def.is_ok() && page_id.is_some(), egui::Button::new("Add to page")).clicked() {
                 let def = def.clone().expect("checked");
-                d.message = match e.project.add_field(&form.name, page_id.expect("checked"), &def).and_then(|f| save_rules(e, &f.def.name, &d.draft).map(|_| f)) {
+                d.message = match make_target(e, &def).and_then(|_| e.project.add_field(&form.name, page_id.expect("checked"), &def)).and_then(|f| save_rules(e, &f.def.name, &d.draft).map(|_| f)) {
                     Ok(f) => {
                         d.draft = Draft::new_field();
                         format!("{} added", f.def.name)
@@ -437,7 +482,7 @@ pub fn editor(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer) {
             let id = d.draft.field_id.expect("existing field");
             if ui.add_enabled(def.is_ok(), egui::Button::new("Save changes")).clicked() {
                 let def = def.clone().expect("checked");
-                d.message = match e.project.update_field(&form, id, &def).and_then(|_| save_rules(e, &def.name, &d.draft)) {
+                d.message = match make_target(e, &def).and_then(|_| e.project.update_field(&form, id, &def)).and_then(|_| save_rules(e, &def.name, &d.draft)) {
                     Ok(()) => "Saved".into(),
                     Err(err) => err.to_string(),
                 };

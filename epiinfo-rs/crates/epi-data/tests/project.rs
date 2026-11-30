@@ -243,3 +243,48 @@ fn show_if_rules() {
     p.set_show_if(&f, "Onset", None).unwrap();
     assert!(p.show_if_rules(&f).unwrap().is_empty());
 }
+
+#[test]
+fn related_forms() {
+    let path = tmp("household.db");
+    let mut p = Project::create(&path, "Survey").unwrap();
+    let h = p.add_form("Household").unwrap();
+    let m = p.add_form("Members").unwrap();
+    p.add_field("Household", h.pages[0].page_id, &field("Village", FieldType::Text)).unwrap();
+    p.add_field("Members", m.pages[0].page_id, &field("Name", FieldType::Text)).unwrap();
+    // the button needs a target, and not its own form
+    assert!(p.add_field("Household", h.pages[0].page_id, &field("People", FieldType::Related)).is_err());
+    let mut own = field("People", FieldType::Related);
+    own.related = Some("Household".into());
+    assert!(p.add_field("Household", h.pages[0].page_id, &own).is_err());
+    let mut btn = field("People", FieldType::Related);
+    btn.related = Some("Members".into());
+    p.add_field("Household", h.pages[0].page_id, &btn).unwrap();
+    let h = p.form("Household").unwrap();
+    let people = h.fields.iter().find(|f| f.def.name == "People").unwrap();
+    assert_eq!(people.def.related.as_deref(), Some("Members"));
+
+    let m = p.form("Members").unwrap();
+    let a = p.save(&h, None, &[v("Village", FieldValue::Text("Loikaw".into()))]).unwrap();
+    let b = p.save(&h, None, &[v("Village", FieldValue::Text("Demoso".into()))]).unwrap();
+    for (name, parent) in [("Mya", &a), ("Hla", &a), ("Aung", &b)] {
+        let id = p.save(&m, None, &[v("Name", FieldValue::Text(name.into()))]).unwrap();
+        p.set_parent(&m, &id, parent).unwrap();
+    }
+    assert_eq!(p.children("Members", &a).unwrap(), 2);
+    assert_eq!(p.children("Members", &b).unwrap(), 1);
+
+    // Analysis: the parent shows GlobalRecordId, the child FKEY, so RELATE joins them
+    let hd = epi_data::open(&path, Some("Household")).unwrap();
+    let md = epi_data::open(&path, Some("Members")).unwrap();
+    assert!(hd.column("People").is_none());
+    assert!(hd.column("FKEY").is_none() && md.column("GlobalRecordId").is_none());
+    let text = |c: &epi_data::Column| match &c.data {
+        ColumnData::Text(x) => x.clone(),
+        _ => panic!("text"),
+    };
+    let gid = text(hd.column("GlobalRecordId").unwrap());
+    let fk = text(md.column("FKEY").unwrap());
+    assert_eq!(gid, vec![Some(a.clone()), Some(b.clone())]);
+    assert_eq!(fk, vec![Some(a.clone()), Some(a), Some(b)]);
+}

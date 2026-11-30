@@ -495,6 +495,11 @@ impl Parser {
             keys.push((a, b));
         }
         self.skip_newlines();
+        // RELATE Members: a related form of the project read (Epi Info 7),
+        // linked by the parent's GlobalRecordId and the child's FKEY
+        if keys.is_empty() && !merge && !source.file {
+            keys.push(("GlobalRecordId".to_string(), "FKEY".to_string()));
+        }
         if keys.is_empty() {
             return Err(self.err_at(line, format!("{cmd} needs the key that links the records, e.g. ID::ID")));
         }

@@ -137,12 +137,13 @@ impl Session {
         if src.file {
             let p = epi_data::resolve(&self.base_dir, &src.path);
             epi_data::open(&p, src.what.as_deref()).map_err(|e| e.to_string())
+        } else if let Some((_, d)) = self.tables.iter().find(|(n, _)| n.eq_ignore_ascii_case(&src.path)) {
+            Ok(d.clone())
+        } else if let Some(d) = self.source_file.as_ref().and_then(|f| epi_data::open(f, Some(&src.path)).ok()) {
+            // another form of the project read
+            Ok(d)
         } else {
-            self.tables
-                .iter()
-                .find(|(n, _)| n.eq_ignore_ascii_case(&src.path))
-                .map(|(_, d)| d.clone())
-                .ok_or_else(|| format!("there is no table called \"{}\" in this session; give a file in braces, e.g. {{lab.csv}}", src.path))
+            Err(format!("there is no table or form called \"{}\"; give a file in braces, e.g. {{lab.csv}}", src.path))
         }
     }
 

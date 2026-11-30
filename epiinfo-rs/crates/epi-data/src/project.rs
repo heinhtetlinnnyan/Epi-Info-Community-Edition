@@ -35,6 +35,8 @@ pub enum FieldType {
     LegalValues = 17,
     /// One of a list of "code- meaning" entries, stored as the entry.
     CommentLegal = 19,
+    /// A button opening another form's records linked to this one (FKEY).
+    Related = 20,
 }
 
 impl FieldType {
@@ -53,13 +55,14 @@ impl FieldType {
             12 => Option,
             17 => LegalValues,
             19 => CommentLegal,
+            20 => Related,
             _ => return None,
         })
     }
 
     /// Whether the field stores a value.
     pub fn has_data(self) -> bool {
-        self != FieldType::Label
+        !matches!(self, FieldType::Label | FieldType::Related)
     }
 
     fn sql_type(self) -> &'static str {
@@ -85,10 +88,11 @@ impl FieldType {
             Option => "Option (pick one)",
             LegalValues => "Legal values",
             CommentLegal => "Comment legal (code- meaning)",
+            Related => "Related form (button)",
         }
     }
 
-    pub const ALL: [FieldType; 12] = [
+    pub const ALL: [FieldType; 13] = [
         FieldType::Text,
         FieldType::Label,
         FieldType::Uppercase,
@@ -101,6 +105,7 @@ impl FieldType {
         FieldType::Option,
         FieldType::LegalValues,
         FieldType::CommentLegal,
+        FieldType::Related,
     ];
 }
 
@@ -123,6 +128,8 @@ pub struct FieldDef {
     pub left: f64,
     pub width: f64,
     pub height: f64,
+    /// Related form fields: the form the button opens.
+    pub related: Option<String>,
 }
 
 impl FieldDef {
@@ -141,6 +148,7 @@ impl FieldDef {
             left: 0.0,
             width: 0.3,
             height: 0.04,
+            related: None,
         }
     }
 }
@@ -199,6 +207,8 @@ pub struct RecordId {
     pub unique_key: i64,
     pub global_id: String,
     pub deleted: bool,
+    /// The parent record's GlobalRecordId (records of a related form).
+    pub fkey: Option<String>,
 }
 
 fn sql(e: rusqlite::Error) -> DataError {
@@ -579,6 +589,7 @@ impl Project {
         if matches!(def.kind, FieldType::Option | FieldType::LegalValues | FieldType::CommentLegal) && def.choices.is_empty() {
             return Err(DataError::Format(format!("{} needs its list of choices", def.name)));
         }
+        let related_id = self.related_view(&f, def)?;
         let tab: i64 = f.fields.iter().filter(|x| x.page_id == page_id).map(|x| x.tab_index + 1).max().unwrap_or(1);
         let tx = self.conn.transaction().map_err(sql)?;
         // lists: option fields keep theirs in List; legal values and comment
@@ -618,6 +629,10 @@ impl Project {
         )
         .map_err(sql)?;
         let field_id = tx.last_insert_rowid();
+        if let Some(r) = related_id {
+            tx.execute("UPDATE metaFields SET RelatedViewId = ?1 WHERE FieldId = ?2", params![r, field_id]).map_err(sql)?;
+            tx.execute("UPDATE metaViews SET IsRelatedView = 1 WHERE ViewId = ?1", [r]).map_err(sql)?;
+        }
         if def.kind.has_data() {
             tx.execute_batch(&format!("ALTER TABLE {} ADD COLUMN {} {};", q(&f.page_table(page_id)), q(&def.name), def.kind.sql_type())).map_err(sql)?;
         }
@@ -641,24 +656,25 @@ impl Project {
                 "SELECT f.FieldId, f.PageId, IFNULL(f.TabIndex, 0), f.Name, IFNULL(f.PromptText, ''), f.FieldTypeId, f.IsRequired, f.IsReadOnly,
                         f.Lower, f.Upper, f.MaxLength, f.List, f.SourceTableName, f.TextColumnName,
                         IFNULL(f.ControlTopPositionPercentage, 0), IFNULL(f.ControlLeftPositionPercentage, 0),
-                        IFNULL(f.ControlWidthPercentage, 0.3), IFNULL(f.ControlHeightPercentage, 0.04)
+                        IFNULL(f.ControlWidthPercentage, 0.3), IFNULL(f.ControlHeightPercentage, 0.04),
+                        (SELECT v.Name FROM metaViews v WHERE v.ViewId = f.RelatedViewId)
                  FROM metaFields f JOIN metaPages p ON p.PageId = f.PageId
                  WHERE f.ViewId = ?1 ORDER BY p.Position, f.TabIndex, f.FieldId",
             )
             .map_err(sql)?;
-        type Raw = (i64, i64, i64, String, String, i64, bool, bool, Option<String>, Option<String>, Option<u32>, Option<String>, Option<String>, Option<String>, f64, f64, f64, f64);
+        type Raw = (i64, i64, i64, String, String, i64, bool, bool, Option<String>, Option<String>, Option<u32>, Option<String>, Option<String>, Option<String>, f64, f64, f64, f64, Option<String>);
         let raws: Vec<Raw> = st
             .query_map([view_id], |r| {
                 Ok((
                     r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get::<_, i64>(6)? != 0, r.get::<_, i64>(7)? != 0,
-                    r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?, r.get(12)?, r.get(13)?, r.get(14)?, r.get(15)?, r.get(16)?, r.get(17)?,
+                    r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?, r.get(12)?, r.get(13)?, r.get(14)?, r.get(15)?, r.get(16)?, r.get(17)?, r.get(18)?,
                 ))
             })
             .map_err(sql)?
             .collect::<Result<_, _>>()
             .map_err(sql)?;
         let mut fields = Vec::new();
-        for (field_id, page_id, tab_index, fname_, prompt, ty, required, read_only, lower, upper, max_length, list, src, col, top, left, width, height) in raws {
+        for (field_id, page_id, tab_index, fname_, prompt, ty, required, read_only, lower, upper, max_length, list, src, col, top, left, width, height, related) in raws {
             let Some(kind) = FieldType::from_id(ty) else { continue };
             let choices = match kind {
                 FieldType::Option => list.as_deref().map(|l| l.split("||").next().unwrap_or("").split(',').map(|s| s.trim().to_string()).collect()).unwrap_or_default(),
@@ -676,7 +692,7 @@ impl Project {
                 field_id,
                 page_id,
                 tab_index,
-                def: FieldDef { name: fname_, prompt, kind, required, read_only, lower, upper, max_length, choices, top, left, width, height },
+                def: FieldDef { name: fname_, prompt, kind, required, read_only, lower, upper, max_length, choices, top, left, width, height, related },
             });
         }
         Ok(Form { view_id, name: fname, pages, fields })
@@ -686,10 +702,10 @@ impl Project {
     pub fn records(&self, form: &Form) -> Result<Vec<RecordId>, DataError> {
         let mut st = self
             .conn
-            .prepare(&format!("SELECT UniqueKey, GlobalRecordId, IFNULL(RECSTATUS, 1) FROM {} ORDER BY UniqueKey", q(&form.name)))
+            .prepare(&format!("SELECT UniqueKey, GlobalRecordId, IFNULL(RECSTATUS, 1), FKEY FROM {} ORDER BY UniqueKey", q(&form.name)))
             .map_err(sql)?;
         let v = st
-            .query_map([], |r| Ok(RecordId { unique_key: r.get(0)?, global_id: r.get(1)?, deleted: r.get::<_, i64>(2)? == 0 }))
+            .query_map([], |r| Ok(RecordId { unique_key: r.get(0)?, global_id: r.get(1)?, deleted: r.get::<_, i64>(2)? == 0, fkey: r.get(3)? }))
             .map_err(sql)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(sql)?;
@@ -848,6 +864,7 @@ impl Project {
             return Err(DataError::Format(format!("{} needs its list of choices", def.name)));
         }
         let table = form.page_table(old.page_id);
+        let related_id = self.related_view(form, def)?;
         let tx = self.conn.transaction().map_err(sql)?;
         if retyped {
             if old.def.kind.has_data() {
@@ -865,6 +882,13 @@ impl Project {
             tx.execute_batch(&format!("DROP TABLE IF EXISTS {};", q(&old_code))).map_err(sql)?;
         }
         let (list, source, column) = Self::store_choices(&tx, &form.name, def)?;
+        if def.kind == FieldType::Related {
+            let r = related_id;
+            tx.execute("UPDATE metaFields SET RelatedViewId = ?1 WHERE FieldId = ?2", params![r, field_id]).map_err(sql)?;
+            if let Some(r) = r {
+                tx.execute("UPDATE metaViews SET IsRelatedView = 1 WHERE ViewId = ?1", [r]).map_err(sql)?;
+            }
+        }
         tx.execute(
             "UPDATE metaFields SET Name = ?1, PromptText = ?2, FieldTypeId = ?3, IsRequired = ?4, IsReadOnly = ?5, MaxLength = ?6,
                 Lower = ?7, Upper = ?8, List = ?9, SourceTableName = ?10, CodeColumnName = ?11, TextColumnName = ?11 WHERE FieldId = ?12",
@@ -1133,6 +1157,34 @@ impl Project {
         }
         self.conn.execute("UPDATE metaViews SET CheckCode = ?1 WHERE ViewId = ?2", params![code, form.view_id]).map_err(sql)?;
         Ok(())
+    }
+
+
+    /// The ViewId a related-form field opens (checked: another form of
+    /// this project).
+    fn related_view(&self, form: &Form, def: &FieldDef) -> Result<Option<i64>, DataError> {
+        if def.kind != FieldType::Related {
+            return Ok(None);
+        }
+        let target = def.related.as_deref().filter(|t| !t.trim().is_empty()).ok_or_else(|| DataError::Format(format!("{}: choose the form it opens", def.name)))?;
+        if target.eq_ignore_ascii_case(&form.name) {
+            return Err(DataError::Format(format!("{}: a form cannot open itself", def.name)));
+        }
+        self.view_id(target).map(Some)
+    }
+
+    /// Link a record of a related form to its parent record (FKEY).
+    pub fn set_parent(&mut self, form: &Form, global_id: &str, parent: &str) -> Result<(), DataError> {
+        self.conn
+            .execute(&format!("UPDATE {} SET FKEY = ?1 WHERE GlobalRecordId = ?2", q(&form.name)), params![parent, global_id])
+            .map_err(sql)?;
+        Ok(())
+    }
+
+    /// How many (not deleted) records of `child` belong to `parent`.
+    pub fn children(&self, child: &str, parent: &str) -> Result<usize, DataError> {
+        let f = self.form(child)?;
+        Ok(self.records(&f)?.iter().filter(|r| !r.deleted && r.fkey.as_deref() == Some(parent)).count())
     }
 
 }

@@ -40,6 +40,16 @@ struct App {
     import_from: String,
     import_error: Option<String>,
     shot: Option<Screenshot>,
+    /// Related forms opened from parent records, outermost first: where to
+    /// come back to (form, its parent filter, record, button text).
+    trail: Vec<Back>,
+}
+
+struct Back {
+    form: String,
+    parent: Option<String>,
+    record: String,
+    title: String,
 }
 
 /// What a confirmation removes, for good.
@@ -85,6 +95,7 @@ impl App {
             import_from: String::new(),
             import_error: None,
             shot: shot.map(|path| Screenshot { path, frames: 0, requested: false, done: Arc::new(AtomicBool::new(false)) }),
+            trail: Vec::new(),
         };
         if file.is_some() {
             app.open_project(form.as_deref());
@@ -98,6 +109,7 @@ impl App {
 
     fn open_project(&mut self, form: Option<&str>) {
         self.save_current();
+        self.trail.clear();
         match Project::open(&self.resolved()) {
             Ok(p) => {
                 self.forms = p.form_names().unwrap_or_default();
@@ -124,6 +136,59 @@ impl App {
                 self.entry = Some(e);
             }
             Err(e) => self.status = e.to_string(),
+        }
+    }
+
+    /// A related-form button: save this record, open the linked records.
+    fn open_related(&mut self, field: usize) {
+        let Some(e) = &mut self.entry else { return };
+        let Some(f) = e.form.fields.get(field) else { return };
+        let (target, title) = (f.def.related.clone().unwrap_or_default(), if f.def.prompt.is_empty() { f.def.name.clone() } else { f.def.prompt.clone() });
+        let gid = match e.save_for_link() {
+            Ok(Some(g)) => g,
+            Ok(None) => {
+                self.status = "Not saved: fix the fields marked in red first.".into();
+                return;
+            }
+            Err(err) => {
+                self.status = format!("Could not save: {err}");
+                return;
+            }
+        };
+        let back = Back { form: e.form.name.clone(), parent: e.parent.clone(), record: gid.clone(), title: format!("{} {}", e.form.name, e.position_text().to_lowercase()) };
+        let e = self.entry.take().unwrap();
+        let project = e.project;
+        match Entry::open_with(project, &target, Some(gid)) {
+            Ok(child) => {
+                self.status = format!("{title}: {} record(s) for this {}", child.records.len(), back.form);
+                self.trail.push(back);
+                self.entry = Some(child);
+            }
+            Err(err) => {
+                self.status = format!("Could not open {target}: {err}");
+                self.trail.clear();
+                // reopen the parent so nothing is lost
+                if let Ok(p) = Project::open(&self.resolved()) {
+                    self.open_form_in(p, &back.form);
+                }
+            }
+        }
+    }
+
+    /// Back from a related form to the record that opened it.
+    fn go_back(&mut self) {
+        self.save_current();
+        if self.entry.as_ref().is_some_and(|e| !e.errors.is_empty()) {
+            return;
+        }
+        let (Some(b), Some(e)) = (self.trail.pop(), self.entry.take()) else { return };
+        match Entry::open_with(e.project, &b.form, b.parent) {
+            Ok(mut p) => {
+                let _ = p.go_to_id(&b.record);
+                self.status = format!("Back to {}. {}", p.form.name, p.position_text());
+                self.entry = Some(p);
+            }
+            Err(err) => self.status = format!("Could not go back: {err}"),
         }
     }
 
@@ -259,7 +324,7 @@ impl App {
                     }
                 });
                 if pick != current {
-                    self.open_project(Some(&pick));
+                    self.open_project(Some(&pick)); // also leaves any related-form trail
                 }
             }
             if self.entry.is_some() {
@@ -284,6 +349,17 @@ impl App {
     fn record_bar(&mut self, ui: &mut egui::Ui) {
         let Some(e) = &self.entry else { return };
         let (pos, deleted, changed, n, name) = (e.position_text(), e.current_deleted(), e.changed(), e.records.len(), e.form.name.clone());
+        if let Some(b) = self.trail.last() {
+            let mut back = false;
+            ui.horizontal(|ui| {
+                back = ui.button(format!("◀ Back to {}", b.form)).on_hover_text("Save and return to the record that opened this form").clicked();
+                ui.label(egui::RichText::new(format!("{name} of {}", b.title)).weak());
+            });
+            if back {
+                self.go_back();
+                return;
+            }
+        }
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(&name).strong());
             ui.separator();
@@ -349,13 +425,16 @@ impl App {
             ui.separator();
         }
         let page_id = e.form.pages.get(e.page).map(|p| p.page_id);
-        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+        let clicked = egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             ui.set_max_width(760.0);
             e.calculate();
             let shown = e.shown();
             let calc = calculated(&e.form, &e.rules);
-            fields_grid(ui, "fields", &e.form, page_id, &mut e.buf, &e.errors, &shown, &calc);
+            fields_grid(ui, "fields", &e.form, page_id, &mut e.buf, &e.errors, &shown, &calc, &e.child_counts)
         });
+        if let Some(i) = clicked.inner {
+            self.open_related(i);
+        }
     }
 
     /// Nothing open: open, demo, or start a new project.
@@ -490,7 +569,7 @@ impl App {
             ui.separator();
             let shown = model::shown_for(&e.form, &e.rules, &d.preview);
             let calc = calculated(&e.form, &e.rules);
-            fields_grid(ui, "preview", &e.form, page_id, &mut d.preview, &[], &shown, &calc);
+            fields_grid(ui, "preview", &e.form, page_id, &mut d.preview, &[], &shown, &calc, &[]);
         };
         // preview beside the editor when there is room, else below it
         if ui.available_width() >= 1000.0 {
@@ -536,7 +615,9 @@ fn fields_grid(
     errors: &[(usize, String)],
     shown: &[bool],
     calc: &[bool],
-) {
+    counts: &[usize],
+) -> Option<usize> {
+    let mut clicked = None;
     egui::Grid::new(id).num_columns(2).spacing([18.0, 10.0]).min_col_width(150.0).show(ui, |ui| {
         for (i, f) in form.fields.iter().enumerate() {
             if Some(f.page_id) != page_id || !shown.get(i).copied().unwrap_or(true) {
@@ -546,6 +627,17 @@ fn fields_grid(
             if d.kind == FieldType::Label {
                 ui.label(egui::RichText::new(&d.prompt).heading());
                 ui.label("");
+                ui.end_row();
+                continue;
+            }
+            if d.kind == FieldType::Related {
+                let title = if d.prompt.is_empty() { d.name.clone() } else { d.prompt.clone() };
+                ui.label("");
+                let n = counts.get(i).copied().unwrap_or(0);
+                let target = d.related.clone().unwrap_or_default();
+                if ui.button(egui::RichText::new(format!("{title} ({n}) →")).strong()).on_hover_text(format!("Open the {target} records of this record (saves it first)")).clicked() {
+                    clicked = Some(i);
+                }
                 ui.end_row();
                 continue;
             }
@@ -571,6 +663,7 @@ fn fields_grid(
             ui.end_row();
         }
     });
+    clicked
 }
 
 /// The input for one field; edits `text` (see model::Buffer).
@@ -640,7 +733,7 @@ fn field_widget(ui: &mut egui::Ui, key: (&str, usize), d: &epi_data::project::Fi
                 }
             });
         }
-        FieldType::Label => {}
+        FieldType::Label | FieldType::Related => {}
     }
 }
 
@@ -793,7 +886,7 @@ mod tests {
         for len in [0, 2, form.fields.len()] {
             let mut buf = vec![String::new(); len];
             let mut out = ctx.run_ui(Default::default(), |ui| {
-                egui::CentralPanel::default().show(ui, |ui| fields_grid(ui, "t", &form, page, &mut buf, &[], &[], &[]));
+                egui::CentralPanel::default().show(ui, |ui| { fields_grid(ui, "t", &form, page, &mut buf, &[], &[], &[], &[]); });
             });
             out.textures_delta.clear(); // headless: nothing uploads the fonts
 

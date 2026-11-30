@@ -95,6 +95,20 @@ pub struct Entry {
     pub rule_problems: Vec<(String, String)>,
     /// The rules' expressions as written (field index, kind, text).
     rule_texts: Vec<(usize, RuleKind, String)>,
+    /// A related form opened from a parent record: that record's
+    /// GlobalRecordId. Only its records are shown; new ones link to it.
+    pub parent: Option<String>,
+    /// Per field: how many linked records a related-form button has.
+    pub child_counts: Vec<usize>,
+}
+
+/// A form's records; with a parent, only those linked to it.
+fn fetch(project: &Project, form: &Form, parent: Option<&str>) -> Result<Vec<RecordId>, DataError> {
+    let mut r = project.records(form)?;
+    if let Some(p) = parent {
+        r.retain(|x| x.fkey.as_deref() == Some(p));
+    }
+    Ok(r)
 }
 
 /// One record as a dataset (one row), for evaluating rules. A field whose
@@ -144,8 +158,13 @@ fn val_text(kind: FieldType, v: &Val) -> String {
 
 impl Entry {
     pub fn open(project: Project, form_name: &str) -> Result<Entry, DataError> {
+        Entry::open_with(project, form_name, None)
+    }
+
+    /// Open a form; with `parent`, only the records linked to that record.
+    pub fn open_with(project: Project, form_name: &str, parent: Option<String>) -> Result<Entry, DataError> {
         let form = project.form(form_name)?;
-        let records = project.records(&form)?;
+        let records = fetch(&project, &form, parent.as_deref())?;
         let mut e = Entry {
             buf: blank(&form),
             saved: blank(&form),
@@ -158,6 +177,8 @@ impl Entry {
             rules: Vec::new(),
             rule_problems: Vec::new(),
             rule_texts: Vec::new(),
+            parent,
+            child_counts: Vec::new(),
         };
         e.load_rules()?;
         if e.records.is_empty() {
@@ -166,7 +187,63 @@ impl Entry {
         if !e.records.is_empty() {
             e.go(Position::Record(e.records.len() - 1))?;
         }
+        e.count_children();
         Ok(e)
+    }
+
+    /// The GlobalRecordId of the record shown (None for an unsaved one).
+    pub fn current_id(&self) -> Option<String> {
+        match self.at {
+            Position::Record(i) => self.records.get(i).map(|r| r.global_id.clone()),
+            Position::New => None,
+        }
+    }
+
+    /// Show the record with this GlobalRecordId (if it is here).
+    pub fn go_to_id(&mut self, gid: &str) -> Result<bool, DataError> {
+        match self.records.iter().position(|r| r.global_id == gid) {
+            Some(i) => self.go(Position::Record(i)),
+            None => Ok(true),
+        }
+    }
+
+    /// Save the record shown, even a blank new one, so records of a related
+    /// form can link to it. None (errors shown) if it cannot be saved.
+    pub fn save_for_link(&mut self) -> Result<Option<String>, DataError> {
+        if !self.save()? {
+            return Ok(None);
+        }
+        if self.at == Position::New {
+            let vals = match self.checked_values() {
+                Ok(v) => v,
+                Err(errs) => {
+                    self.errors = errs;
+                    return Ok(None);
+                }
+            };
+            let gid = self.project.save(&self.form, None, &vals)?;
+            if let Some(p) = &self.parent {
+                self.project.set_parent(&self.form, &gid, p)?;
+            }
+            self.records = fetch(&self.project, &self.form, self.parent.as_deref())?;
+            self.at = Position::Record(self.records.iter().position(|r| r.global_id == gid).unwrap_or(self.records.len() - 1));
+            self.saved = self.buf.clone();
+        }
+        Ok(self.current_id())
+    }
+
+    /// Refresh the record counts shown on related-form buttons.
+    pub fn count_children(&mut self) {
+        let gid = self.current_id();
+        self.child_counts = self
+            .form
+            .fields
+            .iter()
+            .map(|f| match (&f.def.related, &gid) {
+                (Some(t), Some(g)) if f.def.kind == FieldType::Related => self.project.children(t, g).unwrap_or(0),
+                _ => 0,
+            })
+            .collect();
     }
 
     /// The expression text of field `i`'s rule of `kind` (empty if none).
@@ -262,7 +339,7 @@ impl Entry {
     pub fn reload(&mut self) -> Result<(), DataError> {
         self.form = self.project.form(&self.form.name)?;
         self.load_rules()?;
-        self.records = self.project.records(&self.form)?;
+        self.records = fetch(&self.project, &self.form, self.parent.as_deref())?;
         self.errors.clear();
         self.page = self.page.min(self.form.pages.len().saturating_sub(1));
         let at = match self.at {
@@ -276,6 +353,7 @@ impl Entry {
             Position::New => blank(&self.form),
         };
         self.saved = if at == Position::New { blank(&self.form) } else { self.buf.clone() };
+        self.count_children();
         Ok(())
     }
 
@@ -301,8 +379,12 @@ impl Entry {
             Position::Record(i) => Some(self.records[i].global_id.clone()),
             Position::New => None,
         };
+        let new = gid.is_none();
         let gid = self.project.save(&self.form, gid.as_deref(), &vals)?;
-        self.records = self.project.records(&self.form)?;
+        if let (true, Some(p)) = (new, &self.parent) {
+            self.project.set_parent(&self.form, &gid, p)?;
+        }
+        self.records = fetch(&self.project, &self.form, self.parent.as_deref())?;
         if self.at == Position::New {
             self.at = Position::Record(self.records.iter().position(|r| r.global_id == gid).unwrap_or(self.records.len() - 1));
         }
@@ -327,6 +409,7 @@ impl Entry {
         if to == Position::New {
             self.apply_defaults();
         }
+        self.count_children();
         Ok(true)
     }
 
@@ -353,7 +436,7 @@ impl Entry {
         if let Position::Record(i) = self.at {
             let r = self.records[i].clone();
             self.project.set_deleted(&self.form, &r.global_id, !r.deleted)?;
-            self.records = self.project.records(&self.form)?;
+            self.records = fetch(&self.project, &self.form, self.parent.as_deref())?;
         }
         Ok(())
     }
@@ -516,6 +599,47 @@ mod tests {
         assert!(!e.save().unwrap());
         assert!(e.errors[0].1.contains("between 2026-01-01 and 2026-12-31"), "{:?}", e.errors);
     }
+
+    #[test]
+    fn related_form_records_link_to_their_parent() {
+        let mut e = demo("related.db");
+        let page = e.form.pages[0].page_id;
+        e.project.add_form("Contacts").unwrap();
+        let c = e.project.form("Contacts").unwrap();
+        e.project.add_field("Contacts", c.pages[0].page_id, &FieldDef::new("Contact", "Contact name", FieldType::Text)).unwrap();
+        let mut b = FieldDef::new("ContactList", "Contacts", FieldType::Related);
+        b.related = Some("Contacts".into());
+        e.project.add_field("Outbreak", page, &b).unwrap();
+        e.reload().unwrap();
+        let btn = e.form.fields.iter().position(|f| f.def.name == "ContactList").unwrap();
+
+        // a case must pass its checks before contacts can link to it
+        set(&mut e, "Age", "30");
+        assert_eq!(e.save_for_link().unwrap(), None);
+        assert!(!e.errors.is_empty());
+        set(&mut e, "CaseID", "C1");
+        let case1 = e.save_for_link().unwrap().expect("saved");
+        let mut child = Entry::open_with(e.project, "Contacts", Some(case1.clone())).unwrap();
+        assert!(child.records.is_empty());
+        for n in ["Mya", "Hla"] {
+            set(&mut child, "Contact", n);
+            assert!(child.next().unwrap());
+        }
+        assert_eq!(child.records.len(), 2);
+        // back to the case: the button counts 2
+        let mut e = Entry::open_with(child.project, "Outbreak", None).unwrap();
+        e.go_to_id(&case1).unwrap();
+        assert_eq!(e.child_counts[btn], 2);
+        // a second case has its own (none yet)
+        e.go(Position::New).unwrap();
+        set(&mut e, "CaseID", "C2");
+        let case2 = e.save_for_link().unwrap().unwrap();
+        assert_ne!(case1, case2);
+        assert_eq!(e.child_counts.get(btn).copied().unwrap_or(0), 0);
+        let child = Entry::open_with(e.project, "Contacts", Some(case2)).unwrap();
+        assert!(child.records.is_empty());
+    }
+
 }
 
 #[cfg(test)]

@@ -71,3 +71,35 @@ fn relate_all_and_matching() {
     assert_eq!(d.rows(), 3);
     assert!(run("READ {cases.csv}\nRELATE {lab.csv} ID\n").unwrap_err().contains("expected ':'"));
 }
+
+/// A household survey made in Enter: Members is a related form of
+/// Household, so `RELATE Members` needs no keys.
+#[test]
+fn relate_a_related_form() {
+    use epi_data::project::{FieldDef, FieldType, FieldValue, Project};
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("relate-forms");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("household.db");
+    let _ = std::fs::remove_file(&path);
+    let mut p = Project::create(&path, "Survey").unwrap();
+    let h = p.add_form("Household").unwrap();
+    let m = p.add_form("Members").unwrap();
+    p.add_field("Household", h.pages[0].page_id, &FieldDef::new("Village", "Village", FieldType::Text)).unwrap();
+    p.add_field("Members", m.pages[0].page_id, &FieldDef::new("Age", "Age", FieldType::Number)).unwrap();
+    let mut b = FieldDef::new("People", "Members", FieldType::Related);
+    b.related = Some("Members".into());
+    p.add_field("Household", h.pages[0].page_id, &b).unwrap();
+    let (h, m) = (p.form("Household").unwrap(), p.form("Members").unwrap());
+    let a = p.save(&h, None, &[("Village".into(), FieldValue::Text("Loikaw".into()))]).unwrap();
+    let c = p.save(&h, None, &[("Village".into(), FieldValue::Text("Demoso".into()))]).unwrap();
+    for (age, parent) in [(30.0, &a), (4.0, &a), (61.0, &c)] {
+        let id = p.save(&m, None, &[("Age".into(), FieldValue::Number(age))]).unwrap();
+        p.set_parent(&m, &id, parent).unwrap();
+    }
+    drop(p);
+    let (out, d) = run(&format!("READ {{{}}}:Household\nRELATE Members\n", path.display())).unwrap();
+    assert!(out.contains("2 record(s) matched") && out.contains("now 3 records"), "{out}");
+    assert_eq!(d.rows(), 3);
+    let village: Vec<_> = (0..3).map(|i| d.column("Village").unwrap().data.display(i).unwrap()).collect();
+    assert_eq!(village.iter().filter(|v| *v == "Loikaw").count(), 2);
+}

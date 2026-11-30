@@ -163,17 +163,28 @@ pub fn read_form(path: &Path, form: &str) -> Result<Dataset, DataError> {
         fields.push(Field { name, kind, table: format!("{base}{page}"), labels });
     }
 
+    // Forms in a parent-child link show their keys (so RELATE can join
+    // them): a parent its GlobalRecordId, a child its FKEY.
+    let is_parent: bool = conn
+        .query_row("SELECT COUNT(*) FROM metaFields WHERE ViewId = ?1 AND FieldTypeId = 20", [view_id], |r| r.get::<_, i64>(0))
+        .unwrap_or(0)
+        > 0;
+    let is_child: bool = conn
+        .query_row("SELECT COUNT(*) FROM metaFields WHERE FieldTypeId = 20 AND RelatedViewId = ?1", [view_id], |r| r.get::<_, i64>(0))
+        .unwrap_or(0)
+        > 0;
     // Active records, in entry order. A form nobody has entered data into
     // yet has no data table: its columns come back with no rows.
-    let records: Vec<(i64, String)> = if has_table(&conn, &base)? {
+    let records: Vec<(i64, String, Option<String>)> = if has_table(&conn, &base)? {
+        let fkey = if is_child { "FKEY" } else { "NULL" };
         let mut st = conn
             .prepare(&format!(
-                "SELECT UniqueKey, GlobalRecordId FROM {} WHERE RECSTATUS <> 0 OR RECSTATUS IS NULL ORDER BY UniqueKey",
+                "SELECT UniqueKey, GlobalRecordId, {fkey} FROM {} WHERE RECSTATUS <> 0 OR RECSTATUS IS NULL ORDER BY UniqueKey",
                 ident(&base)
             ))
             .map_err(sql)?;
         let r = st
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
             .map_err(sql)?
             .collect::<Result<_, _>>()
             .map_err(sql)?;
@@ -181,7 +192,7 @@ pub fn read_form(path: &Path, form: &str) -> Result<Dataset, DataError> {
     } else {
         Vec::new()
     };
-    let row_of: HashMap<&str, usize> = records.iter().enumerate().map(|(i, (_, g))| (g.as_str(), i)).collect();
+    let row_of: HashMap<&str, usize> = records.iter().enumerate().map(|(i, (_, g, _))| (g.as_str(), i)).collect();
     let n = records.len();
 
     // Read each page table once, then place values by GlobalRecordId.
@@ -215,8 +226,14 @@ pub fn read_form(path: &Path, form: &str) -> Result<Dataset, DataError> {
 
     let mut columns = vec![Column::new(
         "UniqueKey",
-        ColumnData::Number(records.iter().map(|(k, _)| Some(*k as f64)).collect()),
+        ColumnData::Number(records.iter().map(|(k, _, _)| Some(*k as f64)).collect()),
     )];
+    if is_parent {
+        columns.push(Column::new("GlobalRecordId", ColumnData::Text(records.iter().map(|(_, g, _)| Some(g.clone())).collect())));
+    }
+    if is_child {
+        columns.push(Column::new("FKEY", ColumnData::Text(records.iter().map(|(_, _, f)| f.clone()).collect())));
+    }
     for f in &fields {
         let vals = match values.remove(&f.name.to_ascii_lowercase()) {
             Some(v) => v,
