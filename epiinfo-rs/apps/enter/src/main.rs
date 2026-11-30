@@ -6,7 +6,7 @@
 //! next record. Errors show in red under their field and stop the save.
 //! What is entered reads straight into Analysis (READ {file.db}:Form).
 //!
-//!   epi-enter [project.db] [--form NAME] [--theme light|dark] [--screenshot out.png]
+//!   epi-enter [project.db] [--form NAME] [--design] [--theme light|dark] [--screenshot out.png]
 
 use eframe::egui;
 use epi_data::project::{comment_code, FieldType, Project};
@@ -14,14 +14,24 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+mod design;
 mod model;
+use design::{Action, Designer};
 use model::{Entry, Position};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Enter,
+    Design,
+}
 
 struct App {
     path: String,
     forms: Vec<String>,
     entry: Option<Entry>,
     status: String,
+    mode: Mode,
+    designer: Designer,
     shot: Option<Screenshot>,
 }
 
@@ -40,7 +50,9 @@ impl App {
             path: file.clone().unwrap_or_default(),
             forms: Vec::new(),
             entry: None,
-            status: "Open a project (.db), or make the demo project to try.".into(),
+            status: "Open a project (.db), make a new one, or try the demo project.".into(),
+            mode: Mode::Enter,
+            designer: Designer::default(),
             shot: shot.map(|path| Screenshot { path, frames: 0, requested: false, done: Arc::new(AtomicBool::new(false)) }),
         };
         if file.is_some() {
@@ -159,6 +171,19 @@ impl App {
                     self.open_project(Some(&pick));
                 }
             }
+            if self.entry.is_some() {
+                ui.separator();
+                let before = self.mode;
+                ui.selectable_value(&mut self.mode, Mode::Enter, "Enter data");
+                ui.selectable_value(&mut self.mode, Mode::Design, "Design form");
+                if self.mode != before {
+                    // entering → design: keep what was typed; design → entry: pick up changes
+                    self.save_current();
+                    if let Some(e) = &mut self.entry {
+                        let _ = e.reload();
+                    }
+                }
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 egui::widgets::global_theme_preference_buttons(ui);
             });
@@ -228,40 +253,113 @@ impl App {
         let page_id = e.form.pages.get(e.page).map(|p| p.page_id);
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             ui.set_max_width(760.0);
-            egui::Grid::new("fields").num_columns(2).spacing([18.0, 10.0]).min_col_width(170.0).show(ui, |ui| {
-                for (i, f) in e.form.fields.iter().enumerate() {
-                    if Some(f.page_id) != page_id {
-                        continue;
-                    }
-                    let d = &f.def;
-                    if d.kind == FieldType::Label {
-                        ui.label(egui::RichText::new(&d.prompt).heading());
-                        ui.label("");
-                        ui.end_row();
-                        continue;
-                    }
-                    let mut prompt = egui::RichText::new(if d.prompt.is_empty() { &d.name } else { &d.prompt });
-                    if d.required {
-                        prompt = egui::RichText::new(format!("{} *", if d.prompt.is_empty() { &d.name } else { &d.prompt }));
-                    }
-                    ui.label(prompt).on_hover_text(format!("{} ({})", d.name, d.kind.label()));
-                    let error = e.errors.iter().find(|(k, _)| *k == i).map(|(_, m)| m.clone());
-                    ui.vertical(|ui| {
-                        ui.add_enabled_ui(!d.read_only, |ui| field_widget(ui, i, d, &mut e.buf[i]));
-                        if let Some(m) = error {
-                            ui.label(egui::RichText::new(m).small().color(ui.visuals().error_fg_color));
-                        }
-                    });
-                    ui.end_row();
-                }
-            });
+            fields_grid(ui, "fields", &e.form, page_id, &mut e.buf, &e.errors);
         });
+    }
+
+    /// Nothing open: open, demo, or start a new project.
+    fn welcome(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(30.0);
+        ui.label(egui::RichText::new("No form open").heading());
+        ui.label("Type a project file at the top and press Open, press Demo project to try one, or start a new project:");
+        ui.add_space(12.0);
+        if let Action::NewProject(path, form) = design::new_project_panel(ui, &mut self.designer) {
+            self.create_project(&path, &form);
+        }
+    }
+
+    fn create_project(&mut self, path: &str, form: &str) {
+        let mut p = epi_data::resolve(&std::env::current_dir().unwrap_or_default(), path);
+        if p.extension().is_none() {
+            p.set_extension("db");
+        }
+        let name = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Project".into());
+        let made = Project::create(&p, &name).and_then(|mut pr| pr.add_form(form.trim()).map(|_| pr));
+        match made {
+            Ok(_) => {
+                self.path = p.display().to_string();
+                self.open_project(Some(form.trim()));
+                self.mode = Mode::Design;
+                self.designer = Designer { message: format!("Project made: {}. Add fields to {}.", p.display(), form.trim()), ..Designer::default() };
+            }
+            Err(e) => self.status = format!("Could not make the project: {e}"),
+        }
+    }
+
+    fn design_view(&mut self, ui: &mut egui::Ui) {
+        let Some(e) = &mut self.entry else { return };
+        let d = &mut self.designer;
+        // keep the form list current (new forms appear at once)
+        if let Ok(f) = e.project.form_names() {
+            self.forms = f;
+        }
+        egui::Panel::left("design-outline").resizable(true).default_size(250.0).show(ui, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| design::outline(ui, e, d));
+        });
+        if d.preview.len() != e.form.fields.len() {
+            d.preview = vec![String::new(); e.form.fields.len()];
+        }
+        let page_id = e.form.pages.get(d.page).map(|p| p.page_id);
+        let preview = |ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer| {
+            ui.label(egui::RichText::new("Preview").strong());
+            ui.label(egui::RichText::new("as it looks in Enter; typing here saves nothing").small().weak());
+            ui.separator();
+            fields_grid(ui, "preview", &e.form, page_id, &mut d.preview, &[]);
+        };
+        // preview beside the editor when there is room, else below it
+        if ui.available_width() >= 1000.0 {
+            egui::Panel::right("design-preview").resizable(true).default_size(380.0).show(ui, |ui| {
+                egui::ScrollArea::vertical().id_salt("preview-scroll").show(ui, |ui| preview(ui, e, d));
+            });
+            egui::CentralPanel::default().show(ui, |ui| {
+                egui::ScrollArea::vertical().id_salt("editor-scroll").show(ui, |ui| design::editor(ui, e, d));
+            });
+        } else {
+            egui::CentralPanel::default().show(ui, |ui| {
+                egui::ScrollArea::vertical().id_salt("editor-scroll").show(ui, |ui| {
+                    design::editor(ui, e, d);
+                    ui.add_space(16.0);
+                    ui.separator();
+                    preview(ui, e, d);
+                });
+            });
+        }
     }
 }
 
+/// The fields of one page as Enter shows them: prompt, input, error.
+fn fields_grid(ui: &mut egui::Ui, id: &str, form: &epi_data::project::Form, page_id: Option<i64>, buf: &mut [String], errors: &[(usize, String)]) {
+    egui::Grid::new(id).num_columns(2).spacing([18.0, 10.0]).min_col_width(150.0).show(ui, |ui| {
+        for (i, f) in form.fields.iter().enumerate() {
+            if Some(f.page_id) != page_id {
+                continue;
+            }
+            let d = &f.def;
+            if d.kind == FieldType::Label {
+                ui.label(egui::RichText::new(&d.prompt).heading());
+                ui.label("");
+                ui.end_row();
+                continue;
+            }
+            let prompt = if d.prompt.is_empty() { d.name.clone() } else { d.prompt.clone() };
+            let prompt = if d.required { format!("{prompt} *") } else { prompt };
+            ui.label(prompt).on_hover_text(format!("{} ({})", d.name, d.kind.label()));
+            let error = errors.iter().find(|(k, _)| *k == i).map(|(_, m)| m.clone());
+            ui.vertical(|ui| {
+                ui.add_enabled_ui(!d.read_only, |ui| field_widget(ui, (id, i), d, &mut buf[i]));
+                if let Some(m) = error {
+                    ui.label(egui::RichText::new(m).small().color(ui.visuals().error_fg_color));
+                }
+            });
+            ui.end_row();
+        }
+    });
+}
+
 /// The input for one field; edits `text` (see model::Buffer).
-fn field_widget(ui: &mut egui::Ui, i: usize, d: &epi_data::project::FieldDef, text: &mut String) {
-    let id = egui::Id::unique(("field", i));
+fn field_widget(ui: &mut egui::Ui, key: (&str, usize), d: &epi_data::project::FieldDef, text: &mut String) {
+    let id = egui::Id::unique(("field", key.0, key.1));
+    let i = key;
     match d.kind {
         FieldType::Text | FieldType::Uppercase | FieldType::Number => {
             let w = if d.kind == FieldType::Number { 140.0 } else { 360.0 };
@@ -318,7 +416,7 @@ fn field_widget(ui: &mut egui::Ui, i: usize, d: &epi_data::project::FieldDef, te
         }
         FieldType::LegalValues | FieldType::CommentLegal => {
             let shown = if text.is_empty() { "choose…".to_string() } else { text.clone() };
-            egui::ComboBox::from_id_salt(("combo", i)).width(240.0).selected_text(shown).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt(("combo", i.0, i.1)).width(240.0).selected_text(shown).show_ui(ui, |ui| {
                 ui.selectable_value(text, String::new(), "(blank)");
                 for c in &d.choices {
                     ui.selectable_value(text, c.clone(), c).on_hover_text(if d.kind == FieldType::CommentLegal { format!("stored as {}", comment_code(c)) } else { String::new() });
@@ -363,13 +461,23 @@ impl eframe::App for App {
             ui.add_space(6.0);
             self.top_bar(ui);
             ui.add_space(4.0);
-            self.record_bar(ui);
-            ui.add_space(4.0);
+            if self.mode == Mode::Enter {
+                self.record_bar(ui);
+                ui.add_space(4.0);
+            }
         });
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.label(egui::RichText::new(&self.status).weak());
         });
-        egui::CentralPanel::default().show(ui, |ui| self.form_page(ui));
+        egui::CentralPanel::default().show(ui, |ui| {
+            if self.entry.is_none() {
+                self.welcome(ui);
+            } else if self.mode == Mode::Design {
+                self.design_view(ui);
+            } else {
+                self.form_page(ui);
+            }
+        });
     }
 
     /// Save the record being edited when the window closes.
@@ -380,10 +488,11 @@ impl eframe::App for App {
 
 fn main() -> eframe::Result {
     let mut args = std::env::args().skip(1);
-    let (mut file, mut form, mut shot, mut theme) = (None, None, None, None);
+    let (mut file, mut form, mut shot, mut theme, mut design) = (None, None, None, None, false);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--form" => form = args.next(),
+            "--design" => design = true,
             "--screenshot" => shot = args.next().map(PathBuf::from),
             "--theme" => {
                 theme = match args.next().as_deref() {
@@ -398,7 +507,7 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Enter — Epi Info (Rust)")
-            .with_inner_size([980.0, 760.0])
+            .with_inner_size([1240.0, 800.0])
             .with_min_inner_size([700.0, 500.0]),
         persist_window: shot.is_none(),
         ..Default::default()
@@ -411,7 +520,11 @@ fn main() -> eframe::Result {
             if let Some(t) = theme {
                 cc.egui_ctx.set_theme(t);
             }
-            Ok(Box::new(App::new(file, form, shot)))
+            let mut app = App::new(file, form, shot);
+            if design && app.entry.is_some() {
+                app.mode = Mode::Design;
+            }
+            Ok(Box::new(app))
         }),
     )
 }

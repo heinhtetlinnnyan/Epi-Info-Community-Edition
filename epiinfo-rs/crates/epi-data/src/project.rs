@@ -455,18 +455,7 @@ impl Project {
         let tx = self.conn.transaction().map_err(sql)?;
         // lists: option fields keep theirs in List; legal values and comment
         // legal in a code table, as Epi Info does
-        let (list, source, column) = match def.kind {
-            FieldType::Option => (Some(def.choices.join(",")), None, None),
-            FieldType::LegalValues | FieldType::CommentLegal => {
-                let table = format!("code{}{}", f.name, def.name).to_lowercase();
-                tx.execute_batch(&format!("DROP TABLE IF EXISTS {0}; CREATE TABLE {0} ({1} TEXT);", q(&table), q(&def.name))).map_err(sql)?;
-                for c in &def.choices {
-                    tx.execute(&format!("INSERT INTO {} VALUES (?1)", q(&table)), [c]).map_err(sql)?;
-                }
-                (None, Some(table), Some(def.name.clone()))
-            }
-            _ => (None, None, None),
-        };
+        let (list, source, column) = Self::store_choices(&tx, &f.name, def)?;
         tx.execute(
             "INSERT INTO metaFields (UniqueId, Name, PromptText, ControlFontFamily, ControlFontStyle, ControlFontSize,
                 ControlTopPositionPercentage, ControlLeftPositionPercentage, ControlHeightPercentage, ControlWidthPercentage,
@@ -680,4 +669,145 @@ impl Project {
         }
         Ok(())
     }
+
+    /// Whether the form has any record (deleted ones count).
+    pub fn has_records(&self, form: &Form) -> Result<bool, DataError> {
+        let n: i64 = self.conn.query_row(&format!("SELECT COUNT(*) FROM {}", q(&form.name)), [], |r| r.get(0)).map_err(sql)?;
+        Ok(n > 0)
+    }
+
+    /// Lists of a field as stored: (List, SourceTableName, column), making
+    /// the code table for legal values / comment legal.
+    fn store_choices(tx: &rusqlite::Transaction, form: &str, def: &FieldDef) -> Result<(Option<String>, Option<String>, Option<String>), DataError> {
+        Ok(match def.kind {
+            FieldType::Option => (Some(def.choices.join(",")), None, None),
+            FieldType::LegalValues | FieldType::CommentLegal => {
+                let table = format!("code{form}{}", def.name).to_lowercase();
+                tx.execute_batch(&format!("DROP TABLE IF EXISTS {0}; CREATE TABLE {0} ({1} TEXT);", q(&table), q(&def.name))).map_err(sql)?;
+                for c in &def.choices {
+                    tx.execute(&format!("INSERT INTO {} VALUES (?1)", q(&table)), [c]).map_err(sql)?;
+                }
+                (None, Some(table), Some(def.name.clone()))
+            }
+            _ => (None, None, None),
+        })
+    }
+
+    /// Change a field's design. Its prompt, rules and choices can change at
+    /// any time; its name and type only while the form has no records (so
+    /// entered data never changes meaning or disappears).
+    pub fn update_field(&mut self, form: &Form, field_id: i64, def: &FieldDef) -> Result<(), DataError> {
+        let old = form.fields.iter().find(|f| f.field_id == field_id).ok_or_else(|| DataError::Format(format!("no field {field_id} in {}", form.name)))?.clone();
+        let renamed = !def.name.eq_ignore_ascii_case(&old.def.name) || def.name != old.def.name;
+        if renamed {
+            check_name(&def.name).map_err(DataError::Format)?;
+            if form.fields.iter().any(|f| f.field_id != field_id && f.def.name.eq_ignore_ascii_case(&def.name)) {
+                return Err(DataError::Format(format!("there is already a field called \"{}\" in {}", def.name, form.name)));
+            }
+        }
+        let retyped = def.kind != old.def.kind;
+        if (renamed || retyped) && self.has_records(form)? {
+            return Err(DataError::Format(format!(
+                "{} already has records, so {}'s name and type stay as they are (the data would change meaning); add a new field instead",
+                form.name, old.def.name
+            )));
+        }
+        if matches!(def.kind, FieldType::Option | FieldType::LegalValues | FieldType::CommentLegal) && def.choices.is_empty() {
+            return Err(DataError::Format(format!("{} needs its list of choices", def.name)));
+        }
+        let table = form.page_table(old.page_id);
+        let tx = self.conn.transaction().map_err(sql)?;
+        if retyped {
+            if old.def.kind.has_data() {
+                tx.execute_batch(&format!("ALTER TABLE {} DROP COLUMN {};", q(&table), q(&old.def.name))).map_err(sql)?;
+            }
+            if def.kind.has_data() {
+                tx.execute_batch(&format!("ALTER TABLE {} ADD COLUMN {} {};", q(&table), q(&def.name), def.kind.sql_type())).map_err(sql)?;
+            }
+        } else if renamed && def.kind.has_data() {
+            tx.execute_batch(&format!("ALTER TABLE {} RENAME COLUMN {} TO {};", q(&table), q(&old.def.name), q(&def.name))).map_err(sql)?;
+        }
+        if renamed || retyped {
+            // an old code table goes with the old name
+            let old_code = format!("code{}{}", form.name, old.def.name).to_lowercase();
+            tx.execute_batch(&format!("DROP TABLE IF EXISTS {};", q(&old_code))).map_err(sql)?;
+        }
+        let (list, source, column) = Self::store_choices(&tx, &form.name, def)?;
+        tx.execute(
+            "UPDATE metaFields SET Name = ?1, PromptText = ?2, FieldTypeId = ?3, IsRequired = ?4, IsReadOnly = ?5, MaxLength = ?6,
+                Lower = ?7, Upper = ?8, List = ?9, SourceTableName = ?10, CodeColumnName = ?11, TextColumnName = ?11 WHERE FieldId = ?12",
+            params![def.name, def.prompt, def.kind as i64, def.required, def.read_only, def.max_length, def.lower, def.upper, list, source, column, field_id],
+        )
+        .map_err(sql)?;
+        tx.commit().map_err(sql)?;
+        Ok(())
+    }
+
+    /// Remove a field. Refused if any record has a value in it.
+    pub fn delete_field(&mut self, form: &Form, field_id: i64) -> Result<(), DataError> {
+        let f = form.fields.iter().find(|f| f.field_id == field_id).ok_or_else(|| DataError::Format(format!("no field {field_id} in {}", form.name)))?.clone();
+        let table = form.page_table(f.page_id);
+        if f.def.kind.has_data() {
+            let used: i64 = self
+                .conn
+                .query_row(&format!("SELECT COUNT(*) FROM {} WHERE {} IS NOT NULL", q(&table), q(&f.def.name)), [], |r| r.get(0))
+                .map_err(sql)?;
+            if used > 0 {
+                return Err(DataError::Format(format!("{} has data in {used} record(s), so it stays; you can hide it later with check code", f.def.name)));
+            }
+        }
+        let tx = self.conn.transaction().map_err(sql)?;
+        if f.def.kind.has_data() {
+            tx.execute_batch(&format!("ALTER TABLE {} DROP COLUMN {};", q(&table), q(&f.def.name))).map_err(sql)?;
+        }
+        let code = format!("code{}{}", form.name, f.def.name).to_lowercase();
+        tx.execute_batch(&format!("DROP TABLE IF EXISTS {};", q(&code))).map_err(sql)?;
+        tx.execute("DELETE FROM metaFields WHERE FieldId = ?1", [field_id]).map_err(sql)?;
+        tx.commit().map_err(sql)?;
+        Ok(())
+    }
+
+    /// Move a field one place up or down within its page.
+    pub fn move_field(&mut self, form: &Form, field_id: i64, up: bool) -> Result<(), DataError> {
+        let f = form.fields.iter().find(|f| f.field_id == field_id).ok_or_else(|| DataError::Format(format!("no field {field_id}")))?;
+        let mut on_page: Vec<i64> = form.fields.iter().filter(|x| x.page_id == f.page_id).map(|x| x.field_id).collect();
+        let i = on_page.iter().position(|&x| x == field_id).expect("on its page");
+        let j = if up { i.checked_sub(1) } else { (i + 1 < on_page.len()).then_some(i + 1) };
+        let Some(j) = j else { return Ok(()) };
+        on_page.swap(i, j);
+        let tx = self.conn.transaction().map_err(sql)?;
+        for (k, id) in on_page.iter().enumerate() {
+            tx.execute("UPDATE metaFields SET TabIndex = ?1 WHERE FieldId = ?2", params![k as i64 + 1, id]).map_err(sql)?;
+        }
+        tx.commit().map_err(sql)?;
+        Ok(())
+    }
+
+    pub fn rename_page(&mut self, page_id: i64, name: &str) -> Result<(), DataError> {
+        if name.trim().is_empty() {
+            return Err(DataError::Format("a page needs a name".into()));
+        }
+        self.conn.execute("UPDATE metaPages SET Name = ?1 WHERE PageId = ?2", params![name.trim(), page_id]).map_err(sql)?;
+        Ok(())
+    }
+
+    /// Remove an empty page (not the form's only one).
+    pub fn delete_page(&mut self, form: &Form, page_id: i64) -> Result<(), DataError> {
+        if form.pages.len() <= 1 {
+            return Err(DataError::Format("a form keeps at least one page".into()));
+        }
+        if form.fields.iter().any(|f| f.page_id == page_id) {
+            return Err(DataError::Format("move or delete the page's fields first".into()));
+        }
+        let tx = self.conn.transaction().map_err(sql)?;
+        tx.execute_batch(&format!("DROP TABLE IF EXISTS {};", q(&form.page_table(page_id)))).map_err(sql)?;
+        tx.execute("DELETE FROM metaPages WHERE PageId = ?1", [page_id]).map_err(sql)?;
+        let rest: Vec<i64> = form.pages.iter().filter(|p| p.page_id != page_id).map(|p| p.page_id).collect();
+        for (k, id) in rest.iter().enumerate() {
+            tx.execute("UPDATE metaPages SET Position = ?1 WHERE PageId = ?2", params![k as i64, id]).map_err(sql)?;
+        }
+        tx.commit().map_err(sql)?;
+        Ok(())
+    }
+
 }

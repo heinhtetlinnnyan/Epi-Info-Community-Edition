@@ -93,6 +93,26 @@ impl Entry {
         Ok(e)
     }
 
+    /// Re-read the form after its design changed; stays on the same record.
+    pub fn reload(&mut self) -> Result<(), DataError> {
+        self.form = self.project.form(&self.form.name)?;
+        self.records = self.project.records(&self.form)?;
+        self.errors.clear();
+        self.page = self.page.min(self.form.pages.len().saturating_sub(1));
+        let at = match self.at {
+            Position::Record(i) if i < self.records.len() => Position::Record(i),
+            Position::Record(_) if !self.records.is_empty() => Position::Record(self.records.len() - 1),
+            _ => Position::New,
+        };
+        self.at = at;
+        self.buf = match at {
+            Position::Record(i) => load(&self.project, &self.form, &self.records[i].global_id)?,
+            Position::New => blank(&self.form),
+        };
+        self.saved = if at == Position::New { blank(&self.form) } else { self.buf.clone() };
+        Ok(())
+    }
+
     pub fn changed(&self) -> bool {
         self.buf != self.saved
     }

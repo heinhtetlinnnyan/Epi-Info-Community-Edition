@@ -131,3 +131,59 @@ fn page_added_after_records_exist() {
     let d = epi_data::open(&path, Some("Cases")).unwrap();
     assert!(matches!(&d.column("Recovered").unwrap().data, ColumnData::YesNo(x) if x == &vec![Some(true)]));
 }
+
+/// Designing: change, rename, retype, move and delete fields; pages. Name
+/// and type are locked once records exist; a field with data stays.
+#[test]
+fn design_changes() {
+    let path = tmp("design.db");
+    let (mut p, f) = outbreak(&path);
+    let id = |f: &epi_data::project::Form, n: &str| f.field(n).unwrap().field_id;
+    // before any record: rename and retype freely
+    let mut age = f.field("Age").unwrap().def.clone();
+    age.name = "AgeYears".into();
+    age.prompt = "Age in years".into();
+    p.update_field(&f, id(&f, "Age"), &age).unwrap();
+    let f = p.form("Cases").unwrap();
+    let mut site = f.field("Site").unwrap().def.clone();
+    site.kind = FieldType::Text;
+    site.choices.clear();
+    p.update_field(&f, id(&f, "Site"), &site).unwrap();
+    let f = p.form("Cases").unwrap();
+    assert_eq!(f.field("AgeYears").unwrap().def.prompt, "Age in years");
+    assert_eq!(f.field("Site").unwrap().def.kind, FieldType::Text);
+    // move Name below AgeYears on page 1
+    p.move_field(&f, id(&f, "Name"), false).unwrap();
+    let f = p.form("Cases").unwrap();
+    let page1: Vec<&str> = f.fields.iter().filter(|x| x.page_id == f.pages[0].page_id).map(|x| x.def.name.as_str()).collect();
+    assert_eq!(page1, ["Title", "AgeYears", "Name", "Sex"]);
+    // a record; now name and type are locked, but prompt and rules can change
+    let g = p.save(&f, None, &[v("AgeYears", FieldValue::Number(40.0)), v("Site", FieldValue::Text("Market".into()))]).unwrap();
+    let mut a2 = f.field("AgeYears").unwrap().def.clone();
+    a2.upper = Some("110".into());
+    p.update_field(&f, id(&f, "AgeYears"), &a2).unwrap();
+    a2.name = "Years".into();
+    assert!(p.update_field(&f, id(&f, "AgeYears"), &a2).unwrap_err().to_string().contains("already has records"));
+    let mut s2 = f.field("Sex").unwrap().def.clone();
+    s2.choices.push("3- Other".into());
+    p.update_field(&f, id(&f, "Sex"), &s2).unwrap();
+    let f = p.form("Cases").unwrap();
+    assert_eq!(f.field("Sex").unwrap().def.choices.len(), 3);
+    assert_eq!(f.field("AgeYears").unwrap().def.upper.as_deref(), Some("110"));
+    // delete: a field with data stays; an empty one goes
+    assert!(p.delete_field(&f, id(&f, "AgeYears")).unwrap_err().to_string().contains("has data"));
+    p.delete_field(&f, id(&f, "Name")).unwrap();
+    let f = p.form("Cases").unwrap();
+    assert!(f.field("Name").is_none());
+    assert_eq!(p.load(&f, &g).unwrap().iter().find(|(n, _)| n == "AgeYears").unwrap().1, FieldValue::Number(40.0));
+    // pages
+    let extra = p.add_page("Cases", "Spare").unwrap().page_id;
+    p.rename_page(extra, "Lab results").unwrap();
+    let f = p.form("Cases").unwrap();
+    assert_eq!(f.pages[2].name, "Lab results");
+    assert!(p.delete_page(&f, f.pages[0].page_id).unwrap_err().to_string().contains("fields first"));
+    p.delete_page(&f, extra).unwrap();
+    assert_eq!(p.form("Cases").unwrap().pages.len(), 2);
+    // Analysis still reads it
+    assert_eq!(epi_data::open(&path, Some("Cases")).unwrap().rows(), 1);
+}

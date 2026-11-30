@@ -30,7 +30,8 @@ replaces, and the tests check the Rust results against CDC's own code.
 | `crates/epi-ui` – shared fonts and text styles of the windows | | done |
 | `epi-stats::survey` + `epi_analysis::complex` – complex samples: FREQ, TABLES and MEANS with PSUVAR= (STRATAVAR= then the design's strata, WEIGHTVAR=): weighted percents with SE, t limits (df = PSUs − strata) and design effect; row percents and OR/RR/RD for 2 x 2; means by group and their difference; in programs, dialogs and `epi freq/tables/means --psu P [--weight W] [--design-strata S]` | `StatisticsRepository/EICSTables.vb`, `EICSMeans.vb` | done |
 | `epi_data::project` – data entry storage: create Epi Info 7 projects in SQLite (metaDbInfo/metaViews/metaPages/metaFields, a base table and a table per page, as Epi Info lays them out); forms, pages, fields (text, uppercase, multiline, number, date, date-time, checkbox, yes/no, option, legal values, comment legal, labels) with required/range/length/choice rules; records saved, changed, deleted (RECSTATUS 0) and restored; what is entered reads back through READ with value labels | `Epi.Data`, `Epi.Core` (`View`, `Page`, `Field*`), Enter | storage done |
-| `apps/enter` – Enter (egui, binary `epi-enter`): open a project, pick a form, type; one clean column per page, page tabs, inputs that fit each field (Yes/No buttons, options, drop-downs, Today for dates), required/range/length checks shown in red under the field; moving to another record saves it; New, Save, Delete/Restore, first/previous/next/last; Ctrl+S, Ctrl+N, Page Up/Down; a demo project to try | Enter (`Epi.Enter`) | first version done (Form Designer, check code next) |
+| `apps/enter` – Enter (egui, binary `epi-enter`): open a project, pick a form, type; one clean column per page, page tabs, inputs that fit each field (Yes/No buttons, options, drop-downs, Today for dates), required/range/length checks shown in red under the field; moving to another record saves it; New, Save, Delete/Restore, first/previous/next/last; Ctrl+S, Ctrl+N, Page Up/Down; a demo project to try | Enter (`Epi.Enter`) | first version done |
+| Enter's **Design form** mode – a simple Form Designer (a list, no drag-and-drop): new project and forms, pages (add, rename, delete), fields of every type with question, required/read-only, min/max, max length and choices; reorder with ↑ ↓; a live preview of the page as Enter shows it. Once a form has records, field names and types are locked and fields with data cannot be deleted, so entered data never changes meaning | Form Designer (`Epi.Windows.MakeView`) | done (check code next) |
 | `epi_data::write` – WRITE: the current records (after SELECT/SORT) and chosen variables (`*`, a list, `* EXCEPT ...`) to CSV ("Text") or a SQLite table ("Epi7", `{file.db}:Table`); REPLACE, APPEND (columns matched by name) or refuse to overwrite; round-trips every kind of column; dialog, and `epi write` (also converts, e.g. .mdb → CSV) | `Epi.Core.Interpreter/Rules/Rule_Write.cs` | done (Excel output later) |
 | `epi_analysis::weights` – WEIGHTVAR without PSUVAR: frequency weights (a record of weight 3 counts as three). FREQ, TABLES, MEANS, KMSURVIVAL repeat records by whole-number weights (so a table of counts gives exactly what the records give); LOGISTIC, REGRESS, COXPH weight their likelihood (any positive weight); in programs, dialogs and `--weight` on the CLI | `Frequency.cs`, `Means.cs`, `EILogisticRegression.vb`, ... | done | `Epi.Windows.Analysis`, `Epi.Analysis.Statistics`, `Epi.Core.Interpreter` | next |
 | Projects and data entry: SQLite by default, PostgreSQL for shared use, `.mdb` import | `Epi.Windows.MakeView`, `Epi.Windows.Enter`, `Epi.Data.*` | planned |
@@ -47,6 +48,10 @@ cargo run -p analysis -- oswego.pgm --run
 Enter, on the demo outbreak form (`cargo run -p enter`, then **Demo project**):
 
 ![Enter window](docs/enter-window.png)
+
+Designing the same form (**Design form**):
+
+![Form Designer](docs/form-designer.png)
 
 ![StatCalc, Tables (2 x 2)](docs/statcalc-2x2.png)
 
