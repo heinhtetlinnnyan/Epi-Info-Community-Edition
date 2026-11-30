@@ -47,6 +47,9 @@ pub enum FieldType {
     Phone = 6,
     /// An identifier made for each new record (Epi Info's GUID field).
     AutoId = 25,
+    /// Shows another field's answer again (e.g. the name at the top of
+    /// every page); holds no data (Epi Info's Mirror, SourceFieldId).
+    Mirror = 15,
     /// One row of a code table chosen; its other columns fill other fields
     /// (Epi Info's Codes: choose a township, its district and code follow).
     Codes = 18,
@@ -78,13 +81,14 @@ impl FieldType {
             25 => AutoId,
             21 => Group,
             18 => Codes,
+            15 => Mirror,
             _ => return None,
         })
     }
 
     /// Whether the field stores a value.
     pub fn has_data(self) -> bool {
-        !matches!(self, FieldType::Label | FieldType::Related | FieldType::Group)
+        !matches!(self, FieldType::Label | FieldType::Related | FieldType::Group | FieldType::Mirror)
     }
 
     fn sql_type(self) -> &'static str {
@@ -118,10 +122,11 @@ impl FieldType {
             AutoId => "Automatic ID (made for each record)",
             Group => "Group (a box around questions)",
             Codes => "Codes (choosing fills other fields)",
+            Mirror => "Mirror (shows another field's answer)",
         }
     }
 
-    pub const ALL: [FieldType; 19] = [
+    pub const ALL: [FieldType; 20] = [
         FieldType::Text,
         FieldType::Label,
         FieldType::Group,
@@ -137,6 +142,7 @@ impl FieldType {
         FieldType::LegalValues,
         FieldType::CommentLegal,
         FieldType::Codes,
+        FieldType::Mirror,
         FieldType::Phone,
         FieldType::AutoId,
         FieldType::Image,
@@ -172,6 +178,8 @@ pub struct FieldDef {
     /// field, then the fields each other column fills; then one row per
     /// choice (its first cell is what is stored).
     pub code_table: Vec<Vec<String>>,
+    /// Mirror fields: the field whose answer is shown.
+    pub mirror_of: Option<String>,
 }
 
 impl FieldDef {
@@ -193,6 +201,7 @@ impl FieldDef {
             height: 0.04,
             related: None,
             code_table: Vec::new(),
+            mirror_of: None,
         }
     }
 }
@@ -213,6 +222,27 @@ mod time_tests {
         assert_eq!(t("13 pm"), None);
         assert_eq!(t("noon"), None);
     }
+}
+
+/// Before anything is saved: a Mirror's field and a Codes table's fields
+/// must be on the form.
+fn check_links(form: &Form, def: &FieldDef) -> Result<(), DataError> {
+    match def.kind {
+        FieldType::Mirror => {
+            let src = def.mirror_of.as_deref().filter(|s| !s.trim().is_empty()).ok_or_else(|| DataError::Format(format!("{}: choose the field it shows", def.name)))?;
+            if form.field(src).is_none() {
+                return Err(DataError::Format(format!("{}: there is no field {src} to show", def.name)));
+            }
+        }
+        FieldType::Codes => {
+            let head = def.code_table.first().ok_or_else(|| DataError::Format(format!("{} needs its code table", def.name)))?;
+            if let Some(m) = head.iter().skip(1).find(|h| form.field(h).is_none()) {
+                return Err(DataError::Format(format!("{}: there is no field {m} to fill (add it first)", def.name)));
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 /// Whether field `i` sits beside the field before it on its page (the
@@ -714,6 +744,7 @@ impl Project {
             return Err(DataError::Format(format!("{} needs its list of choices", def.name)));
         }
         let related_id = self.related_view(&f, def)?;
+        check_links(&f, def)?;
         let tab: i64 = f.fields.iter().filter(|x| x.page_id == page_id).map(|x| x.tab_index + 1).max().unwrap_or(1);
         // no position given: below the page's last field
         let mut def = def.clone();
@@ -786,7 +817,8 @@ impl Project {
                     f.Lower, f.Upper, f.MaxLength, f.List, f.SourceTableName, f.TextColumnName,
                     COALESCE(f.ControlTopPositionPercentage, 0), COALESCE(f.ControlLeftPositionPercentage, 0),
                     COALESCE(f.ControlWidthPercentage, 0.3), COALESCE(f.ControlHeightPercentage, 0.04),
-                    (SELECT v.Name FROM metaViews v WHERE v.ViewId = f.RelatedViewId), COALESCE(f.ShouldRepeatLast, 0), f.RelateCondition
+                    (SELECT v.Name FROM metaViews v WHERE v.ViewId = f.RelatedViewId), COALESCE(f.ShouldRepeatLast, 0), f.RelateCondition,
+                    (SELECT s.Name FROM metaFields s WHERE s.FieldId = f.SourceFieldId)
              FROM metaFields f JOIN metaPages p ON p.PageId = f.PageId
              WHERE f.ViewId = ?1 ORDER BY p.Position, f.TabIndex, f.FieldId",
             &vals![view_id],
@@ -819,6 +851,7 @@ impl Project {
                     max_length: r[10].int().map(|x| x as u32),
                     choices,
                     repeat_last: r[19].int().unwrap_or(0) != 0,
+                    mirror_of: if kind == FieldType::Mirror { r[21].text() } else { None },
                     code_table: match (kind, &r[12].text(), &r[20].text()) {
                         (FieldType::Codes, Some(t), cond) => self.code_table(t, col.as_deref(), cond.as_deref().unwrap_or(""))?,
                         _ => Vec::new(),
@@ -1014,6 +1047,12 @@ impl Project {
     /// Codes fields: which field each code-table column fills, as Epi Info
     /// keeps it (RelateCondition "column:FieldId,…").
     fn store_fills(&self, form_name: &str, field_id: i64, def: &FieldDef) -> Result<(), DataError> {
+        if def.kind == FieldType::Mirror {
+            let form = self.form(form_name)?;
+            let src = def.mirror_of.as_deref().and_then(|n| form.field(n)).ok_or_else(|| DataError::Format(format!("{}: choose the field it shows", def.name)))?;
+            self.db.exec("UPDATE metaFields SET SourceFieldId = ?1 WHERE FieldId = ?2", &vals![src.field_id, field_id])?;
+            return Ok(());
+        }
         if def.kind != FieldType::Codes {
             return Ok(());
         }
@@ -1052,6 +1091,7 @@ impl Project {
         }
         let table = form.page_table(old.page_id);
         let related_id = self.related_view(form, def)?;
+        check_links(form, def)?;
         let tx = self.db.begin()?;
         if retyped {
             if old.def.kind.has_data() {

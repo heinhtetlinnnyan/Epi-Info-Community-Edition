@@ -36,6 +36,7 @@ fn answer(f: &epi_data::project::FieldDef) -> String {
             format!("<span class=\"line short\"></span>{range}")
         }
         FieldType::Image => "<div class=\"area photo\">photo</div>".into(),
+        FieldType::Mirror => "<span class=\"line short\"></span> <small>(copy from earlier)</small>".into(),
         FieldType::AutoId => "<small>(made by the computer)</small>".into(),
         FieldType::Related => format!("<small>→ continue on the {} sheet</small>", esc(f.related.as_deref().unwrap_or(""))),
         _ => "<span class=\"line\"></span>".into(),

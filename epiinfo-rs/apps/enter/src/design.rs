@@ -187,7 +187,7 @@ impl Draft {
             upper: d.upper.clone().unwrap_or_default(),
             max_length: d.max_length.map(|m| m.to_string()).unwrap_or_default(),
             choices: if d.kind == FieldType::Codes { d.code_table.iter().map(|r| r.join("\t")).collect::<Vec<_>>().join("\n") } else { d.choices.join("\n") },
-            related: d.related.clone().unwrap_or_default(),
+            related: d.related.clone().or_else(|| d.mirror_of.clone()).unwrap_or_default(),
             name_auto: false,
             focus: false,
             top: d.top,
@@ -239,6 +239,13 @@ impl Draft {
                 if self.kind == FieldType::CommentLegal && d.choices.iter().any(|c| !c.contains('-')) {
                     return Err("comment legal choices are \"code- meaning\", e.g. 1- Male".into());
                 }
+            }
+            FieldType::Mirror => {
+                let src = self.related.trim();
+                if src.is_empty() {
+                    return Err("choose the field whose answer it shows".into());
+                }
+                d.mirror_of = Some(src.to_string());
             }
             FieldType::Codes => {
                 d.code_table = parse_code_table(&self.choices);
@@ -657,6 +664,7 @@ fn short(k: FieldType) -> &'static str {
         FieldType::AutoId => "auto ID",
         FieldType::Group => "group box",
         FieldType::Codes => "codes",
+        FieldType::Mirror => "mirror",
     }
 }
 
@@ -744,6 +752,18 @@ pub fn editor(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer) {
                 ui.label("Choices");
                 let hint = if d.draft.kind == FieldType::CommentLegal { "1- Male\n2- Female" } else { "one per line" };
                 ui.add(egui::TextEdit::multiline(&mut d.draft.choices).hint_text(hint).desired_rows(5).desired_width(260.0));
+                ui.end_row();
+            }
+            FieldType::Mirror => {
+                ui.label("Shows");
+                let opts: Vec<String> = form.fields.iter().filter(|f| f.def.kind.has_data()).map(|f| f.def.name.clone()).collect();
+                let shown = if d.draft.related.is_empty() { "choose a field…".to_string() } else { d.draft.related.clone() };
+                egui::ComboBox::from_id_salt("mirror-src").width(220.0).selected_text(shown).show_ui(ui, |ui| {
+                    for o in &opts {
+                        let q = form.field(o).map(|f| f.def.prompt.clone()).unwrap_or_default();
+                        ui.selectable_value(&mut d.draft.related, o.clone(), format!("{o}  {q}"));
+                    }
+                });
                 ui.end_row();
             }
             FieldType::Codes => {

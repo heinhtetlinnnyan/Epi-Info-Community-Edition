@@ -836,6 +836,14 @@ fn cell(ui: &mut egui::Ui, id: &str, form: &epi_data::project::Form, i: usize, b
         ui.label("");
         return false;
     }
+    if d.kind == FieldType::Mirror {
+        // another field's answer, shown again (not typed, not stored)
+        ui.label(if d.prompt.is_empty() { d.name.clone() } else { d.prompt.clone() });
+        let src = d.mirror_of.as_deref().and_then(|n| form.fields.iter().position(|f| f.def.name.eq_ignore_ascii_case(n)));
+        let v = src.and_then(|k| buf.get(k)).cloned().unwrap_or_default();
+        ui.label(egui::RichText::new(if v.is_empty() { "—".into() } else { v }).strong());
+        return false;
+    }
     if d.kind == FieldType::Related {
         let title = if d.prompt.is_empty() { d.name.clone() } else { d.prompt.clone() };
         ui.label("");
@@ -985,7 +993,7 @@ fn field_widget(ui: &mut egui::Ui, key: (&str, usize), d: &epi_data::project::Fi
                 }
             });
         }
-        FieldType::Label | FieldType::Related | FieldType::Image | FieldType::Group => {}
+        FieldType::Label | FieldType::Related | FieldType::Image | FieldType::Group | FieldType::Mirror => {}
     }
 }
 

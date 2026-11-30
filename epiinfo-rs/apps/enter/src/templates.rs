@@ -42,6 +42,7 @@ fn kind_name(k: FieldType) -> &'static str {
         Related => "related",
         Group => "group",
         Codes => "codes",
+        Mirror => "mirror",
     }
 }
 
@@ -65,6 +66,7 @@ pub fn kind_from(s: &str) -> Option<FieldType> {
         "list" | "legalvalues" | "dropdown" => LegalValues,
         "codedlist" | "commentlegal" => CommentLegal,
         "codes" | "codetable" => Codes,
+        "mirror" => Mirror,
         "phone" | "phonenumber" => Phone,
         "autoid" | "guid" | "id" => AutoId,
         "photo" | "image" => Image,
@@ -84,7 +86,7 @@ impl Template {
                     .iter()
                     .map(|d| {
                         json!({"name": d.name, "question": d.prompt, "type": kind_name(d.kind), "required": d.required, "read_only": d.read_only,
-                               "repeat_last": d.repeat_last, "lower": d.lower, "upper": d.upper, "max_length": d.max_length, "choices": d.choices, "related": d.related, "code_table": d.code_table})
+                               "repeat_last": d.repeat_last, "lower": d.lower, "upper": d.upper, "max_length": d.max_length, "choices": d.choices, "related": d.related, "code_table": d.code_table, "mirror_of": d.mirror_of})
                     })
                     .collect();
                 json!({"name": name, "fields": fs})
@@ -108,7 +110,7 @@ impl Template {
                 let kind = s(f, "type").as_deref().and_then(kind_from).ok_or("a field of unknown type")?;
                 let mut d = FieldDef::new(&s(f, "name").unwrap_or_default(), &s(f, "question").unwrap_or_default(), kind);
                 (d.required, d.read_only, d.repeat_last) = (b(f, "required"), b(f, "read_only"), b(f, "repeat_last"));
-                (d.lower, d.upper, d.related) = (s(f, "lower"), s(f, "upper"), s(f, "related"));
+                (d.lower, d.upper, d.related, d.mirror_of) = (s(f, "lower"), s(f, "upper"), s(f, "related"), s(f, "mirror_of"));
                 d.max_length = f.get("max_length").and_then(Value::as_u64).map(|m| m as u32);
                 d.choices = f.get("choices").and_then(Value::as_array).map(|a| a.iter().filter_map(|c| c.as_str().map(str::to_string)).collect()).unwrap_or_default();
                 d.code_table = f.get("code_table").and_then(Value::as_array).map(|rows| rows.iter().filter_map(Value::as_array).map(|r| r.iter().filter_map(|c| c.as_str().map(str::to_string)).collect()).collect()).unwrap_or_default();
@@ -166,6 +168,12 @@ pub fn apply(project: &mut Project, form_name: &str, page_id: i64, t: &Template)
             let form = project.form(form_name).map_err(e)?;
             let taken: Vec<String> = form.fields.iter().map(|f| f.def.name.clone()).collect();
             let mut def = d.clone();
+            // a mirror of a field renamed earlier in this template follows it
+            if let Some(m) = &def.mirror_of {
+                if let Some((_, to)) = renames.iter().find(|(f, _)| f.eq_ignore_ascii_case(m)) {
+                    def.mirror_of = Some(to.clone());
+                }
+            }
             if taken.iter().any(|n| n.eq_ignore_ascii_case(&d.name)) {
                 def.name = (1..).map(|i| format!("{}{i}", d.name)).find(|n| !taken.iter().any(|x| x.eq_ignore_ascii_case(n))).unwrap();
                 renames.push((d.name.clone(), def.name.clone()));

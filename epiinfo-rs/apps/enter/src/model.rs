@@ -966,6 +966,23 @@ mod tests {
     }
 
     #[test]
+    fn mirror_shows_an_earlier_answer() {
+        let mut e = demo("mirror.db");
+        let page2 = e.form.pages[1].page_id;
+        let mut m = FieldDef::new("MirrorCase", "Case ID", FieldType::Mirror);
+        assert!(e.project.add_field("Outbreak", page2, &m).is_err()); // which field?
+        m.mirror_of = Some("CaseID".into());
+        e.project.add_field("Outbreak", page2, &m).unwrap();
+        e.reload().unwrap();
+        assert_eq!(e.form.field("MirrorCase").unwrap().def.mirror_of.as_deref(), Some("CaseID"));
+        // holds no data: Analysis does not list it
+        set(&mut e, "CaseID", "M1");
+        assert!(e.save().unwrap());
+        let d = epi_data::open(&e.project.path, Some("Outbreak")).unwrap();
+        assert!(d.column("MirrorCase").is_none() && d.column("CaseID").is_some());
+    }
+
+    #[test]
     fn related_form_records_link_to_their_parent() {
         let mut e = demo("related.db");
         let page = e.form.pages[0].page_id;

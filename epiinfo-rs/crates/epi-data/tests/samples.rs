@@ -151,3 +151,22 @@ fn codes_fields_from_epi_info() {
     }
     assert!(st.code_table.len() > 50, "{} rows", st.code_table.len());
 }
+
+/// Epi Info's Mirror fields (Community Health Assessment): StudentID shown
+/// again on later pages.
+#[test]
+fn mirror_fields_from_epi_info() {
+    let Some(dir) = std::env::var_os("EPI_SAMPLES").map(std::path::PathBuf::from) else { return };
+    let out = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cha-mirror.db");
+    let _ = std::fs::remove_file(&out);
+    let p = epi_data::project::Project::import_mdb(&dir.join("CommunityHealthAssessment/CommunityHealthAssessment.mdb"), &out).unwrap();
+    let mut found = 0;
+    for name in p.form_names().unwrap() {
+        let f = p.form(&name).unwrap();
+        for m in f.fields.iter().filter(|x| x.def.kind == epi_data::project::FieldType::Mirror) {
+            assert_eq!(m.def.mirror_of.as_deref(), Some("StudentID"), "{}", m.def.name);
+            found += 1;
+        }
+    }
+    assert!(found >= 2);
+}
