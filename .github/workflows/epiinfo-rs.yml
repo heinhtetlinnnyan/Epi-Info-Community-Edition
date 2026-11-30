@@ -41,7 +41,7 @@ jobs:
       matrix:
         include:
           - { os: windows-latest, kind: windows }
-          - { os: macos-14, kind: macos }
+          - { os: macos-latest, kind: macos }
           - { os: ubuntu-22.04, kind: linux }
     runs-on: ${{ matrix.os }}
     steps:
