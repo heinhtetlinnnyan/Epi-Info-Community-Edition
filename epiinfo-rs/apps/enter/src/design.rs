@@ -789,7 +789,8 @@ mod tests {
 
     #[test]
     fn drafts_become_fields_or_say_what_is_missing() {
-        assert!(draft(FieldType::Text, "").def().unwrap_err().contains("name"));
+        assert!(draft(FieldType::Text, "").def().unwrap_err().contains("question"));
+        assert!(Draft { prompt: "Age?".into(), ..draft(FieldType::Text, "") }.def().unwrap_err().contains("name"));
         assert!(draft(FieldType::Text, "first name").def().unwrap_err().contains("not a valid name"));
         let mut d = draft(FieldType::Number, "Age");
         (d.lower, d.upper) = ("0".into(), "abc".into());
