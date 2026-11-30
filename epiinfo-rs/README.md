@@ -1,8 +1,11 @@
-# Epi Info in Rust
+# Epi Info Community Edition — Rust Rebuild
 
 A rebuild of [CDC Epi Info 7](https://github.com/Epi-Info/Epi-Info-Community-Edition)
 in Rust, so it runs natively on Linux, macOS and Windows. Epi Info 7 is .NET
 Framework / WinForms / WPF and runs only on Windows.
+
+How it was built, how results are checked and how to work on it:
+**[DEVELOPING.md](DEVELOPING.md)**.
 
 This folder lives in a fork of the Community Edition. The original C# and VB.NET
 source next to it is the specification: each Rust module names the file it

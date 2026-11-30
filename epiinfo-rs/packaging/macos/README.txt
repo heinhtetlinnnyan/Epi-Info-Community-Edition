@@ -1,4 +1,4 @@
-Epi Info, rebuilt in Rust — macOS
+Epi Info Community Edition — Rust Rebuild (macOS)
 
 Drag the four apps (Enter, Analysis, Dashboard, StatCalc) into Applications.
 The first time, right-click an app and choose Open, then Open again: the apps

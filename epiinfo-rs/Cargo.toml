@@ -6,7 +6,7 @@ members = ["crates/epi-stats", "crates/epi-data", "crates/epi-analysis", "crates
 version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
-repository = "https://github.com/heinhtetlinnnyan/Epi-Info-Community-Edition"
+repository = "https://github.com/heinhtetlinnnyan/epi-info-community-edition-rust-rebuild"
 rust-version = "1.85"
 
 [workspace.dependencies]
