@@ -260,6 +260,27 @@ pub struct Designer {
     pub preview: Vec<String>,
     /// A permanent removal to confirm (the app asks).
     pub ask: Option<Ask>,
+    /// The Templates list is open.
+    pub templates_open: bool,
+    /// Name for saving a template.
+    pub template_name: String,
+    /// A file to choose in the system's window: "template" or "sheet".
+    pub want_file: Option<&'static str>,
+    /// A form about to be made from a spreadsheet.
+    pub sheet: Option<SheetPlan>,
+    /// A form just made: open it.
+    pub switch_to: Option<String>,
+}
+
+/// A form to make from a spreadsheet, waiting for "Make".
+pub struct SheetPlan {
+    pub file: std::path::PathBuf,
+    pub form_name: String,
+    pub template: crate::templates::Template,
+    /// A design sheet (questions) rather than a line list (data).
+    pub design: bool,
+    pub data: epi_data::Dataset,
+    pub bring_rows: bool,
 }
 
 /// Removals that cannot be undone; the app confirms them first.
@@ -293,6 +314,11 @@ impl Default for Designer {
             existing: None,
             preview: Vec::new(),
             ask: None,
+            templates_open: false,
+            template_name: String::new(),
+            want_file: None,
+            sheet: None,
+            switch_to: None,
         }
     }
 }
@@ -403,6 +429,122 @@ pub fn outline(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer) {
             let _ = e.reload();
         }
     });
+    ui.add_space(6.0);
+    let head = if d.templates_open { "▾ Templates" } else { "▸ Templates" };
+    if ui.selectable_label(d.templates_open, head).on_hover_text("Blocks of questions saved once and added to any form").clicked() {
+        d.templates_open = !d.templates_open;
+    }
+    if d.templates_open {
+        templates_ui(ui, e, d, &form);
+    }
+}
+
+/// Add a template to this page; save this page or the form as one.
+fn templates_ui(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer, form: &Form) {
+    let Some(page_id) = form.pages.get(d.page).map(|p| p.page_id) else { return };
+    ui.label(egui::RichText::new("Add to this page").small().weak());
+    let mut chosen: Option<crate::templates::Template> = None;
+    ui.horizontal_wrapped(|ui| {
+        for t in crate::templates::builtin() {
+            let fields: Vec<String> = t.pages.iter().flat_map(|(_, f)| f.iter().map(|d| d.prompt.clone())).collect();
+            if ui.small_button(&t.name).on_hover_text(fields.join(", ")).clicked() {
+                chosen = Some(t);
+            }
+        }
+        for (name, file) in crate::templates::saved() {
+            if ui.small_button(format!("{name} ★")).on_hover_text("your template").clicked() {
+                match std::fs::read_to_string(&file).map_err(|x| x.to_string()).and_then(|t| crate::templates::Template::from_json(&t)) {
+                    Ok(t) => chosen = Some(t),
+                    Err(err) => d.message = err,
+                }
+            }
+        }
+        if ui.small_button("Choose a file…").clicked() {
+            d.want_file = Some("template");
+        }
+    });
+    if let Some(t) = chosen {
+        d.message = add_template(e, &form.name, page_id, &t);
+    }
+    ui.label(egui::RichText::new("Save as a template").small().weak());
+    ui.horizontal(|ui| {
+        ui.add(egui::TextEdit::singleline(&mut d.template_name).hint_text("name, e.g. Household").desired_width(120.0));
+        let name = d.template_name.trim().to_string();
+        let ok = !name.is_empty() && !name.contains(['/', '\\']);
+        for (label, page) in [("this page", Some(page_id)), ("whole form", None)] {
+            if ui.add_enabled(ok, egui::Button::new(label).small()).clicked() {
+                let t = crate::templates::Template { name: name.clone(), ..crate::templates::Template::of_form(&e.project, form, page) };
+                let dir = crate::templates::folder();
+                let file = dir.join(format!("{name}.json"));
+                d.message = match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&file, t.to_json())) {
+                    Ok(()) => format!("Template {name} saved ({}); it is listed with ★", file.display()),
+                    Err(err) => format!("Could not save the template: {err}"),
+                };
+            }
+        }
+    });
+}
+
+/// Add a template's questions to a page; reports what happened.
+pub fn add_template(e: &mut Entry, form: &str, page_id: i64, t: &crate::templates::Template) -> String {
+    let r = crate::templates::apply(&mut e.project, form, page_id, t);
+    let _ = e.reload();
+    match r {
+        Ok(n) => format!("{} added: {n} question(s)", t.name),
+        Err(err) => format!("Could not add {}: {err}", t.name),
+    }
+}
+
+/// The form-from-a-spreadsheet box: what will be made, then Make.
+pub fn sheet_box(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer) -> Option<String> {
+    let plan = d.sheet.as_mut()?;
+    let mut made = None;
+    let mut cancel = false;
+    egui::Frame::group(ui.style()).show(ui, |ui| {
+        let n: usize = plan.template.pages.iter().map(|(_, f)| f.len()).sum();
+        ui.label(egui::RichText::new(format!("A form from {}", plan.file.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default())).strong());
+        ui.label(if plan.design {
+            format!("A questionnaire sheet: {n} question(s) on {} page(s)", plan.template.pages.len())
+        } else {
+            format!("A line list: {n} column(s) become fields; {} row(s) of data", plan.data.rows())
+        });
+        ui.horizontal(|ui| {
+            ui.label("Form name");
+            ui.add(egui::TextEdit::singleline(&mut plan.form_name).desired_width(160.0));
+        });
+        if !plan.design && plan.data.rows() > 0 {
+            ui.checkbox(&mut plan.bring_rows, format!("Also bring in its {} record(s)", plan.data.rows()));
+        }
+        ui.horizontal(|ui| {
+            if ui.button("Make the form").clicked() {
+                let name = plan.form_name.trim().to_string();
+                let r = e.project.add_form(&name).map_err(|x| x.to_string()).and_then(|f| {
+                    let n = crate::templates::apply(&mut e.project, &name, f.pages[0].page_id, &plan.template)?;
+                    let rows = if plan.bring_rows && !plan.design { crate::templates::import_rows(&mut e.project, &name, &plan.data)? } else { 0 };
+                    Ok(if rows > 0 { format!("Form {name} made: {n} fields, {rows} records") } else { format!("Form {name} made: {n} fields") })
+                });
+                made = Some((name, r));
+            }
+            if ui.button("Cancel").clicked() {
+                cancel = true;
+            }
+        });
+    });
+    if cancel {
+        d.sheet = None;
+    }
+    let (name, r) = made?;
+    d.sheet = None;
+    match r {
+        Ok(m) => {
+            d.message = m;
+            Some(name)
+        }
+        Err(err) => {
+            d.message = format!("Could not make the form: {err}");
+            None
+        }
+    }
 }
 
 /// Add a Latitude/Longitude pair (Latitude2/Longitude2… if taken).
@@ -459,6 +601,12 @@ fn short(k: FieldType) -> &'static str {
 
 /// The middle column: the field editor.
 pub fn editor(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer) {
+    if let Some(name) = sheet_box(ui, e, d) {
+        d.switch_to = Some(name);
+    }
+    if d.sheet.is_some() {
+        ui.add_space(10.0);
+    }
     let form = e.form.clone();
     let new = d.draft.field_id.is_none();
     let mut enter_adds = false;
@@ -655,6 +803,9 @@ pub fn editor(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer) {
                 Ok(f) => format!("Form {} made; pick it at the top", f.name),
                 Err(err) => err.to_string(),
             };
+        }
+        if ui.button("From a spreadsheet…").on_hover_text("A questionnaire sheet (Question, Type… one row per question) or a line list (one column per variable)").clicked() {
+            d.want_file = Some("sheet");
         }
     });
 }

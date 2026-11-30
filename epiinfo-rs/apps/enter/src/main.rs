@@ -17,6 +17,7 @@ use std::sync::Arc;
 mod design;
 mod dictionary;
 mod model;
+mod templates;
 use design::{Action, Ask, Designer};
 use model::{Entry, Position};
 
@@ -701,6 +702,18 @@ impl App {
     }
 
     fn design_view(&mut self, ui: &mut egui::Ui) {
+        if let Some(w) = self.designer.want_file.take() {
+            let ctx = ui.ctx().clone();
+            match w {
+                "template" => self.files.show(&ctx, "template", "Add a template", templates::folder(), ("Epi Info template (.json)", &["json"]), None),
+                _ => self.files.show(&ctx, "sheet", "Make a form from a spreadsheet", epi_ui::files::start_dir(""), ("Spreadsheet (Excel, CSV)", &["xlsx", "xls", "xlsm", "ods", "csv"]), None),
+            }
+        }
+        if let Some(name) = self.designer.switch_to.take() {
+            self.open_project(Some(&name));
+            self.mode = Mode::Design;
+            self.designer.page = 0;
+        }
         let Some(e) = &mut self.entry else { return };
         let d = &mut self.designer;
         // keep the form list current (new forms appear at once)
@@ -1014,6 +1027,31 @@ impl eframe::App for App {
                     self.designer.existing = None;
                     self.designer.create_error = None;
                 }
+                "template" => {
+                    if let Some(e) = &mut self.entry {
+                        let page_id = e.form.pages.get(self.designer.page).map(|p| p.page_id);
+                        self.designer.message = match (std::fs::read_to_string(&p).map_err(|x| x.to_string()).and_then(|t| templates::Template::from_json(&t)), page_id) {
+                            (Ok(t), Some(pg)) => {
+                                let form = e.form.name.clone();
+                                design::add_template(e, &form, pg, &t)
+                            }
+                            (Err(err), _) => err,
+                            (_, None) => "Add a page first".into(),
+                        };
+                    }
+                }
+                "sheet" => {
+                    let name = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Form".into());
+                    let taken = self.forms.clone();
+                    let form_name = design::name_from_question(&name, &taken);
+                    self.designer.message = match epi_data::open(&p, None).map_err(|x| x.to_string()).and_then(|data| templates::from_sheet(&data, &form_name).map(|(t, design)| (t, design, data))) {
+                        Ok((template, design, data)) => {
+                            self.designer.sheet = Some(design::SheetPlan { file: p.clone(), form_name, template, design, data, bring_rows: true });
+                            "Check the new form below, then press Make the form".into()
+                        }
+                        Err(err) => format!("Could not read {}: {err}", p.display()),
+                    };
+                }
                 _ => {}
             }
         }
@@ -1221,6 +1259,31 @@ mod tests {
         let mut again = App::new(None, None, None);
         again.create_project(&format!("{server}epitest_enter"), "Cases");
         assert!(again.designer.create_error.unwrap().contains("already holds"));
+    }
+
+
+    #[test]
+    fn designer_with_templates_and_a_sheet_draws() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp-enter-tests");
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("draw.db");
+        let _ = std::fs::remove_file(&p);
+        model::create_demo(&p).unwrap();
+        let mut app = App::new(Some(p.display().to_string()), None, None);
+        app.mode = Mode::Design;
+        app.designer.templates_open = true;
+        let csv = dir.join("draw.csv");
+        std::fs::write(&csv, "Name,Age\nMya,3\nHla,40\n").unwrap();
+        let data = epi_data::open(&csv, None).unwrap();
+        let (template, design) = templates::from_sheet(&data, "People").unwrap();
+        app.designer.sheet = Some(design::SheetPlan { file: csv, form_name: "People".into(), template, design, data, bring_rows: true });
+        let ctx = egui::Context::default();
+        for w in [800.0, 1600.0] {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, 900.0))), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| app.design_view(ui));
+            out.textures_delta.clear();
+        }
+        assert!(app.designer.sheet.is_some());
     }
 
 }
