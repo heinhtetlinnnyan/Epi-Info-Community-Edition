@@ -11,6 +11,7 @@ rust-version.workspace = true
 epi-data.workspace = true
 epi-graph.workspace = true
 epi-stats.workspace = true
+epi-map.workspace = true
 
 [dev-dependencies]
 epi-graph.workspace = true

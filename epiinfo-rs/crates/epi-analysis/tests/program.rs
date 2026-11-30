@@ -94,7 +94,7 @@ TABLES Sex Ill
 MEANS Age Ill
 SORT Age DESCENDING
 LIST ID Age
-MAP Age
+PRINTOUT
 TYPEOUT "done"
 "#);
     let out = &s.output;
@@ -103,7 +103,7 @@ TYPEOUT "done"
     let list = out.split("ID  Age").nth(1).unwrap();
     let ids: Vec<&str> = list.lines().skip(1).take(5).map(|l| l.split_whitespace().next().unwrap()).collect();
     assert_eq!(ids, ["5", "3", "2", "1", "4"]); // missing sorts first ascending, so last descending
-    assert!(out.contains("(MAP is not supported yet; skipped)") && out.contains("done"));
+    assert!(out.contains("(PRINTOUT is not supported yet; skipped)") && out.contains("done"));
 }
 
 #[test]

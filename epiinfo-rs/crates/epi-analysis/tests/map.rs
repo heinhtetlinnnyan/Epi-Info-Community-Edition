@@ -1,0 +1,72 @@
+//! MAP: shaded areas joined to data by key, and points by latitude/longitude.
+
+use epi_analysis::program::{parse, Session};
+use std::path::PathBuf;
+
+fn run(src: &str) -> Result<Session, String> {
+    let mut s = Session::new(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests"));
+    s.run(&parse(src).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    Ok(s)
+}
+
+fn plot(s: &Session, n: usize) -> epi_graph::MapPlot {
+    match &s.graphs[n].kind {
+        epi_graph::Kind::Map(m) => m.clone(),
+        _ => panic!("not a map"),
+    }
+}
+
+#[test]
+fn shaded_areas() {
+    let s = run("READ {cases_gps.csv}\nMAP COUNT(ID) VILLAGE :: {villages.geojson} : name\n").unwrap();
+    let m = plot(&s, 0);
+    let v = |n: &str| m.areas.iter().find(|a| a.name == n).unwrap().value.clone();
+    assert_eq!((v("Loikaw").as_deref(), v("Demoso").as_deref(), v("Shadaw")), (Some("3"), Some("1"), None));
+    assert_eq!(m.classes, ["1", "3"]);
+    assert!(s.output.contains("2 of 3 areas have data") && s.output.contains("1 VILLAGE match no area: Hpruso"), "{}", s.output);
+    assert_eq!(m.note, "1 of 3 areas without data");
+    // ILL is yes/no: SUM counts the Yes; DENOMINATOR makes a rate
+    let s = run("READ {cases_gps.csv}\nDEFINE ONE NUMERIC\nASSIGN ONE = 1\nMAP SUM(ILL) VILLAGE :: {villages.geojson} : name DENOMINATOR = ONE TITLETEXT = \"Attack rate\"\n").unwrap();
+    let m = plot(&s, 0);
+    assert_eq!(s.graphs[0].title, "Attack rate");
+    assert_eq!(m.areas[0].value.as_deref(), Some("0.667"));
+    let svg = epi_graph::svg(&s.graphs[0], epi_graph::Theme::Light, 900.0, 480.0);
+    assert!(svg.contains("No data") && svg.contains("Loikaw: 0.667"));
+}
+
+#[test]
+fn points() {
+    let s = run("READ {cases_gps.csv}\nMAP POINTS LAT LON * ILL :: {villages.geojson}\n").unwrap();
+    let m = plot(&s, 0);
+    assert_eq!(m.points.len(), 4);
+    assert_eq!(m.groups, ["Yes", "No"]);
+    assert_eq!(m.areas.len(), 3);
+    assert!(s.output.contains("4 records mapped (1 without a location left out)"), "{}", s.output);
+}
+
+#[test]
+fn problems_are_explained() {
+    let e = run("READ {cases_gps.csv}\nMAP COUNT(ID) VILLAGE :: {villages.geojson} : CODE\n").unwrap_err();
+    assert!(e.contains("no attribute \"CODE\"") && e.contains("name"), "{e}");
+    assert!(run("READ {cases_gps.csv}\nMAP COUNT(ID) VILLAGE :: {nowhere.kml} : name\n").unwrap_err().contains("no map file"));
+    assert!(run("MAP MEDIAN(AGE) V :: {x.kml} : N\n").unwrap_err().contains("COUNT, SUM"));
+}
+
+/// CDC's samples: Maryland counties (KML) shaded by the share uninsured,
+/// and John Snow's cholera deaths as points.
+#[test]
+fn cdc_samples() {
+    let Some(dir) = std::env::var_os("EPI_SAMPLES").map(PathBuf::from) else { return };
+    let k = dir.join("KML_Example");
+    let s = run(&format!(
+        "READ {{{}}}\nMAP AVG(ESTIMATE) [GEO.id2] :: {{{}}} : County_Code\n",
+        k.join("ACS_11_1YR_HealthInsurance.xls").display(),
+        k.join("Maryland_Counties.kml").display()
+    ))
+    .unwrap();
+    let m = plot(&s, 0);
+    assert_eq!((m.areas.len(), m.areas.iter().filter(|a| a.class.is_some()).count()), (24, 16));
+    assert!(m.areas.iter().any(|a| a.name == "Prince George's (24033)" && a.value.as_deref() == Some("15")), "{:?}", m.areas.iter().map(|a| &a.name).collect::<Vec<_>>());
+    let s = run(&format!("READ {{{}}}:Survey\nMAP POINTS Latitude Longitude\n", dir.join("JohnSnow/JohnSnow.mdb").display())).unwrap();
+    assert_eq!(plot(&s, 0).points.len(), 452);
+}

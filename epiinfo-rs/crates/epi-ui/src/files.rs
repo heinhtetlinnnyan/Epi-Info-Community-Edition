@@ -13,6 +13,8 @@ pub const PROJECT: (&str, &[&str]) = ("Epi Info project (.db)", &["db"]);
 pub const MDB: (&str, &[&str]) = ("Epi Info 7 project (.mdb)", &["mdb"]);
 /// Analysis programs and dashboards.
 pub const PROGRAM: (&str, &[&str]) = ("Analysis program (.pgm)", &["pgm"]);
+/// Boundary files for maps.
+pub const MAPS: (&str, &[&str]) = ("Map (KML, GeoJSON, shapefile)", &["kml", "geojson", "json", "shp"]);
 /// What WRITE makes.
 pub const OUTPUT: (&str, &[&str]) = ("CSV or project (.csv, .db)", &["csv", "db"]);
 

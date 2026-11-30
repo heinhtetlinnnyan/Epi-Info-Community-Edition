@@ -1,0 +1,4 @@
+{"type":"FeatureCollection","features":[
+{"type":"Feature","properties":{"name":"Loikaw"},"geometry":{"type":"Polygon","coordinates":[[[97.15,19.62],[97.27,19.62],[97.27,19.74],[97.15,19.74],[97.15,19.62]]]}},
+{"type":"Feature","properties":{"name":"Demoso"},"geometry":{"type":"Polygon","coordinates":[[[97.10,19.48],[97.22,19.48],[97.22,19.60],[97.10,19.60],[97.10,19.48]]]}},
+{"type":"Feature","properties":{"name":"Shadaw"},"geometry":{"type":"Polygon","coordinates":[[[97.30,19.50],[97.40,19.50],[97.40,19.60],[97.30,19.60],[97.30,19.50]]]}}]}

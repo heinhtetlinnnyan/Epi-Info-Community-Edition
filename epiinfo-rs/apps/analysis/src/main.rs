@@ -70,6 +70,8 @@ const COMMANDS: &[(&str, &[(&str, &str)])] = &[
             ("TABLES", "TABLES EXPOSURE OUTCOME"),
             ("MEANS", "MEANS VARIABLE GROUP"),
             ("MATCH", "MATCH EXPOSURE CASE MATCHVAR = SETID"),
+            ("MAP (areas)", "MAP COUNT(ID) DISTRICT :: {~/Documents/EpiInfo/districts.kml} : NAME"),
+            ("MAP (points)", "MAP POINTS LATITUDE LONGITUDE * ILL"),
         ],
     ),
     (

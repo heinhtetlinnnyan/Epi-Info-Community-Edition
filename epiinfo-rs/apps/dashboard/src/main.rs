@@ -7,7 +7,7 @@
 mod model;
 
 use eframe::egui;
-use model::{Card, Dashboard, Kind, Results, CHARTS};
+use model::{Card, Dashboard, Kind, Results, AGGS, CHARTS, MAPS};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -35,6 +35,8 @@ struct App {
     shot: Option<Shot>,
     /// The system's Open / Save window.
     files: epi_ui::files::FileWindow,
+    /// Map files' attribute names (or why they could not be read), by path.
+    map_attrs: std::collections::HashMap<String, Result<Vec<String>, String>>,
 }
 
 struct Shot {
@@ -59,6 +61,7 @@ impl App {
             run_id: 0,
             dirty: false,
             files: Default::default(),
+            map_attrs: Default::default(),
             shot: shot.map(|path| Shot { path, frames: 0, requested: false, done: Arc::new(AtomicBool::new(false)) }),
         };
         if file.is_some() {
@@ -89,11 +92,25 @@ impl App {
                 self.file = f.display().to_string();
                 self.open_file();
             }
+            t if t.starts_with("map:") => {
+                if let Some(c) = t[4..].parse::<usize>().ok().and_then(|i| self.dash.cards.get_mut(i)) {
+                    c.file = f.display().to_string();
+                    c.c.clear();
+                    self.dirty = true;
+                }
+            }
             _ => {
                 self.file = f.with_extension("pgm").display().to_string();
                 self.save_file();
             }
         }
+    }
+
+    /// A map file's attributes, read once.
+    fn attrs(&mut self, file: &str) -> Result<Vec<String>, String> {
+        let path = epi_data::resolve(&self.base(), file.trim());
+        let key = path.display().to_string();
+        self.map_attrs.entry(key).or_insert_with(|| epi_map::read(&path).map(|f| epi_map::attribute_names(&f))).clone()
     }
 
     fn base(&self) -> PathBuf {
@@ -260,6 +277,13 @@ impl App {
         let card_w = (width - 16.0 * (cols as f32 - 1.0)) / cols as f32;
         let mut action: Option<(usize, &'static str)> = None;
         let n = self.dash.cards.len();
+        // attributes of the map files of the card being edited
+        let mut map_attrs = std::collections::HashMap::new();
+        if let Some(i) = self.editing {
+            if let Some(f) = self.dash.cards.get(i).filter(|c| c.kind == Kind::Map && !c.file.trim().is_empty()).map(|c| c.file.clone()) {
+                map_attrs.insert(i, self.attrs(&f));
+            }
+        }
         for row in (0..n).collect::<Vec<_>>().chunks(cols) {
             ui.horizontal_top(|ui| {
                 for &i in row {
@@ -285,8 +309,15 @@ impl App {
                                     }
                                 });
                             });
-                            if self.editing == Some(i) && edit_card(ui, i, card, &vars) {
-                                self.dirty = true;
+                            if self.editing == Some(i) {
+                                let attrs = if card.kind == Kind::Map && card.chart != "Points" && !card.file.trim().is_empty() { Some(map_attrs.get(&i).cloned().unwrap_or(Ok(Vec::new()))) } else { None };
+                                let (changed, browse) = edit_card(ui, i, card, &vars, attrs.as_ref());
+                                if changed {
+                                    self.dirty = true;
+                                }
+                                if browse {
+                                    action = Some((i, "map-file"));
+                                }
                             }
                             ui.separator();
                             let out = self.results.as_ref().and_then(|r| r.cards.get(i));
@@ -325,11 +356,16 @@ impl App {
                     self.dash.cards.remove(i);
                     self.editing = None;
                 }
+                "map-file" => {
+                    let start = epi_ui::files::start_dir(&epi_data::resolve(&self.base(), self.dash.cards[i].file.trim()).display().to_string());
+                    let ctx = ui.ctx().clone();
+                    self.files.show(&ctx, &format!("map:{i}"), "Choose the map (boundaries)", start, epi_ui::files::MAPS, None);
+                }
                 "up" => self.dash.cards.swap(i, i - 1),
                 "down" => self.dash.cards.swap(i, i + 1),
                 _ => self.editing = if self.editing == Some(i) { None } else { Some(i) },
             }
-            if what != "edit" {
+            if what != "edit" && what != "map-file" {
                 self.dirty = true;
             }
         }
@@ -375,9 +411,10 @@ fn pick(ui: &mut egui::Ui, id: (usize, &str), value: &mut String, vars: &[String
     *value != before
 }
 
-/// The card's settings. True if something changed.
-fn edit_card(ui: &mut egui::Ui, i: usize, c: &mut Card, vars: &[String]) -> bool {
+/// The card's settings: (something changed, Choose… pressed for a map file).
+fn edit_card(ui: &mut egui::Ui, i: usize, c: &mut Card, vars: &[String], attrs: Option<&Result<Vec<String>, String>>) -> (bool, bool) {
     let mut changed = false;
+    let mut browse = false;
     egui::Grid::new(("edit", i)).num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
         match c.kind {
             Kind::Frequency => {
@@ -424,6 +461,71 @@ fn edit_card(ui: &mut egui::Ui, i: usize, c: &mut Card, vars: &[String]) -> bool
                     ui.end_row();
                 }
             }
+            Kind::Map => {
+                ui.label("Map");
+                ui.horizontal(|ui| {
+                    for m in MAPS {
+                        if ui.selectable_label(c.chart == m, m).clicked() && c.chart != m {
+                            c.chart = m.to_string();
+                            (c.a, c.b, c.c) = (String::new(), String::new(), String::new());
+                            changed = true;
+                        }
+                    }
+                });
+                ui.end_row();
+                let points = c.chart == "Points";
+                if points {
+                    ui.label("Latitude");
+                    changed |= pick(ui, (i, "a"), &mut c.a, vars, false);
+                    ui.end_row();
+                    ui.label("Longitude");
+                    changed |= pick(ui, (i, "b"), &mut c.b, vars, false);
+                    ui.end_row();
+                    ui.label("Colour by");
+                    changed |= pick(ui, (i, "c"), &mut c.c, vars, true);
+                    ui.end_row();
+                } else {
+                    ui.label("Shade by");
+                    ui.horizontal(|ui| {
+                        let before = c.agg.clone();
+                        egui::ComboBox::from_id_salt((i, "agg")).width(80.0).selected_text(&c.agg).show_ui(ui, |ui| {
+                            for a in AGGS {
+                                ui.selectable_value(&mut c.agg, a.to_string(), a);
+                            }
+                        });
+                        changed |= c.agg != before;
+                        changed |= pick(ui, (i, "a"), &mut c.a, vars, false);
+                    });
+                    ui.end_row();
+                    ui.label("Area variable");
+                    changed |= pick(ui, (i, "b"), &mut c.b, vars, false);
+                    ui.end_row();
+                }
+                ui.label(if points { "Areas under (optional)" } else { "Map file" });
+                ui.horizontal(|ui| {
+                    browse = ui.button("Choose…").on_hover_text("A .kml, .geojson or .shp file of the areas").clicked();
+                    let name = std::path::Path::new(c.file.trim()).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                    ui.label(if name.is_empty() { "none".to_string() } else { name });
+                    if points && !c.file.is_empty() && ui.small_button("✕").clicked() {
+                        c.file.clear();
+                        changed = true;
+                    }
+                });
+                ui.end_row();
+                if !points {
+                    ui.label("Matches the map's");
+                    match attrs {
+                        Some(Ok(a)) if !a.is_empty() => changed |= pick(ui, (i, "c"), &mut c.c, a, false),
+                        Some(Err(e)) => {
+                            ui.label(egui::RichText::new(e).color(ui.visuals().warn_fg_color));
+                        }
+                        _ => {
+                            ui.label(egui::RichText::new("choose the map file first").weak());
+                        }
+                    }
+                    ui.end_row();
+                }
+            }
             Kind::List => {
                 ui.label("Variables");
                 ui.vertical(|ui| {
@@ -439,7 +541,7 @@ fn edit_card(ui: &mut egui::Ui, i: usize, c: &mut Card, vars: &[String]) -> bool
             }
         }
     });
-    changed
+    (changed, browse)
 }
 
 fn clock() -> String {
@@ -572,7 +674,7 @@ mod tests {
         }
         app.editing = Some(1);
         app.refresh();
-        assert!(app.error.is_none() && app.results.as_ref().unwrap().cards.len() == 5);
+        assert!(app.error.is_none() && app.results.as_ref().unwrap().cards.len() == Kind::ALL.len());
         let ctx = egui::Context::default();
         for w in [700.0, 1300.0, 2000.0] {
             let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, 900.0))), ..Default::default() };

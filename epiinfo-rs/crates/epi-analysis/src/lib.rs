@@ -8,6 +8,7 @@ pub mod freq;
 pub mod graph;
 pub mod kmsurvival;
 pub mod logistic;
+pub mod map;
 pub mod matched;
 pub mod means;
 pub mod model;

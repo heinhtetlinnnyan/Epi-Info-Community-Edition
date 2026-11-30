@@ -278,7 +278,7 @@ impl Dialog {
         match self {
             Dialog::Read(d) => {
                 need(&d.path, "a file")?;
-                let part = if d.part.is_empty() { String::new() } else { format!(":{}", d.part) };
+                let part = if d.part.is_empty() { String::new() } else { format!(":{}", q(&d.part)) };
                 Ok(format!("READ {{{}}}{part}", d.path.trim()))
             }
             Dialog::Freq(d) => {

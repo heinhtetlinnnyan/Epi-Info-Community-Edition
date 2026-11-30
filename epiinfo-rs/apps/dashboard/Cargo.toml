@@ -15,6 +15,7 @@ path = "src/main.rs"
 epi-analysis.workspace = true
 epi-data.workspace = true
 epi-graph.workspace = true
+epi-map.workspace = true
 epi-ui.workspace = true
 eframe = { workspace = true, features = ["persistence"] }
 egui_extras = { workspace = true, features = ["svg", "svg_text"] }

@@ -56,6 +56,51 @@ pub enum Kind {
     Pie { slices: Vec<(String, f64)> },
     /// Points on two numeric axes.
     Scatter { points: Vec<(f64, f64)> },
+    /// A map: shaded areas and/or points, already projected (x east,
+    /// y north; any units, drawn to fit with the same scale both ways).
+    Map(MapPlot),
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct MapPlot {
+    pub areas: Vec<MapArea>,
+    pub points: Vec<MapPoint>,
+    /// Shading classes, light to dark ("0.0 – 5.2"); empty: areas unshaded.
+    pub classes: Vec<String>,
+    /// Point groups (one colour each); fewer than 2: one colour, no legend.
+    pub groups: Vec<String>,
+    /// A line under the map ("8 counties without data").
+    pub note: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MapArea {
+    pub name: String,
+    /// Outer rings and holes (drawn even-odd).
+    pub rings: Vec<Vec<(f64, f64)>>,
+    /// Shading class (index into `classes`); None: no data.
+    pub class: Option<usize>,
+    /// The value, for the tooltip.
+    pub value: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MapPoint {
+    pub x: f64,
+    pub y: f64,
+    pub group: usize,
+    pub label: String,
+}
+
+/// Sequential blues for shaded maps, light to dark (5 steps; fewer
+/// classes use the darker end).
+const SEQ_LIGHT: [&str; 5] = ["#d6e6f9", "#9ec5f0", "#5f9fe3", "#2a78d6", "#17509a"];
+const SEQ_DARK: [&str; 5] = ["#1d3654", "#24538a", "#2f6fbf", "#5b9be6", "#a9cdf5"];
+
+fn seq(dark: bool, k: usize, n: usize) -> &'static str {
+    let ramp = if dark { &SEQ_DARK } else { &SEQ_LIGHT };
+    let start = 5usize.saturating_sub(n.max(1));
+    ramp[(start + k).min(4)]
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -273,6 +318,85 @@ fn x_labels(o: &mut String, f: &Frame, p: &Palette, labels: &[String], slot: f64
 }
 
 /// Draw the chart as a standalone SVG document.
+fn draw_map(o: &mut String, c: &Chart, p: &Palette, m: &MapPlot, dark: bool, width: f64, height: f64) {
+    let font = r#"font-family="Lato, 'Noto Sans', 'Noto Sans Myanmar', sans-serif""#;
+    let groups: Vec<String> = if m.groups.len() >= 2 { m.groups.clone() } else { Vec::new() };
+    let head = header(o, c, p, width, &groups);
+    let legend_h = if m.classes.is_empty() { 0.0 } else { 26.0 };
+    let note_h = if m.note.is_empty() { 0.0 } else { 18.0 };
+    let (left, right, top, bottom) = (16.0, width - 16.0, head + 8.0, height - 12.0 - legend_h - note_h);
+    // bounds of everything drawn
+    let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+    for (x, y) in m.areas.iter().flat_map(|a| a.rings.iter().flatten().copied()).chain(m.points.iter().map(|q| (q.x, q.y))) {
+        if x.is_finite() && y.is_finite() {
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+        }
+    }
+    if !x0.is_finite() {
+        writeln!(o, r#"<text x="{left}" y="{}" {font} font-size="13" fill="{}">Nothing to draw</text>"#, top + 20.0, p.muted).unwrap();
+        return;
+    }
+    // a little room around points-only maps
+    let pad = ((x1 - x0).max(y1 - y0) * 0.05).max(1e-6);
+    (x0, y0, x1, y1) = (x0 - pad, y0 - pad, x1 + pad, y1 + pad);
+    let scale = ((right - left) / (x1 - x0)).min((bottom - top) / (y1 - y0));
+    let ox = left + ((right - left) - (x1 - x0) * scale) / 2.0;
+    let oy = top + ((bottom - top) - (y1 - y0) * scale) / 2.0;
+    let px = |x: f64| ox + (x - x0) * scale;
+    let py = |y: f64| oy + (y1 - y) * scale;
+    let no_data = if dark { "#2c2c2a" } else { "#ecebe6" };
+    for a in &m.areas {
+        let mut d = String::new();
+        for ring in &a.rings {
+            let mut last: Option<(f64, f64)> = None;
+            let mut n = 0;
+            for &(x, y) in ring {
+                let q = (px(x), py(y));
+                // skip points closer than half a pixel to the last
+                if let Some(l) = last {
+                    if (q.0 - l.0).abs() < 0.5 && (q.1 - l.1).abs() < 0.5 {
+                        continue;
+                    }
+                }
+                write!(d, "{}{:.1},{:.1}", if n == 0 { "M" } else { "L" }, q.0, q.1).unwrap();
+                last = Some(q);
+                n += 1;
+            }
+            if n > 0 {
+                d.push('Z');
+            }
+        }
+        let fill = match a.class {
+            Some(k) => seq(dark, k, m.classes.len()),
+            None if m.classes.is_empty() => if dark { "#262625" } else { "#f2f1ec" },
+            None => no_data,
+        };
+        let tip = match &a.value {
+            Some(v) => format!("{}: {v}", a.name),
+            None if m.classes.is_empty() => a.name.clone(),
+            None => format!("{}: no data", a.name),
+        };
+        writeln!(o, r#"<path d="{d}" fill="{fill}" fill-rule="evenodd" stroke="{}" stroke-width="0.8" stroke-linejoin="round"><title>{}</title></path>"#, if m.classes.is_empty() { p.axis } else { p.surface }, esc(&tip)).unwrap();
+    }
+    let (r, op) = if m.points.len() > 500 { (2.5, 0.6) } else { (4.0, 0.9) };
+    for q in &m.points {
+        writeln!(o, r#"<circle cx="{:.1}" cy="{:.1}" r="{r}" fill="{}" fill-opacity="{op}" stroke="{}" stroke-width="1"><title>{}</title></circle>"#, px(q.x), py(q.y), colour(p, if groups.is_empty() { 0 } else { q.group }), p.surface, esc(&q.label)).unwrap();
+    }
+    // legend: the classes, then "No data" if any area has none
+    let mut x = left;
+    let ly = height - 12.0 - note_h - 6.0;
+    for (k, label) in m.classes.iter().enumerate() {
+        writeln!(o, r#"<rect x="{x:.1}" y="{:.1}" width="14" height="12" rx="2" fill="{}"/><text x="{:.1}" y="{ly:.1}" {font} font-size="12" fill="{}">{}</text>"#, ly - 10.0, seq(dark, k, m.classes.len()), x + 19.0, p.ink2, esc(label)).unwrap();
+        x += text_w(label, 12.0) + 34.0;
+    }
+    if !m.classes.is_empty() && m.areas.iter().any(|a| a.class.is_none()) {
+        writeln!(o, r#"<rect x="{x:.1}" y="{:.1}" width="14" height="12" rx="2" fill="{no_data}" stroke="{}" stroke-width="0.8"/><text x="{:.1}" y="{ly:.1}" {font} font-size="12" fill="{}">No data</text>"#, ly - 10.0, p.axis, x + 19.0, p.ink2).unwrap();
+    }
+    if !m.note.is_empty() {
+        writeln!(o, r#"<text x="{left}" y="{:.1}" {font} font-size="11" fill="{}">{}</text>"#, height - 10.0, p.muted, esc(&m.note)).unwrap();
+    }
+}
+
 pub fn svg(c: &Chart, theme: Theme, width: f64, height: f64) -> String {
     let p = if theme == Theme::Dark { &DARK } else { &LIGHT };
     let mut o = String::new();
@@ -494,6 +618,7 @@ pub fn svg(c: &Chart, theme: Theme, width: f64, height: f64) -> String {
                 writeln!(o, r#"<rect x="{lx:.2}" y="{:.2}" width="12" height="12" rx="3" fill="{}"/><text x="{:.2}" y="{y:.2}" {font} font-size="13" fill="{}">{}</text><text x="{:.2}" y="{y:.2}" {font} font-size="13" fill="{}">{} ({share:.1}%)</text>"#, y - 10.0, colour(p, k), lx + 20.0, p.ink, esc(name), lx + 20.0 + text_w(name, 13.0) + 12.0, p.ink2, fmt_tick(*v)).unwrap();
             }
         }
+        Kind::Map(m) => draw_map(&mut o, c, p, m, theme == Theme::Dark, width, height),
         Kind::Scatter { points } => {
             let xs = points.iter().map(|q| q.0);
             let ys = points.iter().map(|q| q.1);

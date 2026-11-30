@@ -111,6 +111,10 @@ pub enum Stmt {
     Undefine(Vec<String>),
     /// HIDE / UNHIDE vars, or * EXCEPT vars
     Hide { vars: Vec<String>, except: bool, hide: bool },
+    /// MAP COUNT(var) KEY :: {areas} : FEATUREKEY [DENOMINATOR = var] [TITLETEXT = ""]
+    MapAreas { agg: String, var: String, key: String, shapes: String, feature_key: String, denominator: Option<String>, title: Option<String> },
+    /// MAP POINTS LAT LON [* GROUP] [:: {areas}] [TITLETEXT = ""]
+    MapPoints { lat: String, lon: String, group: Option<String>, shapes: Option<String>, title: Option<String> },
     /// MATCH exposure outcome MATCHVAR = set variable(s)
     Match { exposure: String, outcome: String, match_vars: Vec<String> },
     /// SET option = value [, value...] ...; none: show the settings.
@@ -748,6 +752,78 @@ impl Parser {
                 self.skip_newlines();
                 Ok(Stmt::Hide { vars, except, hide })
             }
+            "MAP" => {
+                let file = |p: &mut Self| -> Result<String, ParseError> {
+                    match p.next() {
+                        Some(Tok::Brace(f)) | Some(Tok::Str(f)) => Ok(f),
+                        _ => Err(p.err_at(line, "MAP needs the map file in braces, e.g. :: {counties.kml}".into())),
+                    }
+                };
+                let stmt = if self.is_kw("POINTS") {
+                    self.pos += 1;
+                    let lat = self.ident("the latitude variable, e.g. MAP POINTS LATITUDE LONGITUDE")?;
+                    let lon = self.ident("the longitude variable after the latitude")?;
+                    let mut group = None;
+                    if self.is_op("*") {
+                        self.pos += 1;
+                        group = Some(self.ident("a variable to colour the points by")?);
+                    }
+                    let mut shapes = None;
+                    if self.is_op(":") {
+                        self.double_colon()?;
+                        shapes = Some(file(self)?);
+                    }
+                    Stmt::MapPoints { lat, lon, group, shapes, title: None }
+                } else {
+                    let agg = self.ident("COUNT, SUM, AVG, MIN or MAX, e.g. MAP COUNT(ID) COUNTY :: {counties.kml} : NAME")?;
+                    if crate::map::Agg::parse(&agg).is_none() {
+                        return Err(self.err_at(line, format!("MAP {agg}: use COUNT, SUM, AVG, MIN, MAX, or POINTS")));
+                    }
+                    self.expect_op("(")?;
+                    let var = if self.is_op("*") {
+                        self.pos += 1;
+                        "*".to_string()
+                    } else {
+                        self.ident("the variable inside the brackets")?
+                    };
+                    self.expect_op(")")?;
+                    let key = self.ident("the variable naming each area, e.g. COUNTY")?;
+                    self.double_colon()?;
+                    let shapes = file(self)?;
+                    self.expect_op(":")?;
+                    let feature_key = match self.next() {
+                        Some(Tok::Ident(k)) | Some(Tok::Str(k)) => k,
+                        _ => return Err(self.err_at(line, "after the map file: the areas' attribute that matches the key, e.g. : NAME".into())),
+                    };
+                    let var = if var == "*" { key.clone() } else { var };
+                    Stmt::MapAreas { agg: agg.to_ascii_uppercase(), var, key, shapes, feature_key, denominator: None, title: None }
+                };
+                let (mut den, mut ttl) = (None, None);
+                while !self.at_eol() {
+                    let k = self.ident("an option (DENOMINATOR = var, TITLETEXT = \"...\")")?.to_ascii_uppercase();
+                    if k == "RUNSILENT" {
+                        continue;
+                    }
+                    self.expect_op("=")?;
+                    match (k.as_str(), self.next()) {
+                        ("DENOMINATOR", Some(Tok::Ident(v))) => den = Some(v),
+                        ("TITLETEXT", Some(Tok::Str(t))) => ttl = Some(t),
+                        ("OUTTABLE" | "TEMPLATE", Some(_)) => {}
+                        (k, _) => return Err(self.err_at(line, format!("MAP: {k} is not an option here (DENOMINATOR = var, TITLETEXT = \"...\")"))),
+                    }
+                }
+                self.skip_newlines();
+                Ok(match stmt {
+                    Stmt::MapAreas { agg, var, key, shapes, feature_key, .. } => Stmt::MapAreas { agg, var, key, shapes, feature_key, denominator: den, title: ttl },
+                    Stmt::MapPoints { lat, lon, group, shapes, .. } => {
+                        if den.is_some() {
+                            return Err(self.err_at(line, "DENOMINATOR goes with shaded areas, not points".into()));
+                        }
+                        Stmt::MapPoints { lat, lon, group, shapes, title: ttl }
+                    }
+                    other => other,
+                })
+            }
             "MATCH" => {
                 let exposure = self.ident("an exposure, e.g. MATCH EXPOSED CASE MATCHVAR = SETID")?;
                 let outcome = self.ident("an outcome (cases = Yes), e.g. MATCH EXPOSED CASE MATCHVAR = SETID")?;
@@ -948,7 +1024,14 @@ impl Parser {
                 };
                 let what = if self.is_op(":") {
                     self.pos += 1;
-                    Some(self.ident("a form or table name after ':'")?)
+                    // a name with spaces: [Pct Uninsured] or "Pct Uninsured"
+                    if let Some(Token { tok: Tok::Str(s), .. }) = self.peek() {
+                        let s = s.clone();
+                        self.pos += 1;
+                        Some(s)
+                    } else {
+                        Some(self.ident("a form or table name after ':'")?)
+                    }
                 } else {
                     None
                 };
@@ -1337,7 +1420,7 @@ SELECT ILL = (+) AND NOT (SEX = "Male")
 FREQ ILL SEX STRATAVAR=SEX
 TABLES VANILLA ILL
 MEANS AGE ILL
-MAP AGE /* not yet */
+PRINTOUT /* not yet */
 TYPEOUT "Done"
 "#;
         let p = parse(src).unwrap();
@@ -1347,7 +1430,7 @@ TYPEOUT "Done"
         assert!(matches!(&p[3].stmt, Stmt::If { then, otherwise, .. } if then.len() == 1 && otherwise.len() == 1));
         assert!(matches!(&p[4].stmt, Stmt::Recode { rules, .. } if rules.len() == 3 && rules[0].0 == RecodeFrom::Range(None, Some(Expr::Num(17.0)))));
         assert!(matches!(&p[6].stmt, Stmt::Freq { vars, strata: Some(s), .. } if vars.len() == 2 && s == "SEX"));
-        assert!(matches!(&p[9].stmt, Stmt::Unsupported { command, line: 20 } if command == "MAP"));
+        assert!(matches!(&p[9].stmt, Stmt::Unsupported { command, line: 20 } if command == "PRINTOUT"));
     }
 
     #[test]

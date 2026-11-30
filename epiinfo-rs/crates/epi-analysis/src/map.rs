@@ -1,0 +1,276 @@
+//! MAP: data on a map, drawn as an epi_graph chart (so it shows wherever
+//! graphs do: the Analysis window, the Dashboard, saved web pages).
+//!
+//! - Shaded areas (Epi Info 7's grammar, never implemented there):
+//!   `MAP COUNT(ID) KEY :: {counties.kml} : FEATUREKEY` — records are
+//!   summed up per KEY value (COUNT, SUM, AVG, MIN, MAX; DENOMINATOR = POP
+//!   divides by the sum of POP for a rate) and each area whose FEATUREKEY
+//!   attribute equals that value is shaded, in 5 quantile classes.
+//! - Points (an addition): `MAP POINTS LATITUDE LONGITUDE [* GROUP]
+//!   [:: {areas.kml}]` — one dot per record, coloured by group, over the
+//!   areas if given.
+//! Keys match as text, ignoring case and outer spaces ("24001" = 24001).
+
+use epi_data::{ColumnData, Dataset};
+use epi_graph::{Chart, Kind, MapArea, MapPlot, MapPoint};
+use epi_map::{geographic, mercator, Feature};
+use std::path::Path;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Agg {
+    Count,
+    Sum,
+    Avg,
+    Min,
+    Max,
+}
+
+impl Agg {
+    pub fn parse(s: &str) -> Option<Agg> {
+        Some(match s.to_ascii_uppercase().as_str() {
+            "COUNT" | "CASE_BASED" => Agg::Count,
+            "SUM" => Agg::Sum,
+            "AVG" | "MEAN" => Agg::Avg,
+            "MIN" => Agg::Min,
+            "MAX" => Agg::Max,
+            _ => return None,
+        })
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Agg::Count => "COUNT",
+            Agg::Sum => "SUM",
+            Agg::Avg => "AVG",
+            Agg::Min => "MIN",
+            Agg::Max => "MAX",
+        }
+    }
+}
+
+/// What a MAP printed besides the map.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct MapSummary {
+    /// (area, value) for the areas with data, largest first.
+    pub values: Vec<(String, f64)>,
+    pub areas: usize,
+    /// Data keys that matched no area.
+    pub unmatched: Vec<String>,
+    /// Records left out (missing key, value or coordinates).
+    pub missing: usize,
+}
+
+fn key_text(s: &str) -> String {
+    s.trim().to_lowercase()
+}
+
+fn num_at(c: &ColumnData, i: usize) -> Option<f64> {
+    match c {
+        ColumnData::Number(v) => v[i],
+        ColumnData::YesNo(v) => v[i].map(|b| if b { 1.0 } else { 0.0 }),
+        ColumnData::Text(v) => v[i].as_deref().and_then(|t| t.trim().parse().ok()),
+        _ => None,
+    }
+}
+
+fn label(v: f64) -> String {
+    if v.fract() == 0.0 && v.abs() < 1e12 {
+        format!("{}", v as i64)
+    } else if v.abs() >= 100.0 {
+        format!("{v:.0}")
+    } else if v.abs() >= 1.0 {
+        format!("{v:.1}")
+    } else {
+        format!("{v:.3}").trim_end_matches('0').trim_end_matches('.').to_string()
+    }
+}
+
+/// Up to 5 classes from the values' quantiles: (class of each value, labels).
+pub fn classes(values: &[f64]) -> (Vec<usize>, Vec<String>) {
+    let mut s: Vec<f64> = values.to_vec();
+    s.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    s.dedup();
+    let k = s.len().min(5);
+    if k == 0 {
+        return (Vec::new(), Vec::new());
+    }
+    // upper bounds: quantiles of the distinct values
+    let mut bounds: Vec<f64> = (1..=k).map(|j| s[((j * s.len()).div_ceil(k)).saturating_sub(1)]).collect();
+    bounds.dedup();
+    let class_of = |v: f64| bounds.iter().position(|b| v <= *b).unwrap_or(bounds.len() - 1);
+    let cls: Vec<usize> = values.iter().map(|&v| class_of(v)).collect();
+    let labels = (0..bounds.len())
+        .map(|j| {
+            let members: Vec<f64> = values.iter().zip(&cls).filter(|(_, c)| **c == j).map(|(v, _)| *v).collect();
+            let lo = members.iter().copied().fold(f64::INFINITY, f64::min);
+            let hi = members.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            if lo == hi { label(lo) } else { format!("{} – {}", label(lo), label(hi)) }
+        })
+        .collect();
+    (cls, labels)
+}
+
+/// An area's readable name: an attribute such as County_Name or NAME
+/// (KML's own <name> is often an id like "kml_260", so it comes last).
+fn area_name(f: &Feature, key: &str) -> String {
+    let k = f.prop(key).unwrap_or("").to_string();
+    let named = f
+        .props
+        .iter()
+        .filter(|(n, v)| n.to_lowercase().contains("name") && !v.is_empty())
+        .min_by_key(|(n, _)| n.eq_ignore_ascii_case("name"))
+        .map(|(_, v)| v.as_str());
+    match named {
+        Some(n) if !n.is_empty() && !n.eq_ignore_ascii_case(&k) => format!("{n} ({k})"),
+        _ => k,
+    }
+}
+
+fn project_rings(f: &Feature, geo: bool) -> Vec<Vec<(f64, f64)>> {
+    f.rings.iter().map(|r| r.iter().map(|&(x, y)| if geo { mercator(x, y) } else { (x, y) }).collect()).collect()
+}
+
+/// Shaded areas.
+#[allow(clippy::too_many_arguments)]
+pub fn area_map(data: &Dataset, agg: Agg, var: &str, key: &str, shapes: &Path, feature_key: &str, denominator: Option<&str>, title: Option<&str>) -> Result<(Chart, MapSummary), String> {
+    let col = |n: &str| data.column(n).ok_or_else(|| format!("there is no variable called \"{n}\""));
+    let (v, k) = (col(var)?, col(key)?);
+    let den = denominator.map(col).transpose()?;
+    let features = epi_map::read(shapes)?;
+    if !features.iter().any(|f| f.prop(feature_key).is_some()) {
+        return Err(format!("the map's areas have no attribute \"{feature_key}\" (they have: {})", epi_map::attribute_names(&features).join(", ")));
+    }
+    // per key: (count, sum, min, max, denominator sum)
+    let mut groups: Vec<(String, String, [f64; 5])> = Vec::new();
+    let mut missing = 0;
+    for i in 0..data.rows() {
+        let Some(kv) = k.data.display(i) else {
+            missing += 1;
+            continue;
+        };
+        let x = if agg == Agg::Count { (!v.data.is_missing(i)).then_some(1.0) } else { num_at(&v.data, i) };
+        let Some(x) = x else {
+            missing += 1;
+            continue;
+        };
+        let d = den.map(|c| num_at(&c.data, i).unwrap_or(0.0)).unwrap_or(0.0);
+        let kt = key_text(&kv);
+        match groups.iter_mut().find(|g| g.0 == kt) {
+            Some(g) => {
+                let a = &mut g.2;
+                (a[0], a[1], a[2], a[3], a[4]) = (a[0] + 1.0, a[1] + x, a[2].min(x), a[3].max(x), a[4] + d);
+            }
+            None => groups.push((kt, kv.trim().to_string(), [1.0, x, x, x, d])),
+        }
+    }
+    let value = |a: &[f64; 5]| {
+        let v = match agg {
+            Agg::Count => a[0],
+            Agg::Sum => a[1],
+            Agg::Avg => a[1] / a[0],
+            Agg::Min => a[2],
+            Agg::Max => a[3],
+        };
+        if denominator.is_some() { if a[4] > 0.0 { v / a[4] } else { f64::NAN } } else { v }
+    };
+    let geo = geographic(&features);
+    let mut areas = Vec::new();
+    let mut vals: Vec<(usize, f64)> = Vec::new();
+    let mut summary = MapSummary { areas: features.len(), missing, ..Default::default() };
+    let mut used = vec![false; groups.len()];
+    for f in &features {
+        let fk = key_text(f.prop(feature_key).unwrap_or(""));
+        let g = groups.iter().position(|g| g.0 == fk && !fk.is_empty());
+        let val = g.map(|g| value(&groups[g].2)).filter(|x| x.is_finite());
+        if let Some(g) = g {
+            used[g] = true;
+        }
+        if let Some(x) = val {
+            vals.push((areas.len(), x));
+            summary.values.push((area_name(f, feature_key), x));
+        }
+        areas.push(MapArea { name: area_name(f, feature_key), rings: project_rings(f, geo), class: None, value: val.map(label) });
+    }
+    summary.unmatched = groups.iter().zip(&used).filter(|(_, u)| !**u).map(|(g, _)| g.1.clone()).collect();
+    let (cls, labels) = classes(&vals.iter().map(|v| v.1).collect::<Vec<_>>());
+    for ((ai, _), c) in vals.iter().zip(cls) {
+        areas[*ai].class = Some(c);
+    }
+    summary.values.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
+    let nodata = summary.areas - summary.values.len();
+    let what = match (agg, denominator) {
+        (Agg::Count, None) => format!("Records ({var})"),
+        (a, None) => format!("{} of {var}", a.name()),
+        (a, Some(d)) => format!("{} of {var} per {d}", a.name()),
+    };
+    let title = title.map(str::to_string).unwrap_or_else(|| format!("{what} by {key}"));
+    let note = if nodata > 0 { format!("{nodata} of {} areas without data", summary.areas) } else { String::new() };
+    let plot = MapPlot { areas, points: Vec::new(), classes: labels, groups: Vec::new(), note };
+    Ok((Chart { title, x_title: String::new(), y_title: String::new(), kind: Kind::Map(plot) }, summary))
+}
+
+/// Points from latitude/longitude, coloured by `group`, over `shapes`.
+pub fn point_map(data: &Dataset, lat: &str, lon: &str, group: Option<&str>, shapes: Option<&Path>, title: Option<&str>) -> Result<(Chart, MapSummary), String> {
+    let col = |n: &str| data.column(n).ok_or_else(|| format!("there is no variable called \"{n}\""));
+    let (la, lo) = (col(lat)?, col(lon)?);
+    let g = group.map(col).transpose()?;
+    let features = match shapes {
+        Some(p) => epi_map::read(p)?,
+        None => Vec::new(),
+    };
+    if !features.is_empty() && !geographic(&features) {
+        return Err("the map file is not in longitude/latitude, so points cannot be placed on it".into());
+    }
+    let mut groups: Vec<String> = Vec::new();
+    let mut points = Vec::new();
+    let mut missing = 0;
+    for i in 0..data.rows() {
+        let (Some(y), Some(x)) = (num_at(&la.data, i), num_at(&lo.data, i)) else {
+            missing += 1;
+            continue;
+        };
+        if !(-90.0..=90.0).contains(&y) || !(-180.0..=180.0).contains(&x) {
+            missing += 1;
+            continue;
+        }
+        let gname = g.map(|c| c.label(i).unwrap_or_else(|| "(.)".into()));
+        let gi = match &gname {
+            Some(n) => groups.iter().position(|x| x == n).unwrap_or_else(|| {
+                groups.push(n.clone());
+                groups.len() - 1
+            }),
+            None => 0,
+        };
+        let (px, py) = mercator(x, y);
+        let label = match &gname {
+            Some(n) => format!("{y:.5}, {x:.5} · {n}"),
+            None => format!("{y:.5}, {x:.5}"),
+        };
+        points.push(MapPoint { x: px, y: py, group: gi.min(7), label });
+    }
+    if groups.len() > 8 {
+        return Err(format!("{} has {} values; points are coloured by at most 8 groups", group.unwrap_or(""), groups.len()));
+    }
+    let n = points.len();
+    let areas = features.iter().map(|f| MapArea { name: f.prop("name").unwrap_or("").to_string(), rings: project_rings(f, true), class: None, value: None }).collect();
+    let note = if missing > 0 { format!("{missing} records without a location left out") } else { String::new() };
+    let title = title.map(str::to_string).unwrap_or_else(|| format!("{n} records by location"));
+    let plot = MapPlot { areas, points, classes: Vec::new(), groups, note };
+    Ok((Chart { title, x_title: String::new(), y_title: String::new(), kind: Kind::Map(plot) }, MapSummary { areas: features.len(), missing, ..Default::default() }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quantile_classes() {
+        let v = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0];
+        let (c, l) = classes(&v);
+        assert_eq!(c, [0, 0, 1, 1, 2, 2, 3, 3, 4, 4]);
+        assert_eq!(l, ["1 – 2", "3 – 4", "5 – 6", "7 – 8", "9 – 10"]);
+        let (c, l) = classes(&[5.0, 5.0, 7.0]);
+        assert_eq!((c, l), (vec![0, 0, 1], vec!["5".to_string(), "7".to_string()]));
+        assert_eq!(classes(&[]).1.len(), 0);
+    }
+}
