@@ -39,6 +39,8 @@ for i in sorted(seen, key=lambda x: (pkgs[x]["name"], pkgs[x]["version"])):
             h = hashlib.sha1(" ".join(t.split()).encode()).hexdigest()
             texts.setdefault(h, (t, []))[1].append(f'{p["name"]} {p["version"]} ({f})')
 
+# UTF-8 whatever the system's default (Windows' is not), for authors' names
+sys.stdout.reconfigure(encoding="utf-8")
 out = sys.stdout
 out.write("THIRD-PARTY LICENCES\n====================\n\n")
 out.write("Epi Info Community Edition — Rust Rebuild is built from these open-source\n")
