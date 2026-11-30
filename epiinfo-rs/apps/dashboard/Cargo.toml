@@ -1,0 +1,21 @@
+[package]
+name = "dashboard"
+description = "Epi Info Dashboard, rebuilt in Rust with egui: cards of frequencies, tables, means and charts over one data source, refreshed live"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+# egui 0.37 needs Rust 1.95+
+rust-version = "1.95"
+
+[[bin]]
+name = "epi-dashboard"
+path = "src/main.rs"
+
+[dependencies]
+epi-analysis.workspace = true
+epi-data.workspace = true
+epi-graph.workspace = true
+epi-ui.workspace = true
+eframe = { workspace = true, features = ["persistence"] }
+egui_extras = { workspace = true, features = ["svg", "svg_text"] }
+image.workspace = true
