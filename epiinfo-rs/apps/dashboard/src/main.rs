@@ -33,6 +33,26 @@ struct App {
     run_id: u64,
     dirty: bool,
     shot: Option<Shot>,
+    /// Files chosen in the system's Open/Save window.
+    picked: Option<std::sync::mpsc::Receiver<Picked>>,
+}
+
+/// What a file window was opened for, and the file chosen.
+enum Picked {
+    Data(PathBuf),
+    Open(PathBuf),
+    Save(PathBuf),
+}
+
+/// The folder a file window starts in: the file's own, else
+/// ~/Documents/EpiInfo, else home.
+fn start_dir(file: &str, base: &std::path::Path) -> PathBuf {
+    let p = epi_data::resolve(base, file.trim());
+    if let Some(d) = p.parent().filter(|d| !file.trim().is_empty() && d.is_dir()) {
+        return d.to_path_buf();
+    }
+    let docs = epi_data::resolve(base, "~/Documents/EpiInfo");
+    if docs.is_dir() { docs } else { epi_data::resolve(base, "~") }
 }
 
 struct Shot {
@@ -49,19 +69,70 @@ impl App {
             file: file.clone().unwrap_or_else(|| DEFAULT_FILE.into()),
             results: None,
             error: None,
-            status: "Choose a data file (CSV, Excel, Epi Info project) and press Open; then add cards.".into(),
+            status: "Press Open… to choose the data (CSV, Excel, Epi Info project); then add cards.".into(),
             parts: Vec::new(),
             editing: None,
             auto: false,
             last_run: Instant::now(),
             run_id: 0,
             dirty: false,
+            picked: None,
             shot: shot.map(|path| Shot { path, frames: 0, requested: false, done: Arc::new(AtomicBool::new(false)) }),
         };
         if file.is_some() {
             app.open_file();
         }
         app
+    }
+
+    /// Show the system's file window (on its own thread, so this window
+    /// keeps drawing); the choice arrives in `picked`.
+    fn choose(&mut self, ctx: &egui::Context, what: &'static str) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.picked = Some(rx);
+        let dir = match what {
+            "data" => start_dir(&self.dash.source, &self.base()),
+            _ => start_dir(&self.file, &std::env::current_dir().unwrap_or_default()),
+        };
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let d = rfd::FileDialog::new().set_directory(dir);
+            let got = match what {
+                "data" => d
+                    .set_title("Choose the data")
+                    .add_filter("Data (CSV, Excel, Epi Info project)", &["csv", "txt", "xlsx", "xls", "xlsm", "ods", "db", "sqlite", "mdb"])
+                    .add_filter("All files", &["*"])
+                    .pick_file()
+                    .map(Picked::Data),
+                "open" => d.set_title("Open a dashboard").add_filter("Dashboard / Analysis program", &["pgm"]).pick_file().map(Picked::Open),
+                _ => d.set_title("Save the dashboard").add_filter("Dashboard / Analysis program", &["pgm"]).set_file_name("dashboard.pgm").save_file().map(Picked::Save),
+            };
+            if let Some(g) = got {
+                let _ = tx.send(g);
+            }
+            ctx.request_repaint();
+        });
+    }
+
+    fn take_picked(&mut self) {
+        let Some(rx) = &self.picked else { return };
+        let Ok(p) = rx.try_recv() else { return };
+        self.picked = None;
+        match p {
+            Picked::Data(f) => {
+                self.dash.source = f.display().to_string();
+                self.dash.form.clear();
+                self.open_data();
+            }
+            Picked::Open(f) => {
+                self.file = f.display().to_string();
+                self.open_file();
+            }
+            Picked::Save(f) => {
+                self.file = f.with_extension("pgm").display().to_string();
+                self.save_file();
+            }
+        }
     }
 
     fn base(&self) -> PathBuf {
@@ -145,8 +216,12 @@ impl App {
             ui.heading("Dashboard");
             ui.add_space(12.0);
             ui.label("Data");
-            let r = ui.add(egui::TextEdit::singleline(&mut self.dash.source).hint_text("cases.csv, survey.db, Sample.mdb").desired_width(220.0));
-            if ui.button("Open").clicked() || (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
+            if ui.button("Open…").on_hover_text("Choose a data file: CSV, Excel, Epi Info project (.db, .mdb)").clicked() {
+                let ctx = ui.ctx().clone();
+                self.choose(&ctx, "data");
+            }
+            let r = ui.add(egui::TextEdit::singleline(&mut self.dash.source).hint_text("or type a path and press Enter").desired_width(220.0));
+            if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 self.open_data();
             }
             if !self.parts.is_empty() {
@@ -185,12 +260,17 @@ impl App {
                 }
             }
             ui.separator();
-            ui.add(egui::TextEdit::singleline(&mut self.file).desired_width(260.0));
-            if ui.button("Open").on_hover_text("Open a saved dashboard (.pgm)").clicked() {
-                self.open_file();
+            ui.label("Dashboard");
+            if ui.button("Open…").on_hover_text("Open a saved dashboard (.pgm)").clicked() {
+                let ctx = ui.ctx().clone();
+                self.choose(&ctx, "open");
             }
-            if ui.button("Save").on_hover_text("Save the dashboard as an Analysis program").clicked() {
+            if ui.button("Save").on_hover_text(format!("Save to {} (it also runs in Analysis)", self.file)).clicked() {
                 self.save_file();
+            }
+            if ui.button("Save as…").clicked() {
+                let ctx = ui.ctx().clone();
+                self.choose(&ctx, "save");
             }
             if ui.button("Save as web page").clicked() {
                 self.save_page();
@@ -209,7 +289,7 @@ impl App {
             ui.add_space(30.0);
             ui.vertical_centered(|ui| {
                 ui.label(egui::RichText::new("No cards yet").heading());
-                ui.label("Open a data file above, then press + Frequency, + Table, + Means, + Chart or + Line list.");
+                ui.label("Press Open… by Data to choose a file, then + Frequency, + Table, + Means, + Chart or + Line list.");
             });
             return;
         }
@@ -444,6 +524,7 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.screenshot_step(&ctx);
+        self.take_picked();
         if self.auto {
             if self.last_run.elapsed() >= Duration::from_secs(30) {
                 self.dirty = true;
