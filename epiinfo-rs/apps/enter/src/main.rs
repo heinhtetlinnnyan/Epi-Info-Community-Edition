@@ -431,7 +431,7 @@ impl App {
             e.calculate();
             let shown = e.shown();
             let calc = calculated(&e.form, &e.rules);
-            fields_grid(ui, "fields", &e.form, page_id, &mut e.buf, &e.errors, &shown, &calc, &e.child_counts)
+            fields_grid(ui, "fields", &e.form, page_id, &mut e.buf, &e.errors, &shown, &calc, &Extra { counts: &e.child_counts, photos: Some(&e.photos) })
         });
         if let Some(i) = clicked.inner {
             self.open_related(i);
@@ -570,7 +570,7 @@ impl App {
             ui.separator();
             let shown = model::shown_for(&e.form, &e.rules, &d.preview);
             let calc = calculated(&e.form, &e.rules);
-            fields_grid(ui, "preview", &e.form, page_id, &mut d.preview, &[], &shown, &calc, &[]);
+            fields_grid(ui, "preview", &e.form, page_id, &mut d.preview, &[], &shown, &calc, &Extra::default());
         };
         // preview beside the editor when there is room, else below it
         if ui.available_width() >= 1000.0 {
@@ -616,8 +616,9 @@ fn fields_grid(
     errors: &[(usize, String)],
     shown: &[bool],
     calc: &[bool],
-    counts: &[usize],
+    extra: &Extra,
 ) -> Option<usize> {
+    let counts = extra.counts;
     let mut clicked = None;
     let gps = model::gps_pairs(form);
     egui::Grid::new(id).num_columns(2).spacing([18.0, 10.0]).min_col_width(150.0).show(ui, |ui| {
@@ -656,7 +657,11 @@ fn fields_grid(
             };
             let is_calc = calc.get(i).copied().unwrap_or(false);
             ui.vertical(|ui| {
-                ui.add_enabled_ui(!d.read_only && !is_calc, |ui| field_widget(ui, (id, i), d, text));
+                if d.kind == FieldType::Image {
+                    ui.add_enabled_ui(!d.read_only, |ui| photo_widget(ui, (id, i), text, extra.photos.and_then(|p| p.get(&i))));
+                } else {
+                    ui.add_enabled_ui(!d.read_only && !is_calc, |ui| field_widget(ui, (id, i), d, text));
+                }
                 if is_calc {
                     ui.label(egui::RichText::new("calculated").small().weak());
                 }
@@ -748,8 +753,70 @@ fn field_widget(ui: &mut egui::Ui, key: (&str, usize), d: &epi_data::project::Fi
                 }
             });
         }
-        FieldType::Label | FieldType::Related => {}
+        FieldType::Label | FieldType::Related | FieldType::Image => {}
     }
+}
+
+/// What the field grid shows beyond the typed values.
+#[derive(Default)]
+struct Extra<'a> {
+    /// Related-form buttons: linked record counts, per field.
+    counts: &'a [usize],
+    /// Pictures stored in the record, per field.
+    photos: Option<&'a std::collections::HashMap<usize, Vec<u8>>>,
+}
+
+/// An image field: the picture, a box for a file path (or drop a picture
+/// on the window), Remove.
+fn photo_widget(ui: &mut egui::Ui, key: (&str, usize), text: &mut String, stored: Option<&Vec<u8>>) {
+    let t = text.trim().to_string();
+    let is_stored = t.starts_with(model::STORED);
+    let pic: Option<Result<egui::TextureHandle, String>> = if is_stored {
+        stored.map(|b| thumbnail(ui.ctx(), b))
+    } else if !t.is_empty() {
+        Some(model::read_picture(&t).and_then(|b| thumbnail(ui.ctx(), &b)))
+    } else {
+        None
+    };
+    match &pic {
+        Some(Ok(tex)) => {
+            ui.add(egui::Image::new(tex).max_size(egui::vec2(240.0, 180.0)).corner_radius(4.0));
+        }
+        Some(Err(m)) if !is_stored => {
+            ui.label(egui::RichText::new(m).small().color(ui.visuals().warn_fg_color));
+        }
+        _ => {}
+    }
+    ui.horizontal(|ui| {
+        if is_stored {
+            ui.label(egui::RichText::new(&t).small().weak());
+        } else {
+            ui.add(egui::TextEdit::singleline(text).id(egui::Id::unique(("photo", key.0, key.1))).desired_width(300.0).hint_text("picture file, or drop one on the window"));
+        }
+        if !text.is_empty() && ui.small_button("Remove").clicked() {
+            text.clear();
+        }
+    });
+}
+
+/// A picture made small for the form, kept between frames.
+fn thumbnail(ctx: &egui::Context, bytes: &[u8]) -> Result<egui::TextureHandle, String> {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    bytes.len().hash(&mut h);
+    bytes[..bytes.len().min(65536)].hash(&mut h);
+    bytes[bytes.len().saturating_sub(65536)..].hash(&mut h);
+    let id = egui::Id::unique(("thumb", h.finish()));
+    if let Some(r) = ctx.data(|d| d.get_temp::<Result<egui::TextureHandle, String>>(id)) {
+        return r;
+    }
+    let r = image::load_from_memory(bytes).map_err(|_| "this picture could not be read".to_string()).map(|img| {
+        let small = img.thumbnail(480, 480).to_rgba8();
+        let size = [small.width() as usize, small.height() as usize];
+        ctx.load_texture(format!("thumb{}", h.finish()), egui::ColorImage::from_rgba_unmultiplied(size, small.as_raw()), Default::default())
+    });
+    ctx.data_mut(|d| d.insert_temp(id, r.clone()));
+    r
 }
 
 impl eframe::App for App {
@@ -780,6 +847,22 @@ impl eframe::App for App {
         }
         if prev {
             self.act("Previous record", Entry::previous);
+        }
+        // a picture dropped on the window goes into this page's image field
+        let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
+        if let (Some(path), Mode::Enter, Some(e)) = (dropped.first(), self.mode, &mut self.entry) {
+            let page_id = e.form.pages.get(e.page).map(|p| p.page_id);
+            let shown = e.shown();
+            let slots: Vec<usize> = (0..e.form.fields.len())
+                .filter(|&i| e.form.fields[i].def.kind == FieldType::Image && Some(e.form.fields[i].page_id) == page_id && shown.get(i).copied().unwrap_or(true) && !e.form.fields[i].def.read_only)
+                .collect();
+            match slots.iter().find(|&&i| e.buf[i].is_empty()).or(slots.first()) {
+                Some(&i) => {
+                    e.buf[i] = path.display().to_string();
+                    self.status = format!("Picture put in {} (saved with the record)", e.form.fields[i].def.name);
+                }
+                None => self.status = "This page has no photo field to put the picture in.".into(),
+            }
         }
 
         egui::Panel::top("top").show(ui, |ui| {
@@ -901,7 +984,7 @@ mod tests {
         for len in [0, 2, form.fields.len()] {
             let mut buf = vec![String::new(); len];
             let mut out = ctx.run_ui(Default::default(), |ui| {
-                egui::CentralPanel::default().show(ui, |ui| { fields_grid(ui, "t", &form, page, &mut buf, &[], &[], &[], &[]); });
+                egui::CentralPanel::default().show(ui, |ui| { fields_grid(ui, "t", &form, page, &mut buf, &[], &[], &[], &Extra::default()); });
             });
             out.textures_delta.clear(); // headless: nothing uploads the fonts
 

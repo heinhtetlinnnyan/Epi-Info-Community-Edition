@@ -29,6 +29,28 @@ pub fn to_text(def: &FieldDef, v: &FieldValue) -> String {
         FieldValue::DateTime(d) => d.to_string(),
         FieldValue::Bool(b) => if *b { "Yes" } else { "No" }.into(),
         FieldValue::Choice(i) => i.to_string(),
+        FieldValue::Image(b) => stored_photo(b.len()),
+    }
+}
+
+/// What an image field's box holds for a picture already in the record.
+pub fn stored_photo(bytes: usize) -> String {
+    format!("{STORED}{} KB)", bytes.div_ceil(1000))
+}
+pub const STORED: &str = "(photo in record, ";
+
+/// Read a picture file for an image field: it must be a picture this app
+/// can show (JPEG, PNG, WebP) and at most 10 MB.
+pub fn read_picture(path: &str) -> Result<Vec<u8>, String> {
+    let p = epi_data::resolve(&std::env::current_dir().unwrap_or_default(), path.trim());
+    let meta = std::fs::metadata(&p).map_err(|_| format!("there is no file {}", p.display()))?;
+    if meta.len() as usize > epi_data::project::MAX_IMAGE {
+        return Err(format!("the picture is {} MB; at most 10 MB (make it smaller first)", meta.len() / 1_000_000));
+    }
+    let b = std::fs::read(&p).map_err(|e| e.to_string())?;
+    match image::guess_format(&b) {
+        Ok(image::ImageFormat::Jpeg | image::ImageFormat::Png | image::ImageFormat::WebP) => Ok(b),
+        _ => Err("not a picture this can take (JPEG, PNG or WebP)".into()),
     }
 }
 
@@ -60,6 +82,17 @@ pub fn values_shown(form: &Form, buf: &Buffer, shown: &[bool]) -> Result<Vec<(St
         }
         if !shown.get(i).copied().unwrap_or(true) {
             out.push((f.def.name.clone(), FieldValue::Missing));
+            continue;
+        }
+        if f.def.kind == FieldType::Image {
+            let t = buf[i].trim();
+            if t.starts_with(STORED) {
+                continue; // the picture already in the record stays
+            }
+            match if t.is_empty() { Ok(FieldValue::Missing) } else { read_picture(t).map(FieldValue::Image) }.and_then(|v| validate(&f.def, &v).map(|_| v)) {
+                Ok(v) => out.push((f.def.name.clone(), v)),
+                Err(e) => errs.push((i, e)),
+            }
             continue;
         }
         match parse_entry(f.def.kind, &buf[i]).and_then(|v| validate(&f.def, &v).map(|_| v)) {
@@ -100,6 +133,8 @@ pub struct Entry {
     pub parent: Option<String>,
     /// Per field: how many linked records a related-form button has.
     pub child_counts: Vec<usize>,
+    /// Pictures in the record shown (field index → bytes).
+    pub photos: std::collections::HashMap<usize, Vec<u8>>,
 }
 
 /// GPS locations: pairs of number fields (latitude, longitude) such as
@@ -244,6 +279,7 @@ impl Entry {
             rule_texts: Vec::new(),
             parent,
             child_counts: Vec::new(),
+            photos: Default::default(),
         };
         e.load_rules()?;
         if e.records.is_empty() {
@@ -318,9 +354,22 @@ impl Entry {
         done
     }
 
-    /// Refresh the record counts shown on related-form buttons.
+    /// Refresh the record counts shown on related-form buttons, and the
+    /// record's pictures.
     pub fn count_children(&mut self) {
         let gid = self.current_id();
+        self.photos.clear();
+        if let Some(g) = &gid {
+            if self.form.fields.iter().any(|f| f.def.kind == FieldType::Image) {
+                if let Ok(vals) = self.project.load(&self.form, g) {
+                    for (i, f) in self.form.fields.iter().enumerate() {
+                        if let Some((_, FieldValue::Image(b))) = vals.iter().find(|(n, _)| *n == f.def.name) {
+                            self.photos.insert(i, b.clone());
+                        }
+                    }
+                }
+            }
+        }
         self.child_counts = self
             .form
             .fields
@@ -473,6 +522,11 @@ impl Entry {
         self.records = fetch(&self.project, &self.form, self.parent.as_deref())?;
         if self.at == Position::New {
             self.at = Position::Record(self.records.iter().position(|r| r.global_id == gid).unwrap_or(self.records.len() - 1));
+        }
+        if vals.iter().any(|(_, v)| matches!(v, FieldValue::Image(_))) || self.form.fields.iter().enumerate().any(|(i, f)| f.def.kind == FieldType::Image && self.buf[i].is_empty() && self.photos.contains_key(&i)) {
+            // pictures just attached or removed: show them as stored
+            self.buf = load(&self.project, &self.form, &gid)?;
+            self.count_children();
         }
         self.saved = self.buf.clone();
         self.errors.clear();
@@ -718,6 +772,44 @@ mod tests {
         // a plain latitude is left alone
         set(&mut e, "HomeLat", "16.5");
         assert!(!e.split_locations());
+    }
+
+    #[test]
+    fn photos_are_kept_in_the_record() {
+        let mut e = demo("photo.db");
+        let page = e.form.pages[0].page_id;
+        e.project.add_field("Outbreak", page, &FieldDef::new("Photo", "Photo of the rash", FieldType::Image)).unwrap();
+        e.reload().unwrap();
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp-enter-tests");
+        let png = dir.join("rash.png");
+        image::RgbaImage::from_pixel(40, 30, image::Rgba([200, 60, 60, 255])).save(&png).unwrap();
+        std::fs::write(dir.join("notes.txt"), "not a picture").unwrap();
+
+        set(&mut e, "CaseID", "P1");
+        set(&mut e, "Photo", dir.join("notes.txt").to_str().unwrap());
+        assert!(!e.save().unwrap()); // not a picture
+        assert!(e.errors[0].1.contains("not a picture"), "{:?}", e.errors);
+        set(&mut e, "Photo", png.to_str().unwrap());
+        assert!(e.save().unwrap());
+        let i = e.form.fields.iter().position(|f| f.def.name == "Photo").unwrap();
+        let bytes = std::fs::read(&png).unwrap();
+        assert_eq!(e.photos.get(&i), Some(&bytes));
+        assert!(get(&e, "Photo").starts_with(STORED));
+        assert!(!e.changed());
+
+        // changing another field keeps the picture
+        set(&mut e, "Name", "Ma Hla");
+        assert!(e.save().unwrap());
+        let gid = e.current_id().unwrap();
+        assert!(matches!(e.project.load(&e.form, &gid).unwrap().iter().find(|(n, _)| n == "Photo"), Some((_, FieldValue::Image(b))) if *b == bytes));
+        // Analysis reads the form without the picture
+        let d = epi_data::open(&dir.join("photo.db"), Some("Outbreak")).unwrap();
+        assert!(d.column("Photo").is_none() && d.column("Name").is_some());
+        // Remove
+        set(&mut e, "Photo", "");
+        assert!(e.save().unwrap());
+        assert!(e.photos.is_empty());
+        assert!(!e.project.load(&e.form, &gid).unwrap().iter().any(|(_, v)| matches!(v, FieldValue::Image(_))));
     }
 
     #[test]

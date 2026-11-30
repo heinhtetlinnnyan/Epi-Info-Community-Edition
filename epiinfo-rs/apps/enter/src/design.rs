@@ -403,6 +403,7 @@ fn short(k: FieldType) -> &'static str {
         FieldType::Option => "option",
         FieldType::LegalValues => "list",
         FieldType::CommentLegal => "coded list",
+        FieldType::Image => "photo",
         FieldType::Related => "→ form",
     }
 }

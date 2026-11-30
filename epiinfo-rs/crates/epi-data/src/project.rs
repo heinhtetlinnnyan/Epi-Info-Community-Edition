@@ -35,6 +35,8 @@ pub enum FieldType {
     LegalValues = 17,
     /// One of a list of "code- meaning" entries, stored as the entry.
     CommentLegal = 19,
+    /// A photo or other picture, stored in the record (BLOB).
+    Image = 14,
     /// A button opening another form's records linked to this one (FKEY).
     Related = 20,
 }
@@ -55,6 +57,7 @@ impl FieldType {
             12 => Option,
             17 => LegalValues,
             19 => CommentLegal,
+            14 => Image,
             20 => Related,
             _ => return None,
         })
@@ -69,6 +72,7 @@ impl FieldType {
         match self {
             FieldType::Number => "REAL",
             FieldType::Checkbox | FieldType::YesNo | FieldType::Option => "INTEGER",
+            FieldType::Image => "BLOB",
             _ => "TEXT",
         }
     }
@@ -88,11 +92,12 @@ impl FieldType {
             Option => "Option (pick one)",
             LegalValues => "Legal values",
             CommentLegal => "Comment legal (code- meaning)",
+            Image => "Photo / image",
             Related => "Related form (button)",
         }
     }
 
-    pub const ALL: [FieldType; 13] = [
+    pub const ALL: [FieldType; 14] = [
         FieldType::Text,
         FieldType::Label,
         FieldType::Uppercase,
@@ -105,6 +110,7 @@ impl FieldType {
         FieldType::Option,
         FieldType::LegalValues,
         FieldType::CommentLegal,
+        FieldType::Image,
         FieldType::Related,
     ];
 }
@@ -199,7 +205,12 @@ pub enum FieldValue {
     Bool(bool),
     /// Option fields: the chosen position.
     Choice(i64),
+    /// Image fields: the picture file's bytes.
+    Image(Vec<u8>),
 }
+
+/// The largest picture an image field takes (bytes).
+pub const MAX_IMAGE: usize = 10_000_000;
 
 /// A record in the list of a form's records.
 #[derive(Debug, Clone, PartialEq)]
@@ -395,6 +406,11 @@ pub fn validate(def: &FieldDef, v: &FieldValue) -> Result<(), String> {
             }
         }
         (FieldType::DateTime, FieldValue::DateTime(_)) | (FieldType::Checkbox | FieldType::YesNo, FieldValue::Bool(_)) => {}
+        (FieldType::Image, FieldValue::Image(b)) => {
+            if b.len() > MAX_IMAGE {
+                return Err(format!("{}: the picture is {} MB; at most {} MB", def.name, b.len() / 1_000_000, MAX_IMAGE / 1_000_000));
+            }
+        }
         (k, other) => return Err(format!("{label}: a {} field cannot hold {other:?}", k.label())),
     }
     Ok(())
@@ -759,6 +775,7 @@ impl Project {
                 FieldValue::DateTime(d) => rusqlite::types::Value::Text(d.to_string()),
                 FieldValue::Bool(b) => rusqlite::types::Value::Integer(*b as i64),
                 FieldValue::Choice(i) => rusqlite::types::Value::Integer(*i),
+                FieldValue::Image(b) => rusqlite::types::Value::Blob(b.clone()),
             };
             let n = tx
                 .execute(&format!("UPDATE {} SET {} = ?1 WHERE GlobalRecordId = ?2", q(&form.page_table(f.page_id)), q(&f.def.name)), params![val, gid])
@@ -799,6 +816,7 @@ impl Project {
                 (_, Some(V::Text(t))) => FieldValue::Text(t),
                 (_, Some(V::Real(x))) => FieldValue::Number(x),
                 (_, Some(V::Integer(i))) => FieldValue::Number(i as f64),
+                (FieldType::Image, Some(V::Blob(b))) => FieldValue::Image(b),
                 (_, Some(V::Blob(_))) => FieldValue::Missing,
             };
             out.push((f.def.name.clone(), val));
