@@ -40,6 +40,7 @@ fn kind_name(k: FieldType) -> &'static str {
         AutoId => "autoid",
         Image => "photo",
         Related => "related",
+        Group => "group",
     }
 }
 
@@ -66,6 +67,7 @@ pub fn kind_from(s: &str) -> Option<FieldType> {
         "autoid" | "guid" | "id" => AutoId,
         "photo" | "image" => Image,
         "related" | "relate" => Related,
+        "group" | "section" | "box" => Group,
         _ => return None,
     })
 }

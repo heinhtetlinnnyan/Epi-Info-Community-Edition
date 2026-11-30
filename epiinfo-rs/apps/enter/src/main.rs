@@ -785,81 +785,128 @@ fn fields_grid(
     calc: &[bool],
     extra: &Extra,
 ) -> Option<usize> {
-    let counts = extra.counts;
     let mut clicked = None;
     let gps = model::gps_pairs(form);
-    egui::Grid::new(id).num_columns(2).spacing([18.0, 10.0]).min_col_width(150.0).show(ui, |ui| {
-        for (i, f) in form.fields.iter().enumerate() {
-            if Some(f.page_id) != page_id || !shown.get(i).copied().unwrap_or(true) {
-                continue;
+    let vis: Vec<usize> = (0..form.fields.len()).filter(|&i| Some(form.fields[i].page_id) == page_id && shown.get(i).copied().unwrap_or(true)).collect();
+    // which group box each field is in (Epi Info's Group lists its fields)
+    let mut group_of: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+    for &g in vis.iter().filter(|&&g| form.fields[g].def.kind == FieldType::Group) {
+        for name in &form.fields[g].def.choices {
+            if let Some(j) = vis.iter().copied().find(|&j| form.fields[j].def.name.eq_ignore_ascii_case(name)) {
+                group_of.insert(j, g);
             }
-            let d = &f.def;
-            if d.kind == FieldType::Label {
-                ui.label(egui::RichText::new(&d.prompt).heading());
-                ui.label("");
-                ui.end_row();
-                continue;
-            }
-            if d.kind == FieldType::Related {
-                let title = if d.prompt.is_empty() { d.name.clone() } else { d.prompt.clone() };
-                ui.label("");
-                let n = counts.get(i).copied().unwrap_or(0);
-                let target = d.related.clone().unwrap_or_default();
-                if ui.button(egui::RichText::new(format!("{title} ({n}) →")).strong()).on_hover_text(format!("Open the {target} records of this record (saves it first)")).clicked() {
-                    clicked = Some(i);
-                }
-                ui.end_row();
-                continue;
-            }
-            let prompt = if d.prompt.is_empty() { d.name.clone() } else { d.prompt.clone() };
-            let prompt = if d.required { format!("{prompt} *") } else { prompt };
-            ui.label(prompt).on_hover_text(format!("{} ({})", d.name, d.kind.label()));
-            let error = errors.iter().find(|(k, _)| *k == i).map(|(_, m)| m.clone());
-            // a longitude: its latitude, for the map link
-            let lat_text = gps.iter().find(|(_, l)| *l == i).and_then(|(la, _)| buf.get(*la).cloned());
-            // a field added this very frame has no value slot yet: it shows next frame
-            let Some(text) = buf.get_mut(i) else {
-                ui.end_row();
-                continue;
-            };
-            let is_calc = calc.get(i).copied().unwrap_or(false);
-            ui.vertical(|ui| {
-                if d.kind == FieldType::Image {
-                    ui.add_enabled_ui(!d.read_only, |ui| photo_widget(ui, (id, i), text, extra.photos.and_then(|p| p.get(&i))));
-                } else {
-                    ui.add_enabled_ui(!d.read_only && !is_calc, |ui| field_widget(ui, (id, i), d, text));
-                }
-                if is_calc {
-                    ui.label(egui::RichText::new("calculated").small().weak());
-                }
-                if gps.iter().any(|(lat, _)| *lat == i) && text.trim().is_empty() {
-                    ui.label(egui::RichText::new("or paste a whole location (16.6741, 97.2096 or a map link) to fill both").small().weak());
-                }
-                if let Some(lat) = &lat_text {
-                    let (a, b) = (lat.trim().parse::<f64>(), text.trim().parse::<f64>());
-                    if let (Ok(a), Ok(b)) = (a, b) {
-                        if (-90.0..=90.0).contains(&a) && (-180.0..=180.0).contains(&b) {
-                            ui.hyperlink_to(egui::RichText::new("Show on map").small(), format!("https://www.openstreetmap.org/?mlat={a}&mlon={b}#map=16/{a}/{b}"));
+        }
+    }
+    // blocks of rows: plain, or in a group box; a row is one field or
+    // several side by side
+    let mut blocks: Vec<(Option<usize>, Vec<Vec<usize>>)> = Vec::new();
+    for &i in vis.iter().filter(|&&i| form.fields[i].def.kind != FieldType::Group) {
+        let g = group_of.get(&i).copied();
+        if blocks.last().is_none_or(|b| b.0 != g) {
+            blocks.push((g, Vec::new()));
+        }
+        let rows = &mut blocks.last_mut().expect("pushed").1;
+        match rows.last_mut() {
+            Some(row) if epi_data::project::beside_previous(form, i) => row.push(i),
+            _ => rows.push(vec![i]),
+        }
+    }
+    for (k, (g, rows)) in blocks.iter().enumerate() {
+        let grid = |ui: &mut egui::Ui, buf: &mut [String], clicked: &mut Option<usize>| {
+            let cols = rows.iter().map(Vec::len).max().unwrap_or(1) * 2;
+            egui::Grid::new((id, k)).num_columns(cols).spacing([18.0, 10.0]).min_col_width(if cols > 2 { 110.0 } else { 150.0 }).show(ui, |ui| {
+                for row in rows {
+                    for &i in row {
+                        if cell(ui, id, form, i, buf, errors, calc, extra, &gps, row.len() > 1) {
+                            *clicked = Some(i);
                         }
                     }
-                }
-                if let Some(m) = error {
-                    ui.label(egui::RichText::new(m).small().color(ui.visuals().error_fg_color));
+                    ui.end_row();
                 }
             });
-            ui.end_row();
+        };
+        match g {
+            Some(g) => {
+                ui.add_space(4.0);
+                egui::Frame::group(ui.style()).corner_radius(6.0).inner_margin(10.0).show(ui, |ui| {
+                    let t = &form.fields[*g].def;
+                    ui.label(egui::RichText::new(if t.prompt.is_empty() { &t.name } else { &t.prompt }).strong());
+                    ui.add_space(4.0);
+                    grid(ui, buf, &mut clicked);
+                });
+                ui.add_space(4.0);
+            }
+            None => grid(ui, buf, &mut clicked),
         }
-    });
+    }
     clicked
 }
 
+/// One field in the grid: its prompt and its input (two cells). True if
+/// a related-form button was pressed.
+#[allow(clippy::too_many_arguments)]
+fn cell(ui: &mut egui::Ui, id: &str, form: &epi_data::project::Form, i: usize, buf: &mut [String], errors: &[(usize, String)], calc: &[bool], extra: &Extra, gps: &[(usize, usize)], narrow: bool) -> bool {
+    let d = &form.fields[i].def;
+    if d.kind == FieldType::Label {
+        ui.label(egui::RichText::new(&d.prompt).heading());
+        ui.label("");
+        return false;
+    }
+    if d.kind == FieldType::Related {
+        let title = if d.prompt.is_empty() { d.name.clone() } else { d.prompt.clone() };
+        ui.label("");
+        let n = extra.counts.get(i).copied().unwrap_or(0);
+        let target = d.related.clone().unwrap_or_default();
+        return ui.button(egui::RichText::new(format!("{title} ({n}) →")).strong()).on_hover_text(format!("Open the {target} records of this record (saves it first)")).clicked();
+    }
+    let prompt = if d.prompt.is_empty() { d.name.clone() } else { d.prompt.clone() };
+    let prompt = if d.required { format!("{prompt} *") } else { prompt };
+    ui.label(prompt).on_hover_text(format!("{} ({})", d.name, d.kind.label()));
+    let error = errors.iter().find(|(k, _)| *k == i).map(|(_, m)| m.clone());
+    // a longitude: its latitude, for the map link
+    let lat_text = gps.iter().find(|(_, l)| *l == i).and_then(|(la, _)| buf.get(*la).cloned());
+    // a field added this very frame has no value slot yet: it shows next frame
+    let Some(text) = buf.get_mut(i) else {
+        ui.label("");
+        return false;
+    };
+    let is_calc = calc.get(i).copied().unwrap_or(false);
+    ui.vertical(|ui| {
+        if d.kind == FieldType::Image {
+            ui.add_enabled_ui(!d.read_only, |ui| photo_widget(ui, (id, i), text, extra.photos.and_then(|p| p.get(&i))));
+        } else {
+            ui.add_enabled_ui(!d.read_only && !is_calc, |ui| field_widget(ui, (id, i), d, text, narrow));
+        }
+        if is_calc {
+            ui.label(egui::RichText::new("calculated").small().weak());
+        }
+        if gps.iter().any(|(lat, _)| *lat == i) && text.trim().is_empty() {
+            ui.label(egui::RichText::new("or paste a whole location (16.6741, 97.2096 or a map link) to fill both").small().weak());
+        }
+        if let Some(lat) = &lat_text {
+            let (a, b) = (lat.trim().parse::<f64>(), text.trim().parse::<f64>());
+            if let (Ok(a), Ok(b)) = (a, b) {
+                if (-90.0..=90.0).contains(&a) && (-180.0..=180.0).contains(&b) {
+                    ui.hyperlink_to(egui::RichText::new("Show on map").small(), format!("https://www.openstreetmap.org/?mlat={a}&mlon={b}#map=16/{a}/{b}"));
+                }
+            }
+        }
+        if let Some(m) = error {
+            ui.label(egui::RichText::new(m).small().color(ui.visuals().error_fg_color));
+        }
+    });
+    false
+}
+
 /// The input for one field; edits `text` (see model::Buffer).
-fn field_widget(ui: &mut egui::Ui, key: (&str, usize), d: &epi_data::project::FieldDef, text: &mut String) {
+fn field_widget(ui: &mut egui::Ui, key: (&str, usize), d: &epi_data::project::FieldDef, text: &mut String, narrow: bool) {
     let id = egui::Id::unique(("field", key.0, key.1));
     let i = key;
+    // side by side: inputs take less room
+    let w = |x: f32| if narrow { x * 0.6 } else { x };
     match d.kind {
         FieldType::Text | FieldType::Uppercase | FieldType::Number => {
-            let w = if d.kind == FieldType::Number { 140.0 } else { 360.0 };
+            let w = w(if d.kind == FieldType::Number { 140.0 } else { 360.0 });
             let hint = match (d.kind, &d.lower, &d.upper) {
                 (FieldType::Number, Some(l), Some(u)) => format!("{l} – {u}"),
                 _ => String::new(),
@@ -870,7 +917,7 @@ fn field_widget(ui: &mut egui::Ui, key: (&str, usize), d: &epi_data::project::Fi
             }
         }
         FieldType::Multiline => {
-            ui.add(egui::TextEdit::multiline(text).id(id).desired_width(360.0).desired_rows(3));
+            ui.add(egui::TextEdit::multiline(text).id(id).desired_width(w(360.0)).desired_rows(3));
         }
         FieldType::Date | FieldType::DateTime => {
             ui.horizontal(|ui| {
@@ -936,7 +983,7 @@ fn field_widget(ui: &mut egui::Ui, key: (&str, usize), d: &epi_data::project::Fi
         FieldType::AutoId => {
             ui.label(egui::RichText::new(if text.is_empty() { "made when the record starts" } else { text.as_str() }).monospace().weak());
         }
-        FieldType::Label | FieldType::Related | FieldType::Image => {}
+        FieldType::Label | FieldType::Related | FieldType::Image | FieldType::Group => {}
     }
 }
 

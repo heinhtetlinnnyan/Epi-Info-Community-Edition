@@ -50,6 +50,7 @@ replaces, and the tests check the Rust results against CDC's own code.
 | Faster form building, after Epi Info's Form Designer: type the **question first** and the field name is made from it as Epi Info does ("What is your age?" → `WhatIsYourAge`; non-Latin questions → `Field1`…; editable); **Enter** in the question box adds the field and starts the next of the same type; **Repeat last value** (Epi Info's `ShouldRepeatLast`): a new record starts with the last record's answer; new field types **Time** (9:05 pm → 21:05, Now button), **Phone number**, **Automatic ID** (made for each new record, read only) | MakeView field dialogs, `View.ComposeFieldNameFromPromptText` | done |
 | Data dictionary: **Data dictionary** in the Form Designer writes every field page by page — name, question, type, what it accepts (ranges, lengths, choices with their codes), required / read only / repeats, and its rules — as one web page in `~/Documents/EpiInfo` to read, print or send with the data | MakeView `DataDictionary` | done |
 | Templates and forms from spreadsheets, after Epi Info's MakeView: **Templates** in the Form Designer adds a block of questions to the page — ready-made *Interview* (interviewer repeats, date starts as today, consent), *Demographics* (age worked out from date of birth), *Symptoms* (onset shown only with a symptom, never in the future) and *Location* — or your own: save **this page** or the **whole form** as a template (`~/Documents/EpiInfo/Templates/*.json`). Clashing names get a number and the template's rules follow them. **From a spreadsheet…** makes a form from Excel/CSV: a *questionnaire sheet* (Epi Info's "form from Excel": one row per question with Question, Name, Type, Required, Choices, Page, Show if) or a *line list* (one column per variable; types from the values, text with few values becomes a drop-down) whose rows can come in as records | MakeView templates, `ProjectFromExcelDialog` | done |
+| Paper look: a question can sit **beside the previous one** (stored as Epi Info stores layout: same top, further right, so forms made in Epi Info keep their side-by-side rows), and **Group** fields (Epi Info's type 21) draw a titled box around the questions ticked for it | MakeView canvas, Group field | done |
 | PostgreSQL: a project can live on a PostgreSQL server so several people enter into it at once, each on their own computer. `epi_data::db` runs the same statements on SQLite or PostgreSQL (placeholders, column types, auto-numbering, case-insensitive names and table listings handled there); project storage and the form reader use it, so Enter, the Form Designer, Analysis `READ {postgresql://user@server/survey}:Cases` and the Dashboard all work on either. New records get their numbers one at a time under a table lock (tested: 4 people saving 25 records each at once, 100 records, numbers 1–100). Enter has a **Shared project on a server** panel (server, port, database, user, password); the password is kept only in memory and never shown or saved; programs can use `PGPASSWORD`. Tests run on both: `EPI_PG=postgresql:/// cargo test` | `Epi.Data.PostgreSQL` | done (TLS for servers across the internet later) |
 | Maps: through [RustGIS](https://github.com/opengeos/RustGIS) (egui, Apache-2.0) instead of the discontinued ESRI WPF client | `Epi.Windows.Mapping` | planned |
 
@@ -72,6 +73,10 @@ MAP POINTS with a street map (CDC's John Snow sample: cholera deaths, Soho 1854)
 A map card (CDC's Maryland sample: uninsured share by county):
 
 ![Dashboard map](docs/dashboard-map.png)
+
+A form laid out like paper — Name beside Case ID, a box around the person's details:
+
+![Enter layout](docs/enter-layout.png)
 
 Enter, on the demo outbreak form (`cargo run -p enter`, then **Demo project**):
 

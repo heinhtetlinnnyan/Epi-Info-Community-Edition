@@ -47,6 +47,9 @@ pub enum FieldType {
     Phone = 6,
     /// An identifier made for each new record (Epi Info's GUID field).
     AutoId = 25,
+    /// A box with a title around some questions (Epi Info's Group); its
+    /// choices are the names of the fields inside. Holds no data.
+    Group = 21,
 }
 
 impl FieldType {
@@ -70,13 +73,14 @@ impl FieldType {
             8 => Time,
             6 => Phone,
             25 => AutoId,
+            21 => Group,
             _ => return None,
         })
     }
 
     /// Whether the field stores a value.
     pub fn has_data(self) -> bool {
-        !matches!(self, FieldType::Label | FieldType::Related)
+        !matches!(self, FieldType::Label | FieldType::Related | FieldType::Group)
     }
 
     fn sql_type(self) -> &'static str {
@@ -108,12 +112,14 @@ impl FieldType {
             Time => "Time (HH:MM)",
             Phone => "Phone number",
             AutoId => "Automatic ID (made for each record)",
+            Group => "Group (a box around questions)",
         }
     }
 
-    pub const ALL: [FieldType; 17] = [
+    pub const ALL: [FieldType; 18] = [
         FieldType::Text,
         FieldType::Label,
+        FieldType::Group,
         FieldType::Uppercase,
         FieldType::Multiline,
         FieldType::Number,
@@ -196,6 +202,14 @@ mod time_tests {
         assert_eq!(t("13 pm"), None);
         assert_eq!(t("noon"), None);
     }
+}
+
+/// Whether field `i` sits beside the field before it on its page (the
+/// same height, further right), as Epi Info lays forms out.
+pub fn beside_previous(form: &Form, i: usize) -> bool {
+    let f = &form.fields[i];
+    let Some(prev) = form.fields[..i].iter().rev().find(|p| p.page_id == f.page_id) else { return false };
+    (f.def.top - prev.def.top).abs() < 0.015 && f.def.left > prev.def.left + 0.15
 }
 
 /// A field in a project, with where it lives.
@@ -685,6 +699,12 @@ impl Project {
         }
         let related_id = self.related_view(&f, def)?;
         let tab: i64 = f.fields.iter().filter(|x| x.page_id == page_id).map(|x| x.tab_index + 1).max().unwrap_or(1);
+        // no position given: below the page's last field
+        let mut def = def.clone();
+        if def.top <= 0.0 {
+            def.top = f.fields.iter().filter(|x| x.page_id == page_id).map(|x| x.def.top).fold(0.0, f64::max) + 0.05;
+        }
+        let def = &def;
         let tx = self.db.begin()?;
         // lists: option fields keep theirs in List; legal values and comment
         // legal in a code table, as Epi Info does
@@ -760,7 +780,7 @@ impl Project {
             let opt = |v: &Val| v.text();
             let (list, src, col) = (opt(&r[11]), opt(&r[12]), opt(&r[13]));
             let choices = match kind {
-                FieldType::Option => list.as_deref().map(|l| l.split("||").next().unwrap_or("").split(',').map(|s| s.trim().to_string()).collect()).unwrap_or_default(),
+                FieldType::Option | FieldType::Group => list.as_deref().map(|l| l.split("||").next().unwrap_or("").split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()).unwrap_or_default(),
                 FieldType::LegalValues | FieldType::CommentLegal => match (src, col) {
                     (Some(t), Some(c)) => self.db.rows(&format!("SELECT {} FROM {}", q(&c), q(&t)), &[])?.iter().filter_map(|x| x[0].text()).collect(),
                     _ => Vec::new(),
@@ -908,7 +928,7 @@ impl Project {
     /// the code table for legal values / comment legal.
     fn store_choices(&self, form: &str, def: &FieldDef) -> Result<(Option<String>, Option<String>, Option<String>), DataError> {
         Ok(match def.kind {
-            FieldType::Option => (Some(def.choices.join(",")), None, None),
+            FieldType::Option | FieldType::Group => (Some(def.choices.join(",")), None, None),
             FieldType::LegalValues | FieldType::CommentLegal => {
                 let table = format!("code{form}{}", def.name).to_lowercase();
                 self.db.batch(&format!("DROP TABLE IF EXISTS {0}; CREATE TABLE {0} ({1} TEXT);", q(&table), q(&def.name)))?;
@@ -970,8 +990,9 @@ impl Project {
         }
         self.db.exec(
             "UPDATE metaFields SET Name = ?1, PromptText = ?2, FieldTypeId = ?3, IsRequired = ?4, IsReadOnly = ?5, MaxLength = ?6,
-                Lower = ?7, Upper = ?8, List = ?9, SourceTableName = ?10, CodeColumnName = ?11, TextColumnName = ?11, ShouldRepeatLast = ?13 WHERE FieldId = ?12",
-            &vals![&def.name, &def.prompt, def.kind as i64, def.required, def.read_only, def.max_length, &def.lower, &def.upper, list, source, column, field_id, def.repeat_last],
+                Lower = ?7, Upper = ?8, List = ?9, SourceTableName = ?10, CodeColumnName = ?11, TextColumnName = ?11, ShouldRepeatLast = ?13,
+                ControlTopPositionPercentage = ?14, ControlLeftPositionPercentage = ?15 WHERE FieldId = ?12",
+            &vals![&def.name, &def.prompt, def.kind as i64, def.required, def.read_only, def.max_length, &def.lower, &def.upper, list, source, column, field_id, def.repeat_last, def.top, def.left],
         )?;
         tx.commit()?;
         if renamed {

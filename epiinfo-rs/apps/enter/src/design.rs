@@ -36,6 +36,11 @@ pub struct Draft {
     pub related: String,
     /// The name follows the question until it is typed by hand.
     pub name_auto: bool,
+    /// Shown beside the previous question (same line on the page).
+    pub beside: bool,
+    /// Where the field is on the page (kept as Epi Info keeps it).
+    pub top: f64,
+    pub left: f64,
     /// Put the cursor in the question box (a new field just started).
     pub focus: bool,
 }
@@ -115,6 +120,9 @@ impl Draft {
             related: String::new(),
             name_auto: true,
             focus: true,
+            beside: false,
+            top: 0.0,
+            left: 0.0,
         }
     }
 
@@ -182,6 +190,8 @@ impl Draft {
             related: d.related.clone().unwrap_or_default(),
             name_auto: false,
             focus: false,
+            top: d.top,
+            left: d.left,
             ..Draft::new_field()
         }
     }
@@ -196,6 +206,7 @@ impl Draft {
         let mut d = FieldDef::new(name, if self.prompt.trim().is_empty() { name } else { self.prompt.trim() }, self.kind);
         d.required = self.required && self.kind.has_data();
         d.read_only = self.read_only || self.kind == FieldType::AutoId;
+        (d.top, d.left) = (self.top, self.left);
         d.repeat_last = self.repeat_last && self.kind.has_data() && !matches!(self.kind, FieldType::Image | FieldType::AutoId);
         let opt = |s: &str| (!s.trim().is_empty()).then(|| s.trim().to_string());
         match self.kind {
@@ -227,6 +238,12 @@ impl Draft {
                 }
                 if self.kind == FieldType::CommentLegal && d.choices.iter().any(|c| !c.contains('-')) {
                     return Err("comment legal choices are \"code- meaning\", e.g. 1- Male".into());
+                }
+            }
+            FieldType::Group => {
+                d.choices = self.choices.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect();
+                if d.choices.is_empty() {
+                    return Err("tick the questions that go in the box".into());
                 }
             }
             FieldType::Related => {
@@ -401,6 +418,9 @@ pub fn outline(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer) {
             if r.clicked() {
                 let rules = e.project.rules(&form).unwrap_or_default();
                 d.draft = Draft::of(f.field_id, &f.def).with_rules(&rules);
+                if let Some(idx) = form.fields.iter().position(|x| x.field_id == f.field_id) {
+                    d.draft.beside = epi_data::project::beside_previous(&form, idx);
+                }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 for (up, sym) in [(false, "↓"), (true, "↑")] {
@@ -566,6 +586,28 @@ fn add_gps(e: &mut Entry, form: &Form, page_id: i64) -> Result<String, epi_data:
     Ok(format!("Latitude{s} and Longitude{s} added"))
 }
 
+/// Where a field goes on its page: beside the question before it (same
+/// height, further right, as Epi Info lays out) or on a line of its own.
+pub fn place(form: &Form, page_id: i64, field_id: Option<i64>, beside: bool, def: &mut epi_data::project::FieldDef) {
+    let on_page: Vec<&epi_data::project::StoredField> = form.fields.iter().filter(|f| f.page_id == page_id).collect();
+    let prev = match field_id {
+        Some(id) => on_page.iter().take_while(|f| f.field_id != id).last().copied(),
+        None => on_page.last().copied(),
+    };
+    match prev {
+        Some(p) if beside => {
+            def.top = p.def.top;
+            def.left = (p.def.left + 0.45).min(0.9);
+        }
+        Some(p) if def.left > 0.15 || field_id.is_none() => {
+            // back on its own line (a new field goes below the rest)
+            def.left = 0.0;
+            def.top = if field_id.is_none() { 0.0 } else { p.def.top + 0.025 };
+        }
+        _ => {}
+    }
+}
+
 /// A related-form field naming a form that does not exist yet: make it.
 fn make_target(e: &mut Entry, def: &epi_data::project::FieldDef) -> Result<(), epi_data::DataError> {
     if let (FieldType::Related, Some(t)) = (def.kind, &def.related) {
@@ -596,6 +638,7 @@ fn short(k: FieldType) -> &'static str {
         FieldType::Time => "time",
         FieldType::Phone => "phone",
         FieldType::AutoId => "auto ID",
+        FieldType::Group => "group box",
     }
 }
 
@@ -655,6 +698,15 @@ pub fn editor(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer) {
             });
             ui.end_row();
         }
+        if !matches!(d.draft.kind, FieldType::Group) {
+            let page_id = form.pages.get(d.page).map(|p| p.page_id);
+            let has_prev = form.fields.iter().filter(|f| Some(f.page_id) == page_id).take_while(|f| Some(f.field_id) != d.draft.field_id).count() > 0;
+            if has_prev {
+                ui.label("");
+                ui.checkbox(&mut d.draft.beside, "Beside the previous question").on_hover_text("On the same line, as on a paper form");
+                ui.end_row();
+            }
+        }
         match d.draft.kind {
             FieldType::Number | FieldType::Date => {
                 let (lo, hi, hint) = if d.draft.kind == FieldType::Number { ("Minimum", "Maximum", "") } else { ("Earliest", "Latest", "YYYY-MM-DD") };
@@ -674,6 +726,30 @@ pub fn editor(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer) {
                 ui.label("Choices");
                 let hint = if d.draft.kind == FieldType::CommentLegal { "1- Male\n2- Female" } else { "one per line" };
                 ui.add(egui::TextEdit::multiline(&mut d.draft.choices).hint_text(hint).desired_rows(5).desired_width(260.0));
+                ui.end_row();
+            }
+            FieldType::Group => {
+                ui.label("In the box");
+                ui.vertical(|ui| {
+                    let page_id = form.pages.get(d.page).map(|p| p.page_id);
+                    let mut members: Vec<String> = d.draft.choices.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect();
+                    for f in form.fields.iter().filter(|f| Some(f.page_id) == page_id && f.def.kind != FieldType::Group) {
+                        let mut on = members.iter().any(|m| m.eq_ignore_ascii_case(&f.def.name));
+                        let label = if f.def.prompt.is_empty() { f.def.name.clone() } else { format!("{} ({})", f.def.prompt, f.def.name) };
+                        if ui.checkbox(&mut on, label).changed() {
+                            if on {
+                                members.push(f.def.name.clone());
+                            } else {
+                                members.retain(|m| !m.eq_ignore_ascii_case(&f.def.name));
+                            }
+                            // keep the page's order
+                            let order = |n: &String| form.fields.iter().position(|x| x.def.name.eq_ignore_ascii_case(n)).unwrap_or(usize::MAX);
+                            members.sort_by_key(order);
+                            d.draft.choices = members.join("\n");
+                        }
+                    }
+                    ui.label(egui::RichText::new("The question above is the box's title").small().weak());
+                });
                 ui.end_row();
             }
             FieldType::Related => {
@@ -722,7 +798,8 @@ pub fn editor(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer) {
         if new {
             let ready = def.is_ok() && page_id.is_some();
             if ui.add_enabled(ready, egui::Button::new("Add to page")).on_hover_text("or press Enter in the question box").clicked() || (enter_adds && ready) {
-                let def = def.clone().expect("checked");
+                let mut def = def.clone().expect("checked");
+                place(&form, page_id.expect("checked"), None, d.draft.beside, &mut def);
                 d.message = match make_target(e, &def).and_then(|_| e.project.add_field(&form.name, page_id.expect("checked"), &def)).and_then(|f| save_rules(e, &f.def.name, &d.draft).map(|_| f)) {
                     Ok(f) => {
                         // the next question, same type, cursor ready
@@ -741,7 +818,10 @@ pub fn editor(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer) {
         } else {
             let id = d.draft.field_id.expect("existing field");
             if ui.add_enabled(def.is_ok(), egui::Button::new("Save changes")).clicked() {
-                let def = def.clone().expect("checked");
+                let mut def = def.clone().expect("checked");
+                if let Some(pg) = form.fields.iter().find(|f| f.field_id == id).map(|f| f.page_id) {
+                    place(&form, pg, Some(id), d.draft.beside, &mut def);
+                }
                 d.message = match make_target(e, &def).and_then(|_| e.project.update_field(&form, id, &def)).and_then(|_| save_rules(e, &def.name, &d.draft)) {
                     Ok(()) => "Saved".into(),
                     Err(err) => err.to_string(),
@@ -943,6 +1023,41 @@ pub fn new_project_panel(ui: &mut egui::Ui, d: &mut Designer) -> Action {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Lay the demo out like a paper form: Name beside Case ID, a box
+    /// around Age, Sex and Village. (Also writes the sample for screenshots
+    /// when LAYOUT_OUT is set.)
+    #[test]
+    fn side_by_side_and_group_boxes() {
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp-enter-tests");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = std::env::var("LAYOUT_OUT").map(std::path::PathBuf::from).unwrap_or_else(|_| dir.join("layout.db"));
+        let _ = std::fs::remove_file(&path);
+        crate::model::create_demo(&path).unwrap();
+        let mut p = epi_data::project::Project::open(&path).unwrap();
+        let form = p.form("Outbreak").unwrap();
+        let name = form.fields.iter().find(|f| f.def.name == "Name").unwrap().clone();
+        let mut def = name.def.clone();
+        place(&form, name.page_id, Some(name.field_id), true, &mut def);
+        p.update_field(&form, name.field_id, &def).unwrap();
+        let mut g = FieldDef::new("Person", "About the person", FieldType::Group);
+        g.choices = vec!["Age".into(), "Sex".into(), "Village".into()];
+        p.add_field("Outbreak", name.page_id, &g).unwrap();
+        let form = p.form("Outbreak").unwrap();
+        let idx = |n: &str| form.fields.iter().position(|f| f.def.name == n).unwrap();
+        assert!(epi_data::project::beside_previous(&form, idx("Name")));
+        assert!(!epi_data::project::beside_previous(&form, idx("Age")));
+        assert_eq!(form.field("Person").unwrap().def.choices, ["Age", "Sex", "Village"]);
+        // and back on its own line
+        let name = form.fields[idx("Name")].clone();
+        let mut def = name.def.clone();
+        place(&form, name.page_id, Some(name.field_id), false, &mut def);
+        assert!(def.left == 0.0 && def.top > form.fields[idx("CaseID")].def.top);
+        if std::env::var("LAYOUT_OUT").is_err() {
+            p.update_field(&form, name.field_id, &def).unwrap();
+            assert!(!epi_data::project::beside_previous(&p.form("Outbreak").unwrap(), idx("Name")));
+        }
+    }
 
     #[test]
     fn names_from_questions() {
