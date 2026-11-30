@@ -299,8 +299,12 @@ impl App {
         if d.preview.len() != e.form.fields.len() {
             d.preview = vec![String::new(); e.form.fields.len()];
         }
-        let page_id = e.form.pages.get(d.page).map(|p| p.page_id);
         let preview = |ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer| {
+            // the editor may have just added or removed a field
+            if d.preview.len() != e.form.fields.len() {
+                d.preview = vec![String::new(); e.form.fields.len()];
+            }
+            let page_id = e.form.pages.get(d.page).map(|p| p.page_id);
             ui.label(egui::RichText::new("Preview").strong());
             ui.label(egui::RichText::new("as it looks in Enter; typing here saves nothing").small().weak());
             ui.separator();
@@ -345,8 +349,13 @@ fn fields_grid(ui: &mut egui::Ui, id: &str, form: &epi_data::project::Form, page
             let prompt = if d.required { format!("{prompt} *") } else { prompt };
             ui.label(prompt).on_hover_text(format!("{} ({})", d.name, d.kind.label()));
             let error = errors.iter().find(|(k, _)| *k == i).map(|(_, m)| m.clone());
+            // a field added this very frame has no value slot yet: it shows next frame
+            let Some(text) = buf.get_mut(i) else {
+                ui.end_row();
+                continue;
+            };
             ui.vertical(|ui| {
-                ui.add_enabled_ui(!d.read_only, |ui| field_widget(ui, (id, i), d, &mut buf[i]));
+                ui.add_enabled_ui(!d.read_only, |ui| field_widget(ui, (id, i), d, text));
                 if let Some(m) = error {
                     ui.label(egui::RichText::new(m).small().color(ui.visuals().error_fg_color));
                 }
@@ -527,4 +536,32 @@ fn main() -> eframe::Result {
             Ok(Box::new(app))
         }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The crash of 2026-11-30: a field added while drawing (the preview
+    /// below the editor) left fewer values than fields. Drawing such a page
+    /// must not panic; the new field simply waits for the next frame.
+    #[test]
+    fn fewer_values_than_fields_does_not_crash() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp-enter-tests");
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("grid.db");
+        let _ = std::fs::remove_file(&p);
+        model::create_demo(&p).unwrap();
+        let form = Project::open(&p).unwrap().form("Outbreak").unwrap();
+        let page = Some(form.pages[0].page_id);
+        let ctx = egui::Context::default();
+        for len in [0, 2, form.fields.len()] {
+            let mut buf = vec![String::new(); len];
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                egui::CentralPanel::default().show(ui, |ui| fields_grid(ui, "t", &form, page, &mut buf, &[]));
+            });
+            out.textures_delta.clear(); // headless: nothing uploads the fonts
+
+        }
+    }
 }
