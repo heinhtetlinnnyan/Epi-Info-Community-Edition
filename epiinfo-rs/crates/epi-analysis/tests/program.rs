@@ -122,11 +122,11 @@ fn errors_give_the_line() {
 #[test]
 fn logistic_command() {
     let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
-    let src = "READ {logistic_data.csv}\nLOGISTIC Y = GROUP (DOSE) SMOKER*GROUP PVALUE=90%\nLOGISTIC Y = DOSE WEIGHTVAR=DOSE\n";
+    let src = "READ {logistic_data.csv}\nLOGISTIC Y = GROUP (DOSE) SMOKER*GROUP PVALUE=90%\nLOGISTIC Y = DOSE NOINTERCEPT\n";
     let program = epi_analysis::program::parse(src).unwrap();
     let mut s = epi_analysis::program::Session::new(dir);
     s.run(&program).unwrap();
-    for want in ["GROUP (town/city)", "DOSE (9/1)", "SMOKER (Yes/No) * GROUP (rural/city)", "90% C.I.", "LOGISTIC with WEIGHTVAR"] {
+    for want in ["GROUP (town/city)", "DOSE (9/1)", "SMOKER (Yes/No) * GROUP (rural/city)", "90% C.I.", "LOGISTIC with NOINTERCEPT"] {
         assert!(s.output.contains(want), "missing {want:?} in\n{}", s.output);
     }
 }
@@ -165,10 +165,10 @@ fn kmsurvival_command() {
 #[test]
 fn coxph_command() {
     let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
-    let src = "READ {km_data.csv}\nCOXPH SURVTIME = TREATMENT * CENSORED (0) TIMEUNIT=\"Weeks\" PVALUE=90%\nCOXPH SURVTIME = TREATMENT * RELAPSE (+) WEIGHTVAR=SURVTIME\n";
+    let src = "READ {km_data.csv}\nCOXPH SURVTIME = TREATMENT * CENSORED (0) TIMEUNIT=\"Weeks\" PVALUE=90%\nCOXPH SURVTIME = TREATMENT :LN(SURVTIME): * RELAPSE (+)\n";
     let mut s = epi_analysis::program::Session::new(dir);
     s.run(&epi_analysis::program::parse(src).unwrap()).unwrap();
-    for want in ["Cox Proportional Hazards: SURVTIME * CENSORED", "TREATMENT (Placebo/6-MP)", "90% C.I.", "COXPH with WEIGHTVAR"] {
+    for want in ["Cox Proportional Hazards: SURVTIME * CENSORED", "TREATMENT (Placebo/6-MP)", "90% C.I.", "COXPH with a time function"] {
         assert!(s.output.contains(want), "missing {want:?} in\n{}", s.output);
     }
 }

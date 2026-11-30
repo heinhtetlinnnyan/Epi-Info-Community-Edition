@@ -77,15 +77,15 @@ pub enum Stmt {
     /// MEANS with PSUVAR=
     CsMeans { var: String, by: Option<String>, design: crate::complex::SurveySpec },
     /// LOGISTIC outcome = terms [PVALUE=95%] [MATCHVAR=set]
-    Logistic { outcome: String, terms: Vec<crate::TermSpec>, confidence: f64, match_var: Option<String> },
+    Logistic { outcome: String, terms: Vec<crate::TermSpec>, confidence: f64, match_var: Option<String>, weight: Option<String> },
     /// KMSURVIVAL time = group * status (failure value)
     KmSurvival { time: String, group: String, status: String, failure: String, weight: Option<String> },
     /// GRAPH var [* by] GRAPHTYPE="Epi Curve" [STRATAVAR=x] [INTERVAL="6 Hours"] ...
     Graph(GraphSpec),
     /// COXPH time = terms * status (failure value) [STRATAVAR=...]
-    CoxPh { time: String, terms: Vec<crate::TermSpec>, status: String, failure: String, strata: Vec<String>, confidence: f64 },
+    CoxPh { time: String, terms: Vec<crate::TermSpec>, status: String, failure: String, strata: Vec<String>, confidence: f64, weight: Option<String> },
     /// REGRESS outcome = terms [PVALUE=95%]
-    Regress { outcome: String, terms: Vec<crate::TermSpec>, confidence: f64 },
+    Regress { outcome: String, terms: Vec<crate::TermSpec>, confidence: f64, weight: Option<String> },
     List { vars: Vec<String> },
     Sort { keys: Vec<(String, bool)> },
     Typeout(String),
@@ -222,7 +222,7 @@ impl Parser {
     fn model(&mut self, line: usize, cmd: &str) -> Result<Stmt, ParseError> {
         let outcome = self.ident("the outcome variable")?;
         self.expect_op("=")?;
-        let (mut terms, mut confidence, mut match_var) = (Vec::new(), 0.95, None);
+        let (mut terms, mut confidence, mut match_var, mut weight) = (Vec::new(), 0.95, None, None);
         while !self.at_eol() {
             let opt = ["PVALUE", "NOINTERCEPT", "MATCHVAR", "WEIGHTVAR", "TITLETEXT", "OUTTABLE"]
                 .into_iter()
@@ -245,6 +245,10 @@ impl Parser {
                 Some("MATCHVAR") if cmd == "LOGISTIC" => {
                     self.pos += 2;
                     match_var = Some(self.ident("the match variable, e.g. MATCHVAR=PAIR")?);
+                }
+                Some("WEIGHTVAR") => {
+                    self.pos += 2;
+                    weight = Some(self.ident("the weight variable, e.g. WEIGHTVAR=COUNT")?);
                 }
                 Some("TITLETEXT") => {
                     self.pos += 2;
@@ -269,7 +273,7 @@ impl Parser {
         if terms.is_empty() {
             return Err(self.err_at(line, format!("{cmd} needs terms after the =, e.g. {cmd} ILL = VANILLA AGE")));
         }
-        Ok(if cmd == "REGRESS" { Stmt::Regress { outcome, terms, confidence } } else { Stmt::Logistic { outcome, terms, confidence, match_var } })
+        Ok(if cmd == "REGRESS" { Stmt::Regress { outcome, terms, confidence, weight } } else { Stmt::Logistic { outcome, terms, confidence, match_var, weight } })
     }
     /// The failure value after a status variable: (1), ("dead"), (+), (-)
     fn failure_value(&mut self, cmd: &str) -> Result<String, ParseError> {
@@ -365,7 +369,7 @@ impl Parser {
         self.pos += 1; // '*'
         let status = self.ident("the status (censoring) variable")?;
         let failure = self.failure_value("COXPH")?;
-        let (mut strata, mut confidence) = (Vec::new(), 0.95);
+        let (mut strata, mut confidence, mut weight) = (Vec::new(), 0.95, None);
         const OPTS: [&str; 9] = ["STRATAVAR", "PVALUE", "WEIGHTVAR", "TIMEUNIT", "GRAPHTYPE", "OUTTABLE", "GRAPH", "DIALOG", "SHOWOBSERVED"];
         while !self.at_eol() {
             if self.is_kw("STRATAVAR") {
@@ -385,8 +389,9 @@ impl Parser {
                 }
                 confidence = if pct || v > 1.0 { v / 100.0 } else { v };
             } else if self.is_kw("WEIGHTVAR") {
-                self.rest_of_line();
-                return Ok(Stmt::Unsupported { command: "COXPH with WEIGHTVAR".into(), line });
+                self.pos += 1;
+                self.expect_op("=")?;
+                weight = Some(self.ident("the weight variable")?);
             } else {
                 self.pos += 1; // display options
             }
@@ -395,7 +400,7 @@ impl Parser {
         if terms.is_empty() {
             return Err(self.err_at(line, "COXPH needs at least one term".into()));
         }
-        Ok(Stmt::CoxPh { time, terms, status, failure, strata, confidence })
+        Ok(Stmt::CoxPh { time, terms, status, failure, strata, confidence, weight })
     }
 
     /// KMSURVIVAL SURVTIME = TREATMENT * CENSORED (0) [TIMEUNIT="weeks"] ...

@@ -134,6 +134,8 @@ pub struct ModelD {
     pub extra: String,
     pub match_var: String,
     pub confidence: u32,
+    /// WEIGHTVAR (frequency weights)
+    pub weight: String,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -145,6 +147,8 @@ pub struct SurvD {
     pub failure: String,
     pub terms: Vec<(String, bool)>,
     pub strata: String,
+    /// WEIGHTVAR (frequency weights)
+    pub weight: String,
 }
 
 #[derive(Debug, Clone)]
@@ -269,6 +273,9 @@ impl Dialog {
                 if cmd == "LOGISTIC" && !d.match_var.is_empty() {
                     s.push_str(&format!(" MATCHVAR={}", q(&d.match_var)));
                 }
+                if !d.weight.is_empty() {
+                    s.push_str(&format!(" WEIGHTVAR={}", q(&d.weight)));
+                }
                 if d.confidence != 95 && d.confidence > 0 {
                     s.push_str(&format!(" PVALUE={}%", d.confidence));
                 }
@@ -279,7 +286,8 @@ impl Dialog {
                 need(&d.group, "the group variable")?;
                 need(&d.status, "the status variable")?;
                 need(&d.failure, "the value that means failure")?;
-                Ok(format!("KMSURVIVAL {} = {} * {} {}", q(&d.time), q(&d.group), q(&d.status), value_lit(&d.failure)))
+                let w = if d.weight.is_empty() { String::new() } else { format!(" WEIGHTVAR={}", q(&d.weight)) };
+                Ok(format!("KMSURVIVAL {} = {} * {} {}{w}", q(&d.time), q(&d.group), q(&d.status), value_lit(&d.failure)))
             }
             Dialog::Cox(d) => {
                 need(&d.time, "the time variable")?;
@@ -289,7 +297,8 @@ impl Dialog {
                     return Err("choose at least one term".into());
                 }
                 let terms: Vec<String> = d.terms.iter().map(|(v, cat)| if *cat { format!("({})", q(v)) } else { q(v) }).collect();
-                Ok(format!("COXPH {} = {} * {} {}{}", q(&d.time), terms.join(" "), q(&d.status), value_lit(&d.failure), opt_strata(&d.strata)))
+                let w = if d.weight.is_empty() { String::new() } else { format!(" WEIGHTVAR={}", q(&d.weight)) };
+                Ok(format!("COXPH {} = {} * {} {}{}{w}", q(&d.time), terms.join(" "), q(&d.status), value_lit(&d.failure), opt_strata(&d.strata)))
             }
             Dialog::Graph(d) => {
                 need(&d.var, "the variable to graph")?;
@@ -396,6 +405,7 @@ impl Dialog {
                 ui.label("Confidence %");
                 ui.add(egui::DragValue::new(&mut d.confidence).range(50..=99));
                 ui.end_row();
+                weight_row(ui, "lr-weight", &mut d.weight, vars);
             }
             Dialog::Km(d) | Dialog::Cox(d) => {
                 ui.label("Time");
@@ -415,6 +425,7 @@ impl Dialog {
                     }
                 });
                 ui.end_row();
+                weight_row(ui, "s-weight", &mut d.weight, vars);
             }
             Dialog::Graph(d) => {
                 ui.label("Type");
@@ -524,16 +535,36 @@ impl Dialog {
     }
 }
 
-/// The complex sample design rows: PSU (cluster) and weight.
+/// Weight and complex sample design: without a PSU the weight counts
+/// records (frequency weight); with a PSU it is the survey's sampling weight.
 fn survey_rows(ui: &mut egui::Ui, id: &str, d: &mut SurveyD, vars: &Vars) {
-    ui.label(egui::RichText::new("Complex sample").weak());
-    ui.label(egui::RichText::new("for cluster or stratified surveys; leave empty otherwise").small().weak());
-    ui.end_row();
-    ui.label("PSU (cluster)");
-    combo(ui, &format!("{id}-psu"), &mut d.psu, &vars.names(any), true);
-    ui.end_row();
     ui.label("Weight");
     combo(ui, &format!("{id}-weight"), &mut d.weight, &vars.names(numeric), true);
+    ui.end_row();
+    ui.label("");
+    ui.label(
+        egui::RichText::new(if d.psu.is_empty() {
+            "a record counts this many times (e.g. a column of counts)"
+        } else {
+            "the survey's sampling weight"
+        })
+        .small()
+        .weak(),
+    );
+    ui.end_row();
+    ui.label("PSU (cluster)");
+    combo(ui, &format!("{id}-psu"), &mut d.psu, &vars.names(any), true)
+        ;
+    ui.end_row();
+    ui.label("");
+    ui.label(egui::RichText::new("complex sample: cluster or stratified surveys; leave empty otherwise").small().weak());
+    ui.end_row();
+}
+
+/// A weight picker for the models: frequency weights.
+fn weight_row(ui: &mut egui::Ui, id: &str, weight: &mut String, vars: &Vars) {
+    ui.label("Weight");
+    combo(ui, id, weight, &vars.names(numeric), true);
     ui.end_row();
 }
 
@@ -639,6 +670,7 @@ mod tests {
             extra: "VANILLA*SEX".into(),
             match_var: String::new(),
             confidence: 90,
+            weight: String::new(),
         });
         assert_eq!(d.command().unwrap(), "LOGISTIC ILL = VANILLA (AGEGROUP) VANILLA*SEX PVALUE=90%");
         let d = Dialog::Km(SurvD { time: "SURVTIME".into(), group: "TREATMENT".into(), status: "CENSORED".into(), failure: "0".into(), ..Default::default() });
@@ -670,6 +702,10 @@ mod tests {
             Dialog::Freq(FreqD { vars: vec!["VAC".into()], strata: "S".into(), survey: SurveyD { psu: "CLUSTER".into(), weight: "POPW".into() } }),
             Dialog::Means(MeansD { var: "NUMCIGAR".into(), by: "SEX".into(), strata: "STRATA".into(), survey: SurveyD { psu: "PSUID".into(), weight: "SAMPW".into() } }),
             Dialog::Means(MeansD { var: "AGE".into(), by: "ILL".into(), ..Default::default() }),
+            Dialog::Logistic(ModelD { outcome: "ILL".into(), terms: vec![("VANILLA".into(), false)], weight: "COUNT".into(), confidence: 90, ..Default::default() }),
+            Dialog::Km(SurvD { time: "T".into(), group: "G".into(), status: "S".into(), failure: "1".into(), weight: "N".into(), ..Default::default() }),
+            Dialog::Cox(SurvD { time: "T".into(), status: "S".into(), failure: "1".into(), terms: vec![("X".into(), false)], weight: "N".into(), ..Default::default() }),
+            Dialog::Freq(FreqD { vars: vec!["ILL".into()], survey: SurveyD { psu: String::new(), weight: "COUNT".into() }, ..Default::default() }),
             Dialog::Regress(ModelD { outcome: "Y".into(), terms: vec![("X".into(), true)], confidence: 95, ..Default::default() }),
             Dialog::Logistic(ModelD { outcome: "Y".into(), terms: vec![("X".into(), false)], match_var: "SET".into(), confidence: 95, ..Default::default() }),
             Dialog::Km(SurvD { time: "T".into(), group: "G".into(), status: "S".into(), failure: "dead".into(), ..Default::default() }),

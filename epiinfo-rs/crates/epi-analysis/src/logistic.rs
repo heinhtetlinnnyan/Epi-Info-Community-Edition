@@ -4,7 +4,7 @@
 //! terms are coded by [`crate::model`], the fitting is `epi_stats::logistic`.
 //! The outcome is Yes/No (Yes = 1) or a number holding only 0 and 1.
 
-use crate::model::{design_with, ModelError, TermSpec};
+use crate::model::{design_with, row_weights, ModelError, TermSpec};
 use crate::values::{key, Key};
 use epi_data::ColumnData;
 use epi_stats::logistic::LogisticFit;
@@ -20,17 +20,24 @@ pub struct LogisticResult {
 }
 
 pub fn logistic(data: &epi_data::Dataset, outcome: &str, terms: &[TermSpec], confidence: f64) -> Result<LogisticResult, ModelError> {
-    fit(data, outcome, terms, None, confidence)
+    fit(data, outcome, terms, None, None, confidence)
+}
+
+/// LOGISTIC ... WEIGHTVAR=: frequency weights (any positive number).
+pub fn logistic_weighted(data: &epi_data::Dataset, outcome: &str, terms: &[TermSpec], weight: Option<&str>, confidence: f64) -> Result<LogisticResult, ModelError> {
+    fit(data, outcome, terms, None, weight, confidence)
 }
 
 /// Conditional logistic regression for matched data (LOGISTIC ... MATCHVAR=):
 /// `match_var` identifies each record's matched set.
 pub fn logistic_matched(data: &epi_data::Dataset, outcome: &str, terms: &[TermSpec], match_var: &str, confidence: f64) -> Result<LogisticResult, ModelError> {
-    fit(data, outcome, terms, Some(match_var), confidence)
+    fit(data, outcome, terms, Some(match_var), None, confidence)
 }
 
-fn fit(data: &epi_data::Dataset, outcome: &str, terms: &[TermSpec], match_var: Option<&str>, confidence: f64) -> Result<LogisticResult, ModelError> {
-    let d = design_with(data, outcome, terms, match_var.as_slice())?;
+fn fit(data: &epi_data::Dataset, outcome: &str, terms: &[TermSpec], match_var: Option<&str>, weight: Option<&str>, confidence: f64) -> Result<LogisticResult, ModelError> {
+    let extra: Vec<&str> = match_var.into_iter().chain(weight).collect();
+    let d = design_with(data, outcome, terms, &extra)?;
+    let w = row_weights(data, &d, weight)?;
     let out = d.outcome;
     let y: Vec<f64> = match &out.data {
         ColumnData::YesNo(v) => d.rows.iter().map(|&i| if v[i] == Some(true) { 1.0 } else { 0.0 }).collect(),
@@ -44,7 +51,7 @@ fn fit(data: &epi_data::Dataset, outcome: &str, terms: &[TermSpec], match_var: O
         _ => return Err(ModelError::OutcomeNotBinary(out.name.clone())),
     };
     let (fit, matched) = match match_var {
-        None => (epi_stats::logistic::logistic(&y, &d.x, &d.names, confidence).map_err(ModelError::Fit)?, None),
+        None => (epi_stats::logistic::logistic_weighted(&y, &d.x, w.as_deref(), &d.names, confidence).map_err(ModelError::Fit)?, None),
         Some(mv) => {
             let c = data.column(mv).expect("checked by design");
             // matched-set number from the MATCHVAR value

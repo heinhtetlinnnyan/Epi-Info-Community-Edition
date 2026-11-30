@@ -46,3 +46,22 @@ fn bad_weights_are_explained() {
     assert!(epi_analysis::weights::expand(&d, "W").unwrap_err().to_string().contains("too many"));
     assert!(run("READ {oswego_counts.csv}\nFREQ ILL WEIGHTVAR=VANILLA\n").unwrap_err().contains("must be a number"));
 }
+
+/// The models with WEIGHTVAR: Oswego's counts give the record-level odds
+/// ratio for vanilla (23.4545 = 43·18 / 11·3) and the same fit as 75 rows.
+#[test]
+fn models_weighted() {
+    let out = run("READ {oswego_counts.csv}\nLOGISTIC ILL = VANILLA WEIGHTVAR=COUNT\nREGRESS AGEMID = VANILLA WEIGHTVAR=COUNT\n").unwrap();
+    assert!(out.contains("23.4545"), "{out}");
+    assert!(out.contains("(WEIGHTVAR=COUNT: frequency weights)"), "{out}");
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/oswego_counts.csv");
+    let d = epi_data::open(&dir, None).unwrap();
+    let t = [epi_analysis::TermSpec::parse("VANILLA")];
+    let w = epi_analysis::logistic_weighted(&d, "ILL", &t, Some("COUNT"), 0.95).unwrap();
+    let e = epi_analysis::logistic(&epi_analysis::weights::expand(&d, "COUNT").unwrap(), "ILL", &t, 0.95).unwrap();
+    for (a, b) in w.fit.terms.iter().zip(&e.fit.terms) {
+        assert!((a.coef - b.coef).abs() < 1e-9 && (a.se - b.se).abs() < 1e-9);
+    }
+    let r = run("READ {oswego_counts.csv}\nLOGISTIC ILL = VANILLA MATCHVAR=AGEMID WEIGHTVAR=COUNT\n").unwrap_err();
+    assert!(r.contains("MATCHVAR with WEIGHTVAR"), "{r}");
+}

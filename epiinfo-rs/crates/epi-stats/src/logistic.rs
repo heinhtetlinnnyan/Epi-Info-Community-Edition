@@ -63,13 +63,20 @@ impl std::error::Error for FitError {}
 /// Fit `y` (0/1) on the predictors `x[i]` (one row per record, without the
 /// intercept). `names` names the predictor columns.
 pub fn logistic(y: &[f64], x: &[Vec<f64>], names: &[String], confidence: f64) -> Result<LogisticFit, FitError> {
+    logistic_weighted(y, x, None, names, confidence)
+}
+
+/// As [`logistic`], with frequency weights (a record of weight 3 counts as
+/// three; any positive weight, as R's `glm(weights = )`).
+pub fn logistic_weighted(y: &[f64], x: &[Vec<f64>], weights: Option<&[f64]>, names: &[String], confidence: f64) -> Result<LogisticFit, FitError> {
     let n = y.len();
     if n == 0 {
         return Err(FitError::NoData);
     }
+    let wt = |i: usize| weights.map_or(1.0, |w| w[i]);
     let k = names.len() + 1; // + intercept (last)
     let row = |i: usize| -> Vec<f64> { x[i].iter().copied().chain(std::iter::once(1.0)).collect() };
-    let ybar = y.iter().sum::<f64>() / n as f64;
+    let ybar = (0..n).map(|i| wt(i) * y[i]).sum::<f64>() / (0..n).map(wt).sum::<f64>();
     if ybar <= 0.0 || ybar >= 1.0 {
         return Err(FitError::OutcomeConstant);
     }
@@ -80,7 +87,7 @@ pub fn logistic(y: &[f64], x: &[Vec<f64>], names: &[String], confidence: f64) ->
                 let eta: f64 = row(i).iter().zip(b).map(|(a, c)| a * c).sum();
                 // log(1 + e^eta) computed stably
                 let l1p = if eta > 0.0 { eta + (-eta).exp().ln_1p() } else { eta.exp().ln_1p() };
-                y[i] * eta - l1p
+                wt(i) * (y[i] * eta - l1p)
             })
             .sum()
     };
@@ -92,9 +99,9 @@ pub fn logistic(y: &[f64], x: &[Vec<f64>], names: &[String], confidence: f64) ->
             let r = row(i);
             let eta: f64 = r.iter().zip(b).map(|(a, c)| a * c).sum();
             let p = 1.0 / (1.0 + (-eta).exp());
-            let w = p * (1.0 - p);
+            let w = wt(i) * p * (1.0 - p);
             for a in 0..k {
-                g[a] += r[a] * (y[i] - p);
+                g[a] += wt(i) * r[a] * (y[i] - p);
                 for c in 0..=a {
                     h[a][c] += w * r[a] * r[c];
                 }

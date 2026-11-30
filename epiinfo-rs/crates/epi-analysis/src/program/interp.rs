@@ -280,13 +280,17 @@ impl Session {
                 let m = means(&cur, var, by.as_deref()).map_err(|e| fail(e.to_string()))?;
                 self.say(report::means(&m));
             }
-            Stmt::Logistic { outcome, terms, confidence, match_var } => {
+            Stmt::Logistic { outcome, terms, confidence, match_var, weight } => {
                 let cur = self.current(line)?;
-                let r = match match_var {
-                    Some(m) => crate::logistic_matched(&cur, outcome, terms, m, *confidence),
-                    None => crate::logistic(&cur, outcome, terms, *confidence),
+                let r = match (match_var, weight) {
+                    (Some(_), Some(_)) => return Err(fail("MATCHVAR with WEIGHTVAR is not supported; use one or the other".into())),
+                    (Some(m), None) => crate::logistic_matched(&cur, outcome, terms, m, *confidence),
+                    (None, w) => crate::logistic_weighted(&cur, outcome, terms, w.as_deref(), *confidence),
                 }
                 .map_err(|e| fail(e.to_string()))?;
+                if let Some(w) = weight {
+                    self.say(format!("\n  (WEIGHTVAR={w}: frequency weights)"));
+                }
                 self.say(report::logistic(&r, *confidence));
             }
             Stmt::KmSurvival { time, group, status, failure, weight } => {
@@ -381,14 +385,20 @@ impl Session {
                     self.add_graph(gr.chart);
                 }
             }
-            Stmt::CoxPh { time, terms, status, failure, strata, confidence } => {
+            Stmt::CoxPh { time, terms, status, failure, strata, confidence, weight } => {
                 let cur = self.current(line)?;
-                let r = crate::coxph(&cur, time, terms, status, failure, strata, *confidence).map_err(|e| fail(e.to_string()))?;
+                let r = crate::coxph_weighted(&cur, time, terms, status, failure, strata, weight.as_deref(), *confidence).map_err(|e| fail(e.to_string()))?;
+                if let Some(w) = weight {
+                    self.say(format!("\n  (WEIGHTVAR={w}: frequency weights)"));
+                }
                 self.say(report::coxph(&r, *confidence));
             }
-            Stmt::Regress { outcome, terms, confidence } => {
+            Stmt::Regress { outcome, terms, confidence, weight } => {
                 let cur = self.current(line)?;
-                let r = crate::regress(&cur, outcome, terms, *confidence).map_err(|e| fail(e.to_string()))?;
+                let r = crate::regress_weighted(&cur, outcome, terms, weight.as_deref(), *confidence).map_err(|e| fail(e.to_string()))?;
+                if let Some(w) = weight {
+                    self.say(format!("\n  (WEIGHTVAR={w}: frequency weights)"));
+                }
                 self.say(report::regress(&r, *confidence));
             }
             Stmt::List { vars } => {

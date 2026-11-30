@@ -163,6 +163,20 @@ pub fn cox(
     strata: Option<&[usize]>,
     confidence: f64,
 ) -> Result<CoxFit, crate::logistic::FitError> {
+    cox_weighted(time, event, x, None, names, strata, confidence)
+}
+
+/// As [`cox`], with frequency (case) weights, as R's `coxph(weights = )`.
+pub fn cox_weighted(
+    time: &[f64],
+    event: &[bool],
+    x: &[Vec<f64>],
+    weights: Option<&[f64]>,
+    names: &[String],
+    strata: Option<&[usize]>,
+    confidence: f64,
+) -> Result<CoxFit, crate::logistic::FitError> {
+    let wt = |i: usize| weights.map_or(1.0, |w| w[i]);
     use crate::logistic::{invert, newton, solve, FitError, LogisticFit, Term};
     let n = time.len();
     let k = names.len();
@@ -192,7 +206,7 @@ pub fn cox(
                 let start = j;
                 while j < n && st(order[j]) == s && time[order[j]] == t {
                     let i = order[j];
-                    let r = (eta[i] - m).exp();
+                    let r = wt(i) * (eta[i] - m).exp();
                     s0 += r;
                     if derivs {
                         for a in 0..k {
@@ -208,11 +222,11 @@ pub fn cox(
                 if deaths.is_empty() {
                     continue;
                 }
-                let d = deaths.len() as f64;
-                ll += deaths.iter().map(|&i| eta[i] - m).sum::<f64>() - d * s0.ln();
+                let d: f64 = deaths.iter().map(|&i| wt(i)).sum();
+                ll += deaths.iter().map(|&i| wt(i) * (eta[i] - m)).sum::<f64>() - d * s0.ln();
                 if derivs {
                     for a in 0..k {
-                        g[a] += deaths.iter().map(|&i| x[i][a]).sum::<f64>() - d * s1[a] / s0;
+                        g[a] += deaths.iter().map(|&i| wt(i) * x[i][a]).sum::<f64>() - d * s1[a] / s0;
                         for c in 0..=a {
                             h[a][c] += d * (s2[a][c] / s0 - s1[a] * s1[c] / (s0 * s0));
                         }

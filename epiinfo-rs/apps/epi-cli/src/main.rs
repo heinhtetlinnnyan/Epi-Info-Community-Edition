@@ -27,6 +27,8 @@ const USAGE: &str = "usage: epi tables <a> <b> <c> <d> [--conf 0.95]
 
   complex samples: add --psu CLUSTER [--weight W] [--design-strata S] to
         freq, tables or means (Taylor-series SEs, as Epi Info's PSUVAR=).
+  weights: --weight COUNT without --psu counts each record COUNT times
+        (freq, tables, means, kmsurvival, logistic, regress, coxph).
 
   freq: file is .csv, .xlsx/.xls/.ods, .db (SQLite / Epi Info) or .mdb;
         --form picks the form, table or sheet; --missing counts (.) too;
@@ -125,7 +127,7 @@ fn tables_data(args: &[String]) -> ExitCode {
         eprintln!("name an exposure and an outcome, e.g. epi tables oswego.mdb VANILLA ILL");
         return ExitCode::from(2);
     };
-    let data = match epi_data::open(std::path::Path::new(path), form.as_deref()) {
+    let data = match open_data(path, form.as_deref()) {
         Ok(d) => d,
         Err(e) => {
             eprintln!("{e}");
@@ -150,6 +152,23 @@ fn tables_data(args: &[String]) -> ExitCode {
 
 
 /// Take --psu / --weight / --design-strata out of the arguments.
+/// `--weight` without `--psu`: each record counts this many times (set once
+/// from the command line, applied when the data are read).
+static COUNT_WEIGHT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Read the data; with a count weight, repeat each record by its weight.
+fn open_data(path: &str, form: Option<&str>) -> Result<epi_data::Dataset, String> {
+    let d = epi_data::open(std::path::Path::new(path), form).map_err(|e| e.to_string())?;
+    match COUNT_WEIGHT.get() {
+        None => Ok(d),
+        Some(w) => {
+            let e = epi_analysis::weights::expand(&d, w).map_err(|e| e.to_string())?;
+            eprintln!("  (--weight {w}: {} rows counted as {} records)", d.rows(), e.rows());
+            Ok(e)
+        }
+    }
+}
+
 fn survey_options(args: &[String]) -> (Vec<String>, Option<epi_analysis::complex::SurveySpec>) {
     let (mut rest, mut psu, mut weight, mut strata) = (Vec::new(), None, None, None);
     let mut it = args.iter();
@@ -159,6 +178,11 @@ fn survey_options(args: &[String]) -> (Vec<String>, Option<epi_analysis::complex
             "--weight" => weight = it.next().cloned(),
             "--design-strata" => strata = it.next().cloned(),
             _ => rest.push(a.clone()),
+        }
+    }
+    if psu.is_none() {
+        if let Some(w) = &weight {
+            let _ = COUNT_WEIGHT.set(w.clone());
         }
     }
     (rest, psu.map(|psu| epi_analysis::complex::SurveySpec { psu, strata, weight }))
@@ -228,7 +252,7 @@ fn freq_cmd(args: &[String]) -> ExitCode {
         eprintln!("name at least one variable, e.g. epi freq data.csv ILL");
         return ExitCode::from(2);
     }
-    let data = match epi_data::open(std::path::Path::new(path), form.as_deref()) {
+    let data = match open_data(path, form.as_deref()) {
         Ok(d) => d,
         Err(e) => {
             eprintln!("{e}");
@@ -290,7 +314,7 @@ fn means_cmd(args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let mut data = match epi_data::open(std::path::Path::new(path), form.as_deref()) {
+    let mut data = match open_data(path, form.as_deref()) {
         Ok(d) => d,
         Err(e) => {
             eprintln!("{e}");
@@ -329,11 +353,12 @@ fn model_cmd(args: &[String], linear: bool) -> ExitCode {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
-    let (mut form, mut conf, mut vars, mut matched) = (None, 0.95, Vec::new(), None);
+    let (mut form, mut conf, mut vars, mut matched, mut weight) = (None, 0.95, Vec::new(), None, None);
     while let Some(a) = it.next() {
         match a.as_str() {
             "--form" => form = it.next().cloned(),
             "--match" if !linear => matched = it.next().cloned(),
+            "--weight" => weight = it.next().cloned(),
             "--conf" => match it.next().and_then(|v| v.parse::<f64>().ok()) {
                 Some(v) if v > 0.0 && v < 1.0 => conf = v,
                 _ => {
@@ -357,11 +382,15 @@ fn model_cmd(args: &[String], linear: bool) -> ExitCode {
         }
     };
     let out = if linear {
-        epi_analysis::regress(&data, outcome, &terms, conf).map(|r| report::regress(&r, conf))
+        epi_analysis::regress_weighted(&data, outcome, &terms, weight.as_deref(), conf).map(|r| report::regress(&r, conf))
     } else if let Some(m) = &matched {
+        if weight.is_some() {
+            eprintln!("--match with --weight is not supported; use one or the other");
+            return ExitCode::from(2);
+        }
         epi_analysis::logistic_matched(&data, outcome, &terms, m, conf).map(|r| report::logistic(&r, conf))
     } else {
-        epi_analysis::logistic(&data, outcome, &terms, conf).map(|r| report::logistic(&r, conf))
+        epi_analysis::logistic_weighted(&data, outcome, &terms, weight.as_deref(), conf).map(|r| report::logistic(&r, conf))
     };
     match out {
         Ok(text) => {
@@ -386,6 +415,11 @@ fn km_cmd(args: &[String]) -> ExitCode {
         match a.as_str() {
             "--form" => form = it.next().cloned(),
             "--by" => by = it.next().cloned(),
+            "--weight" => {
+                if let Some(w) = it.next() {
+                    let _ = COUNT_WEIGHT.set(w.clone());
+                }
+            }
             v => vars.push(v.to_string()),
         }
     }
@@ -393,7 +427,7 @@ fn km_cmd(args: &[String]) -> ExitCode {
         eprintln!("name the time, the status variable and the value meaning failure, e.g. epi kmsurvival data.csv --by TREATMENT SURVTIME CENSORED 0");
         return ExitCode::from(2);
     };
-    let data = match epi_data::open(std::path::Path::new(path), form.as_deref()) {
+    let data = match open_data(path, form.as_deref()) {
         Ok(d) => d,
         Err(e) => {
             eprintln!("{e}");
@@ -418,11 +452,12 @@ fn cox_cmd(args: &[String]) -> ExitCode {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
-    let (mut form, mut conf, mut strata, mut vars) = (None, 0.95, Vec::new(), Vec::new());
+    let (mut form, mut conf, mut strata, mut vars, mut weight) = (None, 0.95, Vec::new(), Vec::new(), None);
     while let Some(a) = it.next() {
         match a.as_str() {
             "--form" => form = it.next().cloned(),
             "--strata" => strata.extend(it.next().cloned()),
+            "--weight" => weight = it.next().cloned(),
             "--conf" => match it.next().and_then(|v| v.parse::<f64>().ok()) {
                 Some(v) if v > 0.0 && v < 1.0 => conf = v,
                 _ => {
@@ -445,7 +480,7 @@ fn cox_cmd(args: &[String]) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    match epi_analysis::coxph(&data, time, &terms, status, failure, &strata, conf) {
+    match epi_analysis::coxph_weighted(&data, time, &terms, status, failure, &strata, weight.as_deref(), conf) {
         Ok(r) => {
             print!("{}", report::coxph(&r, conf));
             ExitCode::SUCCESS

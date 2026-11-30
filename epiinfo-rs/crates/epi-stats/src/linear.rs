@@ -73,14 +73,24 @@ impl std::error::Error for LinearError {}
 /// Fit `y` on the predictors `x[i]` (one row per record, without the
 /// intercept). `names` names the predictor columns.
 pub fn linear(y: &[f64], x: &[Vec<f64>], names: &[String], confidence: f64) -> Result<LinearFit, LinearError> {
+    linear_weighted(y, x, None, names, confidence)
+}
+
+/// As [`linear`], with frequency weights: a record of weight 3 counts as
+/// three, so the residual df is Σw − k (as the repeated records give;
+/// R's `lm(weights = )` treats weights as precision and uses n − k).
+pub fn linear_weighted(y: &[f64], x: &[Vec<f64>], weights: Option<&[f64]>, names: &[String], confidence: f64) -> Result<LinearFit, LinearError> {
     let n = y.len();
     let k = names.len() + 1;
-    if n <= k {
+    let wt = |i: usize| weights.map_or(1.0, |w| w[i]);
+    let total_w: f64 = (0..n).map(wt).sum();
+    if n < k || total_w <= k as f64 {
         return Err(LinearError::TooFewRecords);
     }
-    // design matrix by columns, intercept last
-    let mut a: Vec<Vec<f64>> = (0..k).map(|j| (0..n).map(|i| if j == k - 1 { 1.0 } else { x[i][j] }).collect()).collect();
-    let mut qty = y.to_vec();
+    // weighted least squares: rows scaled by √w; design by columns, intercept last
+    let sw: Vec<f64> = (0..n).map(|i| wt(i).sqrt()).collect();
+    let mut a: Vec<Vec<f64>> = (0..k).map(|j| (0..n).map(|i| sw[i] * if j == k - 1 { 1.0 } else { x[i][j] }).collect()).collect();
+    let mut qty: Vec<f64> = (0..n).map(|i| sw[i] * y[i]).collect();
     let mut r = vec![vec![0.0; k]; k];
     let scale = a.iter().map(|c| c.iter().map(|v| v * v).sum::<f64>().sqrt()).fold(0.0_f64, f64::max).max(1e-300);
     // Householder: reduce column j below the diagonal, applying to later
@@ -126,9 +136,9 @@ pub fn linear(y: &[f64], x: &[Vec<f64>], names: &[String], confidence: f64) -> R
         }
     }
     let sse: f64 = qty[k..].iter().map(|v| v * v).sum();
-    let ybar = y.iter().sum::<f64>() / n as f64;
-    let ssy: f64 = y.iter().map(|v| (v - ybar).powi(2)).sum();
-    let df = (n - k) as f64;
+    let ybar = (0..n).map(|i| wt(i) * y[i]).sum::<f64>() / total_w;
+    let ssy: f64 = (0..n).map(|i| wt(i) * (y[i] - ybar).powi(2)).sum();
+    let df = total_w - k as f64;
     let mse = sse / df;
     let tcrit = t_quantile_upper((1.0 - confidence) / 2.0, df);
     let terms = (0..k)
@@ -152,7 +162,8 @@ pub fn linear(y: &[f64], x: &[Vec<f64>], names: &[String], confidence: f64) -> R
     let f = reg_ss / reg_df / mse;
     let (pearson, spearman) = if k == 2 {
         let xs: Vec<f64> = x.iter().map(|r| r[0]).collect();
-        (Some(correlation(&xs, y)), Some(correlation(&ranks(&xs), &ranks(y))))
+        let w: Vec<f64> = (0..n).map(wt).collect();
+        (Some(correlation(&xs, y, &w)), Some(correlation(&ranks(&xs, &w), &ranks(y, &w), &w)))
     } else {
         (None, None)
     };
@@ -167,7 +178,7 @@ pub fn linear(y: &[f64], x: &[Vec<f64>], names: &[String], confidence: f64) -> R
         residual_df: df,
         residual_ss: sse,
         residual_ms: mse,
-        total_df: (n - 1) as f64,
+        total_df: total_w - 1.0,
         total_ss: ssy,
         pearson,
         spearman,
@@ -175,33 +186,40 @@ pub fn linear(y: &[f64], x: &[Vec<f64>], names: &[String], confidence: f64) -> R
     })
 }
 
-/// Pearson's r with t = r·√((n−2)/(1−r²)), df n − 2.
-fn correlation(x: &[f64], y: &[f64]) -> Correlation {
-    let n = x.len() as f64;
-    let (mx, my) = (x.iter().sum::<f64>() / n, y.iter().sum::<f64>() / n);
-    let sxy: f64 = x.iter().zip(y).map(|(a, b)| (a - mx) * (b - my)).sum();
-    let sxx: f64 = x.iter().map(|a| (a - mx).powi(2)).sum();
-    let syy: f64 = y.iter().map(|b| (b - my).powi(2)).sum();
+/// Pearson's r (frequency weights `w`) with t = r·√((N−2)/(1−r²)), df
+/// N − 2, N = Σw.
+fn correlation(x: &[f64], y: &[f64], w: &[f64]) -> Correlation {
+    let n: f64 = w.iter().sum();
+    let mx = x.iter().zip(w).map(|(a, w)| a * w).sum::<f64>() / n;
+    let my = y.iter().zip(w).map(|(b, w)| b * w).sum::<f64>() / n;
+    let (mut sxy, mut sxx, mut syy) = (0.0, 0.0, 0.0);
+    for i in 0..x.len() {
+        sxy += w[i] * (x[i] - mx) * (y[i] - my);
+        sxx += w[i] * (x[i] - mx).powi(2);
+        syy += w[i] * (y[i] - my).powi(2);
+    }
     let r = sxy / (sxx * syy).sqrt();
     let t = ((n - 2.0) * r * r / (1.0 - r * r)).sqrt();
     Correlation { r, t, p: t_two_sided(t, n - 2.0) }
 }
 
-/// Ranks 1..n, ties given their average rank.
-fn ranks(v: &[f64]) -> Vec<f64> {
+/// Mid-ranks with frequency weights `w`: a tie group of total weight W
+/// after C ranked records gets C + (W + 1)/2 (1..n with weights all 1).
+fn ranks(v: &[f64], w: &[f64]) -> Vec<f64> {
     let mut idx: Vec<usize> = (0..v.len()).collect();
     idx.sort_by(|&a, &b| v[a].total_cmp(&v[b]));
     let mut out = vec![0.0; v.len()];
-    let mut i = 0;
+    let (mut i, mut below) = (0, 0.0);
     while i < idx.len() {
         let mut j = i;
         while j + 1 < idx.len() && v[idx[j + 1]] == v[idx[i]] {
             j += 1;
         }
-        let avg = (i + j) as f64 / 2.0 + 1.0;
+        let tie: f64 = idx[i..=j].iter().map(|&m| w[m]).sum();
         for &m in &idx[i..=j] {
-            out[m] = avg;
+            out[m] = below + (tie + 1.0) / 2.0;
         }
+        below += tie;
         i = j + 1;
     }
     out

@@ -10,7 +10,7 @@
 //! reads the option but its stratification was never finished).
 
 use crate::kmsurvival::is_failure;
-use crate::model::{design_with, ModelError, TermSpec};
+use crate::model::{design_with, row_weights, ModelError, TermSpec};
 use crate::values::{key, Key};
 use epi_data::ColumnData;
 use epi_stats::survival::CoxFit;
@@ -34,9 +34,26 @@ pub fn coxph(
     strata: &[String],
     confidence: f64,
 ) -> Result<CoxResult, ModelError> {
+    coxph_weighted(data, time, terms, status, failure, strata, None, confidence)
+}
+
+/// COXPH ... WEIGHTVAR=: frequency (case) weights.
+#[allow(clippy::too_many_arguments)]
+pub fn coxph_weighted(
+    data: &epi_data::Dataset,
+    time: &str,
+    terms: &[TermSpec],
+    status: &str,
+    failure: &str,
+    strata: &[String],
+    weight: Option<&str>,
+    confidence: f64,
+) -> Result<CoxResult, ModelError> {
     let mut extra: Vec<&str> = vec![status];
     extra.extend(strata.iter().map(String::as_str));
+    extra.extend(weight);
     let d = design_with(data, time, terms, &extra)?;
+    let w = row_weights(data, &d, weight)?;
     let tc = d.outcome;
     let ColumnData::Number(tv) = &tc.data else {
         return Err(ModelError::OutcomeNotNumeric(tc.name.clone()));
@@ -62,7 +79,7 @@ pub fn coxph(
             })
             .collect()
     });
-    let fit = epi_stats::survival::cox(&t, &ev, &d.x, &d.names, idx.as_deref(), confidence).map_err(ModelError::Fit)?;
+    let fit = epi_stats::survival::cox_weighted(&t, &ev, &d.x, w.as_deref(), &d.names, idx.as_deref(), confidence).map_err(ModelError::Fit)?;
     Ok(CoxResult {
         time: tc.name.clone(),
         status: sc.name.clone(),

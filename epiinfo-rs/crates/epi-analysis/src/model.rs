@@ -57,6 +57,8 @@ pub enum ModelError {
     Fit(FitError),
     /// Linear fit failed.
     Linear(LinearError),
+    /// WEIGHTVAR problem.
+    Weight(String),
 }
 
 impl std::fmt::Display for ModelError {
@@ -72,6 +74,7 @@ impl std::fmt::Display for ModelError {
             ModelError::NoTerms => write!(f, "name at least one term after the ="),
             ModelError::Fit(e) => write!(f, "{e}"),
             ModelError::Linear(e) => write!(f, "{e}"),
+            ModelError::Weight(e) => write!(f, "{e}"),
         }
     }
 }
@@ -95,8 +98,12 @@ pub(crate) struct Design<'a> {
     pub missing: u64,
 }
 
-pub(crate) fn design<'a>(data: &'a Dataset, outcome: &str, terms: &[TermSpec]) -> Result<Design<'a>, ModelError> {
-    design_with(data, outcome, terms, &[])
+/// Frequency weights for the design's rows (WEIGHTVAR); a record missing its
+/// weight was already left out (the weight is one of the design's extras).
+pub(crate) fn row_weights(data: &Dataset, d: &Design, weight: Option<&str>) -> Result<Option<Vec<f64>>, ModelError> {
+    let Some(w) = weight else { return Ok(None) };
+    let all = crate::weights::weights(data, w).map_err(|e| ModelError::Weight(e.to_string()))?;
+    Ok(Some(d.rows.iter().map(|&i| all[i].unwrap_or(0.0)).collect()))
 }
 
 /// As [`design`]; records missing any of `extra` (MATCHVAR) are left out too.
