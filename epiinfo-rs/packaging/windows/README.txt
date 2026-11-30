@@ -26,5 +26,5 @@ import…" to bring one in for data entry.
 If Windows says "Windows protected your PC", click "More info", then "Run
 anyway": the programs are not signed by a company certificate.
 
-Source: https://github.com/heinhtetlinnnyan/epi-info-community-edition-rust-rebuild (branch rust-rebuild)
+Source: https://github.com/jiraiya-hh/epi-info-community-edition-rust-rebuild (branch rust-rebuild)
 Licence: Apache-2.0
