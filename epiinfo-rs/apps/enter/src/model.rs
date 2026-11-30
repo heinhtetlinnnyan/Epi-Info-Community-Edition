@@ -425,6 +425,26 @@ impl Entry {
 
     /// Fill a new record's defaults (they do not count as typing).
     fn apply_defaults(&mut self) {
+        // "Repeat last value": the last record's value (same village, interviewer…)
+        if self.form.fields.iter().any(|f| f.def.repeat_last) {
+            if let Some(last) = self.records.iter().rev().find(|r| !r.deleted) {
+                if let Ok(vals) = self.project.load(&self.form, &last.global_id) {
+                    for (i, f) in self.form.fields.iter().enumerate() {
+                        if f.def.repeat_last && f.def.kind != FieldType::Image && self.buf[i].is_empty() {
+                            if let Some((_, v)) = vals.iter().find(|(n, _)| *n == f.def.name) {
+                                self.buf[i] = to_text(&f.def, v);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // automatic IDs: made for each new record
+        for (i, f) in self.form.fields.iter().enumerate() {
+            if f.def.kind == FieldType::AutoId && self.buf[i].is_empty() {
+                self.buf[i] = epi_data::project::new_guid();
+            }
+        }
         let d = record_dataset(&self.form, &self.buf);
         for (i, k, e, _) in &self.rules {
             if *k == RuleKind::Default && self.buf[*i].is_empty() {
@@ -810,6 +830,39 @@ mod tests {
         assert!(e.save().unwrap());
         assert!(e.photos.is_empty());
         assert!(!e.project.load(&e.form, &gid).unwrap().iter().any(|(_, v)| matches!(v, FieldValue::Image(_))));
+    }
+
+    #[test]
+    fn repeat_last_value_and_automatic_ids() {
+        let mut e = demo("repeat.db");
+        let page = e.form.pages[0].page_id;
+        let mut village = e.form.fields.iter().find(|f| f.def.name == "Village").unwrap().clone();
+        village.def.repeat_last = true;
+        e.project.update_field(&e.form.clone(), village.field_id, &village.def).unwrap();
+        e.project.add_field("Outbreak", page, &FieldDef::new("CaseUID", "Case ID (automatic)", FieldType::AutoId)).unwrap();
+        e.project.add_field("Outbreak", page, &FieldDef::new("Seen", "Time seen", FieldType::Time)).unwrap();
+        e.project.add_field("Outbreak", page, &FieldDef::new("Phone", "Phone", FieldType::Phone)).unwrap();
+        e.reload().unwrap();
+        e.go(Position::New).unwrap();
+        let id1 = get(&e, "CaseUID");
+        assert_eq!(id1.len(), 36);
+        assert!(!e.changed()); // starting values are not typing
+        set(&mut e, "CaseID", "R1");
+        set(&mut e, "Village", "Demoso");
+        set(&mut e, "Seen", "9:05 pm");
+        set(&mut e, "Phone", "+95 9 123 456");
+        assert!(e.next().unwrap());
+        // the next record: same village, a new ID
+        assert_eq!(get(&e, "Village"), "Demoso");
+        assert_ne!(get(&e, "CaseUID"), id1);
+        assert_eq!(get(&e, "Name"), "");
+        e.go(Position::Record(e.records.len() - 1)).unwrap();
+        assert_eq!((get(&e, "Seen"), get(&e, "Phone"), get(&e, "CaseUID")), ("21:05".into(), "+95 9 123 456".into(), id1));
+        e.go(Position::New).unwrap();
+        set(&mut e, "CaseID", "R2");
+        set(&mut e, "Phone", "call me");
+        assert!(!e.save().unwrap());
+        assert!(e.errors.iter().any(|(_, m)| m.contains("phone")));
     }
 
     #[test]

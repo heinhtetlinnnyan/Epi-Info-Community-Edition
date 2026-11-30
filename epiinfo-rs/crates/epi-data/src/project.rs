@@ -41,6 +41,12 @@ pub enum FieldType {
     Image = 14,
     /// A button opening another form's records linked to this one (FKEY).
     Related = 20,
+    /// A time of day, stored as "HH:MM".
+    Time = 8,
+    /// A phone number: digits, spaces, + - ( ).
+    Phone = 6,
+    /// An identifier made for each new record (Epi Info's GUID field).
+    AutoId = 25,
 }
 
 impl FieldType {
@@ -61,6 +67,9 @@ impl FieldType {
             19 => CommentLegal,
             14 => Image,
             20 => Related,
+            8 => Time,
+            6 => Phone,
+            25 => AutoId,
             _ => return None,
         })
     }
@@ -96,10 +105,13 @@ impl FieldType {
             CommentLegal => "Comment legal (code- meaning)",
             Image => "Photo / image",
             Related => "Related form (button)",
+            Time => "Time (HH:MM)",
+            Phone => "Phone number",
+            AutoId => "Automatic ID (made for each record)",
         }
     }
 
-    pub const ALL: [FieldType; 14] = [
+    pub const ALL: [FieldType; 17] = [
         FieldType::Text,
         FieldType::Label,
         FieldType::Uppercase,
@@ -107,11 +119,14 @@ impl FieldType {
         FieldType::Number,
         FieldType::Date,
         FieldType::DateTime,
+        FieldType::Time,
         FieldType::Checkbox,
         FieldType::YesNo,
         FieldType::Option,
         FieldType::LegalValues,
         FieldType::CommentLegal,
+        FieldType::Phone,
+        FieldType::AutoId,
         FieldType::Image,
         FieldType::Related,
     ];
@@ -131,6 +146,9 @@ pub struct FieldDef {
     pub max_length: Option<u32>,
     /// Option / legal values / comment legal choices, in order.
     pub choices: Vec<String>,
+    /// A new record starts with the last record's value (Epi Info's
+    /// "Repeat last value"): the same village, interviewer, date…
+    pub repeat_last: bool,
     /// Position on the page, as fractions of its width and height (0..1).
     pub top: f64,
     pub left: f64,
@@ -152,12 +170,31 @@ impl FieldDef {
             upper: None,
             max_length: None,
             choices: Vec::new(),
+            repeat_last: false,
             top: 0.0,
             left: 0.0,
             width: 0.3,
             height: 0.04,
             related: None,
         }
+    }
+}
+
+#[cfg(test)]
+mod time_tests {
+    #[test]
+    fn times() {
+        use super::parse_time as t;
+        assert_eq!(t("9:5").as_deref(), Some("09:05"));
+        assert_eq!(t("0905").as_deref(), Some("09:05"));
+        assert_eq!(t("21.30").as_deref(), Some("21:30"));
+        assert_eq!(t("9:05 pm").as_deref(), Some("21:05"));
+        assert_eq!(t("12:10am").as_deref(), Some("00:10"));
+        assert_eq!(t("12 pm").as_deref(), Some("12:00"));
+        assert_eq!(t("14").as_deref(), Some("14:00"));
+        assert_eq!(t("25:00"), None);
+        assert_eq!(t("13 pm"), None);
+        assert_eq!(t("noon"), None);
     }
 }
 
@@ -399,6 +436,7 @@ pub fn validate(def: &FieldDef, v: &FieldValue) -> Result<(), String> {
             }
         }
         (FieldType::DateTime, FieldValue::DateTime(_)) | (FieldType::Checkbox | FieldType::YesNo, FieldValue::Bool(_)) => {}
+        (FieldType::Time | FieldType::Phone | FieldType::AutoId, FieldValue::Text(_)) => {}
         (FieldType::Image, FieldValue::Image(b)) => {
             if b.len() > MAX_IMAGE {
                 return Err(format!("{}: the picture is {} MB; at most {} MB", def.name, b.len() / 1_000_000, MAX_IMAGE / 1_000_000));
@@ -411,6 +449,24 @@ pub fn validate(def: &FieldDef, v: &FieldValue) -> Result<(), String> {
 
 /// Turn typed text into a field's value (for entry boxes): numbers, dates
 /// in YYYY-MM-DD (or the other forms Date::parse knows), Yes/No.
+/// "9:5", "0905", "09.05", "9:05 pm" → "09:05" / "21:05".
+pub fn parse_time(t: &str) -> Option<String> {
+    let l = t.trim().to_ascii_lowercase();
+    let (body, pm, am) = if let Some(b) = l.strip_suffix("pm") { (b.trim(), true, false) } else if let Some(b) = l.strip_suffix("am") { (b.trim(), false, true) } else { (l.as_str(), false, false) };
+    let (h, m) = match body.split_once([':', '.']) {
+        Some((h, m)) => (h.trim().parse::<u32>().ok()?, m.trim().parse::<u32>().ok()?),
+        None if body.len() == 4 && body.chars().all(|c| c.is_ascii_digit()) => (body[..2].parse().ok()?, body[2..].parse().ok()?),
+        None => (body.parse().ok()?, 0),
+    };
+    let h = match (pm, am, h) {
+        (true, _, 1..=11) => h + 12,
+        (_, true, 12) => 0,
+        (true | false, _, h) if (pm || am) && !(1..=12).contains(&h) => return None,
+        _ => h,
+    };
+    (h < 24 && m < 60).then(|| format!("{h:02}:{m:02}"))
+}
+
 pub fn parse_entry(kind: FieldType, text: &str) -> Result<FieldValue, String> {
     let t = text.trim();
     if t.is_empty() {
@@ -420,6 +476,15 @@ pub fn parse_entry(kind: FieldType, text: &str) -> Result<FieldValue, String> {
         FieldType::Number => t.parse::<f64>().map(FieldValue::Number).map_err(|_| format!("\"{t}\" is not a number")),
         FieldType::Date => Date::parse(t).map(FieldValue::Date).ok_or_else(|| format!("\"{t}\" is not a date (e.g. 2026-11-30)")),
         FieldType::DateTime => DateTime::parse(t).map(FieldValue::DateTime).ok_or_else(|| format!("\"{t}\" is not a date and time (e.g. 2026-11-30 14:30)")),
+        FieldType::Time => parse_time(t).map(FieldValue::Text).ok_or_else(|| format!("\"{t}\" is not a time (e.g. 14:30)")),
+        FieldType::Phone => {
+            let digits = t.chars().filter(|c| c.is_ascii_digit()).count();
+            if t.chars().all(|c| c.is_ascii_digit() || " +-()".contains(c)) && (3..=20).contains(&digits) {
+                Ok(FieldValue::Text(t.split_whitespace().collect::<Vec<_>>().join(" ")))
+            } else {
+                Err(format!("\"{t}\" is not a phone number (digits, spaces, + - ( ) only)"))
+            }
+        }
         FieldType::Checkbox | FieldType::YesNo => match t.to_ascii_lowercase().as_str() {
             "yes" | "y" | "1" | "true" | "(+)" => Ok(FieldValue::Bool(true)),
             "no" | "n" | "0" | "false" | "(-)" => Ok(FieldValue::Bool(false)),
@@ -629,9 +694,9 @@ impl Project {
                 ControlTopPositionPercentage, ControlLeftPositionPercentage, ControlHeightPercentage, ControlWidthPercentage,
                 TabIndex, PromptFontFamily, PromptFontStyle, PromptFontSize, PromptTopPositionPercentage, PromptLeftPositionPercentage,
                 IsRequired, IsReadOnly, MaxLength, Lower, Upper, SourceTableName, CodeColumnName, TextColumnName,
-                DataTableName, FieldTypeId, List, ViewId, PageId)
+                DataTableName, FieldTypeId, List, ViewId, PageId, ShouldRepeatLast)
              VALUES (?1, ?2, ?3, 'Lato', 'Regular', 10, ?4, ?5, ?6, ?7, ?8, 'Lato', 'Regular', 10, ?4, ?9,
-                ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?16, ?17, ?18, ?19, ?20, ?21)",
+                ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
             &vals![
                 format!("{{{}}}", new_guid().to_uppercase()),
                 &def.name,
@@ -653,7 +718,8 @@ impl Project {
                 def.kind as i64,
                 list,
                 f.view_id,
-                page_id
+                page_id,
+                def.repeat_last
             ],
             "FieldId",
         )?;
@@ -683,7 +749,7 @@ impl Project {
                     f.Lower, f.Upper, f.MaxLength, f.List, f.SourceTableName, f.TextColumnName,
                     COALESCE(f.ControlTopPositionPercentage, 0), COALESCE(f.ControlLeftPositionPercentage, 0),
                     COALESCE(f.ControlWidthPercentage, 0.3), COALESCE(f.ControlHeightPercentage, 0.04),
-                    (SELECT v.Name FROM metaViews v WHERE v.ViewId = f.RelatedViewId)
+                    (SELECT v.Name FROM metaViews v WHERE v.ViewId = f.RelatedViewId), COALESCE(f.ShouldRepeatLast, 0)
              FROM metaFields f JOIN metaPages p ON p.PageId = f.PageId
              WHERE f.ViewId = ?1 ORDER BY p.Position, f.TabIndex, f.FieldId",
             &vals![view_id],
@@ -715,6 +781,7 @@ impl Project {
                     upper: opt(&r[9]),
                     max_length: r[10].int().map(|x| x as u32),
                     choices,
+                    repeat_last: r[19].int().unwrap_or(0) != 0,
                     top: r[14].real().unwrap_or(0.0),
                     left: r[15].real().unwrap_or(0.0),
                     width: r[16].real().unwrap_or(0.3),
@@ -903,8 +970,8 @@ impl Project {
         }
         self.db.exec(
             "UPDATE metaFields SET Name = ?1, PromptText = ?2, FieldTypeId = ?3, IsRequired = ?4, IsReadOnly = ?5, MaxLength = ?6,
-                Lower = ?7, Upper = ?8, List = ?9, SourceTableName = ?10, CodeColumnName = ?11, TextColumnName = ?11 WHERE FieldId = ?12",
-            &vals![&def.name, &def.prompt, def.kind as i64, def.required, def.read_only, def.max_length, &def.lower, &def.upper, list, source, column, field_id],
+                Lower = ?7, Upper = ?8, List = ?9, SourceTableName = ?10, CodeColumnName = ?11, TextColumnName = ?11, ShouldRepeatLast = ?13 WHERE FieldId = ?12",
+            &vals![&def.name, &def.prompt, def.kind as i64, def.required, def.read_only, def.max_length, &def.lower, &def.upper, list, source, column, field_id, def.repeat_last],
         )?;
         tx.commit()?;
         if renamed {

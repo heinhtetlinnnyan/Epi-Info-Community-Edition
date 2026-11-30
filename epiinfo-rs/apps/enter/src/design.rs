@@ -18,6 +18,7 @@ pub struct Draft {
     pub kind: FieldType,
     pub required: bool,
     pub read_only: bool,
+    pub repeat_last: bool,
     pub lower: String,
     pub upper: String,
     pub max_length: String,
@@ -100,6 +101,7 @@ impl Draft {
             kind: FieldType::Text,
             required: false,
             read_only: false,
+            repeat_last: false,
             lower: String::new(),
             upper: String::new(),
             max_length: String::new(),
@@ -172,6 +174,7 @@ impl Draft {
             kind: d.kind,
             required: d.required,
             read_only: d.read_only,
+            repeat_last: d.repeat_last,
             lower: d.lower.clone().unwrap_or_default(),
             upper: d.upper.clone().unwrap_or_default(),
             max_length: d.max_length.map(|m| m.to_string()).unwrap_or_default(),
@@ -192,7 +195,8 @@ impl Draft {
         epi_data::project::check_name(name)?;
         let mut d = FieldDef::new(name, if self.prompt.trim().is_empty() { name } else { self.prompt.trim() }, self.kind);
         d.required = self.required && self.kind.has_data();
-        d.read_only = self.read_only;
+        d.read_only = self.read_only || self.kind == FieldType::AutoId;
+        d.repeat_last = self.repeat_last && self.kind.has_data() && !matches!(self.kind, FieldType::Image | FieldType::AutoId);
         let opt = |s: &str| (!s.trim().is_empty()).then(|| s.trim().to_string());
         match self.kind {
             FieldType::Number => {
@@ -447,6 +451,9 @@ fn short(k: FieldType) -> &'static str {
         FieldType::CommentLegal => "coded list",
         FieldType::Image => "photo",
         FieldType::Related => "→ form",
+        FieldType::Time => "time",
+        FieldType::Phone => "phone",
+        FieldType::AutoId => "auto ID",
     }
 }
 
@@ -494,6 +501,9 @@ pub fn editor(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer) {
             ui.horizontal(|ui| {
                 ui.checkbox(&mut d.draft.required, "Required");
                 ui.checkbox(&mut d.draft.read_only, "Read only");
+                if !matches!(d.draft.kind, FieldType::Image | FieldType::AutoId) {
+                    ui.checkbox(&mut d.draft.repeat_last, "Repeat last value").on_hover_text("A new record starts with the last record's answer (same village, interviewer, date…)");
+                }
             });
             ui.end_row();
         }

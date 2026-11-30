@@ -906,6 +906,22 @@ fn field_widget(ui: &mut egui::Ui, key: (&str, usize), d: &epi_data::project::Fi
                 }
             });
         }
+        FieldType::Time => {
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(text).id(id).desired_width(90.0).hint_text("HH:MM"));
+                if ui.small_button("Now").clicked() {
+                    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |x| x.as_secs() as i64);
+                    let t = epi_data::DateTime { seconds: secs }.to_string();
+                    *text = t.split(' ').nth(1).map(|x| x.chars().take(5).collect()).unwrap_or_default();
+                }
+            });
+        }
+        FieldType::Phone => {
+            ui.add(egui::TextEdit::singleline(text).id(id).desired_width(200.0).hint_text("e.g. +95 9 123 456 789"));
+        }
+        FieldType::AutoId => {
+            ui.label(egui::RichText::new(if text.is_empty() { "made when the record starts" } else { text.as_str() }).monospace().weak());
+        }
         FieldType::Label | FieldType::Related | FieldType::Image => {}
     }
 }
