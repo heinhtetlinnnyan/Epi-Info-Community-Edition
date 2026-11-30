@@ -38,9 +38,16 @@ Principles we kept to throughout:
    source sits beside this folder in the same repository. Every Rust module
    names the file it replaces, and the tests compare the Rust results with
    CDC's own code.
-2. **Every number is checked.** Against CDC's code where it is right, against
-   R where CDC's code is wrong, and against CDC's sample projects. Where we
-   differ from Epi Info on purpose, the README lists it with the evidence.
+2. **Every number is cross-checked: CDC's code, R, and Python as needed.**
+   CDC's own C#/VB.NET is compiled and run on the same inputs as the Rust
+   (`oracle/StatCheck`, `oracle/StatCalcOracle`); R gives an independent
+   answer (`oracle/r_*.R`: `fisher.test`, `glm`, `survival`, `survey`…);
+   Python makes the test inputs (`oracle/make_*_inputs.py`) and, where
+   needed, settles a disagreement by brute force (e.g. enumerating every
+   possible table). Then CDC's sample projects check it on real Epi Info
+   data. When CDC and R disagree, we find out who is right and keep the
+   correct answer; the README lists every deliberate difference from Epi
+   Info with its evidence.
 3. **Epi Info's file formats stay.** A project made here has Epi Info 7's
    layout (`metaViews`, `metaFields`, `metaPages`, page tables, code tables,
    `metaGridColumns`…), so old projects open and new ones stay readable.
@@ -236,15 +243,60 @@ messages to users are plain English without jargon.
   right-click → Open the first time).
 - **Linux**: the programs, menu entries and `install.sh` (per user, no root).
 
-## What is not done yet
+## What is not done yet: open work for others
 
-- Epi Info's Command button field (it runs the full check-code language;
-  the simple rules here cover show/hide, calculate, check and defaults).
-- The full check-code language in Enter (GOTO, DIALOG…), Excel output from
-  WRITE, NOINTERCEPT in LOGISTIC/REGRESS.
-- Encrypted connections to PostgreSQL across the internet (fine on an office
-  network today), importing an `.mdb` straight into PostgreSQL.
-- Signed Windows and macOS builds.
+The original is about 613,000 lines of C# and VB.NET (plus 32,000 of XAML)
+in 45 projects; this rebuild is about 28,500 lines of Rust including its
+tests. Part of that gap is the leaner design, but part is Epi Info that has
+not been rebuilt yet. Each item below is a good piece of work to take on;
+the original code for it is in this repository (folder in brackets), so
+the method in "How to add or port something" applies directly.
+
+**Parts of Epi Info not rebuilt yet**
+
+- **Web survey publishing** — publishing a form to Epi Info Web Survey /
+  Web Enter and bringing the responses back (`Epi.Windows.WebSurveyExporter`,
+  `Epi.Data.EpiWeb`, the Web dialogs in `Epi.Windows.MakeView`).
+- **Android** — copying forms to the Epi Info Companion app and importing its
+  data (`CopyToAndroid` in `Epi.Windows.MakeView`, `SyncFile2CSV` for sync files).
+- **Data packages** — encrypted packages for sending field data and merging
+  them centrally (`Epi.Windows.DataPackager`, `Epi.Windows.DataUnpackager`,
+  `Epi.ImportExport`).
+- **AnthStat** — child growth and nutrition (z-scores and centiles against
+  the WHO/CDC references) (`AnthStat`, `NutriDataCalc.cs`).
+- **Other databases** — SQL Server, MySQL, MongoDB, REDCap, Office files
+  (`Epi.Data.SqlServer`, `Epi.Data.MySQL`, `Epi.Data.MongoDB`, `Epi.Data.REDCap`,
+  `Epi.Data.Office`); SQLite and PostgreSQL are done.
+- **Languages** — Epi Info ships Spanish and French (`es-ES`, `fr-FR`,
+  `Epi.Windows.Globalization`); the windows here are in English only so far.
+  Translations (Burmese among them; the fonts already draw it) are welcome.
+- **Plugins** — Epi Info's plugin points for added commands and menus
+  (`EpiInfoPlugin`, `EpiMenuCommandPlugin`).
+- **The rest of the Dashboard** — gadgets not done here: aberration
+  detection, combined frequency, Pareto, logistic and Kaplan–Meier gadgets,
+  word cloud and others (`EpiDashboard/Gadgets`).
+- **Richer maps** — several layers, dot density, map servers
+  (`Epi.Windows.Mapping`); shaded areas, points and a street background are done.
+- **Check code in full** — the whole Enter check-code language (GOTO,
+  DIALOG, ASSIGN across forms…) and the **Command button** field that runs
+  it (`Epi.Core.EnterInterpreter`, `Epi.Enter.CheckCodeEngine`); the simple
+  rules here cover show only if, calculate, check and starts as.
+
+**Smaller things**
+
+- Excel output from WRITE; NOINTERCEPT in LOGISTIC and REGRESS.
+- Encrypted (TLS) connections to PostgreSQL across the internet (an office
+  network is fine today); importing an `.mdb` straight into PostgreSQL.
+- Signed Windows and macOS builds (so Windows and macOS do not warn).
+- A speed comparison with Epi Info 7 on the same Windows computer and the
+  same large dataset (expected faster — compiled, in-memory — but not yet
+  measured).
+
+**Left out on purpose**
+
+- Installers, the updater and MSIX packaging (`Setup`, `Updater`, `MSIX`):
+  the portable folder replaces them.
+- Silverlight (`SilverlightControls`): the technology no longer exists.
 
 ## Licence
 
