@@ -17,6 +17,7 @@ use std::sync::Arc;
 mod design;
 mod dictionary;
 mod model;
+mod printform;
 mod templates;
 use design::{Action, Ask, Designer};
 use model::{Entry, Position};
@@ -787,30 +788,7 @@ fn fields_grid(
 ) -> Option<usize> {
     let mut clicked = None;
     let gps = model::gps_pairs(form);
-    let vis: Vec<usize> = (0..form.fields.len()).filter(|&i| Some(form.fields[i].page_id) == page_id && shown.get(i).copied().unwrap_or(true)).collect();
-    // which group box each field is in (Epi Info's Group lists its fields)
-    let mut group_of: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
-    for &g in vis.iter().filter(|&&g| form.fields[g].def.kind == FieldType::Group) {
-        for name in &form.fields[g].def.choices {
-            if let Some(j) = vis.iter().copied().find(|&j| form.fields[j].def.name.eq_ignore_ascii_case(name)) {
-                group_of.insert(j, g);
-            }
-        }
-    }
-    // blocks of rows: plain, or in a group box; a row is one field or
-    // several side by side
-    let mut blocks: Vec<(Option<usize>, Vec<Vec<usize>>)> = Vec::new();
-    for &i in vis.iter().filter(|&&i| form.fields[i].def.kind != FieldType::Group) {
-        let g = group_of.get(&i).copied();
-        if blocks.last().is_none_or(|b| b.0 != g) {
-            blocks.push((g, Vec::new()));
-        }
-        let rows = &mut blocks.last_mut().expect("pushed").1;
-        match rows.last_mut() {
-            Some(row) if epi_data::project::beside_previous(form, i) => row.push(i),
-            _ => rows.push(vec![i]),
-        }
-    }
+    let blocks = model::page_blocks(form, page_id, |i| shown.get(i).copied().unwrap_or(true));
     for (k, (g, rows)) in blocks.iter().enumerate() {
         let grid = |ui: &mut egui::Ui, buf: &mut [String], clicked: &mut Option<usize>| {
             let cols = rows.iter().map(Vec::len).max().unwrap_or(1) * 2;

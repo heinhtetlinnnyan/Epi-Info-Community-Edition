@@ -870,6 +870,18 @@ pub fn editor(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer) {
                 Err(err) => format!("Could not save the dictionary: {err}"),
             };
         }
+        if ui.small_button("Print blank form").on_hover_text("The form on paper: answer lines, ☐ boxes for choices, skip rules written out; opens in the browser to print").clicked() {
+            let rules = e.project.rules(&form).unwrap_or_default();
+            let project = e.project.path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+            let out = epi_data::resolve(&std::env::current_dir().unwrap_or_default(), &format!("~/Documents/EpiInfo/{}-{}-form.html", project, form.name));
+            if let Some(dir) = out.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            d.message = match std::fs::write(&out, crate::printform::html(&project, &form, &rules)) {
+                Ok(()) => format!("{} (print it from the browser)", epi_ui::files::open_with_desktop(&out)),
+                Err(err) => format!("Could not save the form: {err}"),
+            };
+        }
         if ui.small_button("Delete this form…").clicked() {
             d.ask = Some(Ask::DeleteForm(form.name.clone()));
         }

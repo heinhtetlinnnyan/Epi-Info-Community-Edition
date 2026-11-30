@@ -137,6 +137,36 @@ pub struct Entry {
     pub photos: std::collections::HashMap<usize, Vec<u8>>,
 }
 
+/// How a page is laid out: blocks of rows, each block plain or inside a
+/// Group box (the group field's index); a row is one field or several side
+/// by side. Only fields `visible` says are shown; group fields themselves
+/// are titles, not rows.
+pub fn page_blocks(form: &Form, page_id: Option<i64>, visible: impl Fn(usize) -> bool) -> Vec<(Option<usize>, Vec<Vec<usize>>)> {
+    let vis: Vec<usize> = (0..form.fields.len()).filter(|&i| Some(form.fields[i].page_id) == page_id && visible(i)).collect();
+    // which group box each field is in (Epi Info's Group lists its fields)
+    let mut group_of: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+    for &g in vis.iter().filter(|&&g| form.fields[g].def.kind == FieldType::Group) {
+        for name in &form.fields[g].def.choices {
+            if let Some(j) = vis.iter().copied().find(|&j| form.fields[j].def.name.eq_ignore_ascii_case(name)) {
+                group_of.insert(j, g);
+            }
+        }
+    }
+    let mut blocks: Vec<(Option<usize>, Vec<Vec<usize>>)> = Vec::new();
+    for &i in vis.iter().filter(|&&i| form.fields[i].def.kind != FieldType::Group) {
+        let g = group_of.get(&i).copied();
+        if blocks.last().is_none_or(|b| b.0 != g) {
+            blocks.push((g, Vec::new()));
+        }
+        let rows = &mut blocks.last_mut().expect("pushed").1;
+        match rows.last_mut() {
+            Some(row) if epi_data::project::beside_previous(form, i) => row.push(i),
+            _ => rows.push(vec![i]),
+        }
+    }
+    blocks
+}
+
 /// GPS locations: pairs of number fields (latitude, longitude) such as
 /// Latitude/Longitude or HomeLat/HomeLong, by field index.
 pub fn gps_pairs(form: &Form) -> Vec<(usize, usize)> {
