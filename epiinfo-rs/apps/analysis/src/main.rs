@@ -41,6 +41,23 @@ const COMMANDS: &[(&str, &[(&str, &str)])] = &[
             ("SUMMARIZE", "SUMMARIZE N::COUNT(), MeanAge::AVG(AGE) TO Summary STRATAVAR=GROUP\nREAD Summary"),
             ("MERGE", "MERGE {other.csv} ID::ID"),
             ("RELATE", "RELATE {lab.csv} ID::CASEID"),
+            ("DISPLAY", "DISPLAY DBVARIABLES"),
+            ("HIDE", "HIDE VARIABLE"),
+            ("UNHIDE", "UNHIDE *"),
+            ("UNDEFINE", "UNDEFINE NEWVAR"),
+            ("DELETE", "DELETE AGE < 0"),
+            ("UNDELETE", "UNDELETE *"),
+            ("CANCEL SORT", "CANCEL SORT"),
+        ],
+    ),
+    (
+        "Output",
+        &[
+            ("ROUTEOUT", "ROUTEOUT {~/Documents/EpiInfo/report.html} REPLACE"),
+            ("CLOSEOUT", "CLOSEOUT"),
+            ("HEADER", "HEADER 1 \"Report title\""),
+            ("RUNPGM", "RUNPGM {other.pgm}"),
+            ("QUIT", "QUIT"),
         ],
     ),
     (

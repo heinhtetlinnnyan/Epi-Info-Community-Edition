@@ -54,6 +54,20 @@ pub struct Session {
     pub graphs: Vec<epi_graph::Chart>,
     /// Tables made in this session (SUMMARIZE ... TO name), for READ name.
     pub tables: Vec<(String, Dataset)>,
+    /// Records marked by DELETE (left out like unselected ones).
+    deleted: Option<Vec<bool>>,
+    /// Variables left out of `*` lists (HIDE).
+    hidden: Vec<String>,
+    /// The fields the data came with (UNDEFINE removes only others).
+    read_names: Vec<String>,
+    /// The file last READ (DISPLAY TABLES).
+    source_file: Option<PathBuf>,
+    /// ROUTEOUT: output is also written to this file.
+    route: Option<PathBuf>,
+    /// QUIT was run.
+    quit: bool,
+    /// RUNPGM nesting (guards against a program running itself).
+    depth: usize,
 }
 
 impl Session {
@@ -64,6 +78,9 @@ impl Session {
     /// Run statements; stops at the first error.
     pub fn run(&mut self, program: &[Located]) -> Result<(), RunError> {
         for s in program {
+            if self.quit {
+                break;
+            }
             let all = self.selection();
             self.exec(s, &all)?;
         }
@@ -80,7 +97,27 @@ impl Session {
 
     /// The current selection as a mask.
     fn selection(&self) -> Vec<bool> {
-        self.selected.clone().unwrap_or_else(|| vec![true; self.rows()])
+        let mut sel = self.selected.clone().unwrap_or_else(|| vec![true; self.rows()]);
+        if let Some(del) = &self.deleted {
+            for (s, d) in sel.iter_mut().zip(del) {
+                *s &= !d;
+            }
+        }
+        sel
+    }
+
+    /// Names for `*` (all variables except hidden ones).
+    fn star_names(&self, d: &Dataset) -> Vec<String> {
+        d.names().iter().filter(|n| !self.hidden.iter().any(|h| h.eq_ignore_ascii_case(n))).map(|n| n.to_string()).collect()
+    }
+
+    /// A new dataset is in use: reset what referred to the old records.
+    fn new_data(&mut self, d: Dataset) {
+        self.read_names = d.names().iter().map(|s| s.to_string()).collect();
+        self.data = Some(d);
+        self.selected = None;
+        self.order = None;
+        self.deleted = None;
     }
 
     /// Selected records in output order, as a dataset of their own.
@@ -118,6 +155,15 @@ impl Session {
 
     fn say(&mut self, text: impl AsRef<str>) {
         self.output.push_str(text.as_ref());
+        if let Some(p) = &self.route {
+            use std::io::Write;
+            let html = matches!(p.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref(), Some("html" | "htm"));
+            let t = text.as_ref();
+            let chunk = if html { format!("<pre>{}</pre>\n", t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")) } else { t.to_string() };
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
+                let _ = f.write_all(chunk.as_bytes());
+            }
+        }
     }
 
     fn exec(&mut self, s: &Located, mask: &[bool]) -> Result<(), RunError> {
@@ -128,9 +174,8 @@ impl Session {
                 let p = epi_data::resolve(&self.base_dir, path);
                 let d = epi_data::open(&p, what.as_deref()).map_err(|e| fail(e.to_string()))?;
                 self.say(format!("\n  READ {}{}: {} records, {} variables\n", path, what.as_ref().map(|w| format!(":{w}")).unwrap_or_default(), d.rows(), d.columns.len()));
-                self.data = Some(d);
-                self.selected = None;
-                self.order = None;
+                self.new_data(d);
+                self.source_file = Some(p);
                 self.defined.clear();
             }
             Stmt::Select(None) => {
@@ -233,7 +278,7 @@ impl Session {
                     self.say(n);
                 }
                 let names: Vec<String> = if vars.is_empty() || vars.iter().any(|v| v == "*") {
-                    cur.names().iter().map(|s| s.to_string()).collect()
+                    self.star_names(&cur)
                 } else {
                     vars.clone()
                 };
@@ -268,7 +313,7 @@ impl Session {
             Stmt::CsFreq { vars, design } => {
                 let cur = self.current(line)?;
                 let names: Vec<String> = if vars.is_empty() || vars.iter().any(|v| v == "*") {
-                    cur.names().iter().map(|s| s.to_string()).collect()
+                    self.star_names(&cur)
                 } else {
                     vars.clone()
                 };
@@ -295,9 +340,7 @@ impl Session {
                     .map(|(_, d)| d.clone())
                     .ok_or_else(|| fail(format!("there is no table called \"{name}\" in this session (make one with SUMMARIZE ... TO {name}, or READ a file in braces)")))?;
                 self.say(format!("\n  READ {name}: {} records, {} variables\n", d.rows(), d.columns.len()));
-                self.data = Some(d);
-                self.selected = None;
-                self.order = None;
+                self.new_data(d);
             }
             Stmt::Summarize { aggs, to, strata, weight } => {
                 let cur = weighted(self.current(line)?, weight).map_err(|m| fail(m))?;
@@ -316,9 +359,9 @@ impl Session {
                     note += &format!("  ({n} value(s) of {f} did not fit the field's kind and were left as they were)\n");
                 }
                 self.say(note);
-                self.data = Some(d);
-                self.selected = None;
-                self.order = None;
+                let keep = self.read_names.clone();
+                self.new_data(d);
+                self.read_names.extend(keep);
             }
             Stmt::Relate { source, keys, all } => {
                 let other = self.source(source).map_err(|m| fail(m))?;
@@ -334,15 +377,15 @@ impl Session {
                     r.rows,
                     d.columns.len()
                 ));
-                self.data = Some(d);
-                self.selected = None;
-                self.order = None;
+                let keep = self.read_names.clone();
+                self.new_data(d);
+                self.read_names.extend(keep);
             }
             Stmt::Write { mode, format, path, table, vars, except } => {
                 let cur = self.current(line)?;
                 // which columns: *, a list, * EXCEPT a list
                 let mut cols: Vec<String> = if vars.iter().any(|v| v == "*") {
-                    cur.names().iter().map(|s| s.to_string()).collect()
+                    self.star_names(&cur)
                 } else {
                     vars.clone()
                 };
@@ -514,13 +557,18 @@ impl Session {
             Stmt::List { vars } => {
                 let cur = self.current(line)?;
                 let cols: Vec<&Column> = if vars.is_empty() {
-                    cur.columns.iter().collect()
+                    let names = self.star_names(&cur);
+                    cur.columns.iter().filter(|c| names.contains(&c.name)).collect()
                 } else {
                     vars.iter()
                         .map(|v| cur.column(v).ok_or_else(|| fail(format!("there is no variable called \"{v}\""))))
                         .collect::<Result<_, _>>()?
                 };
                 self.say(table_text(&cur, &cols));
+            }
+            Stmt::Sort { keys } if keys.is_empty() => {
+                self.order = None;
+                self.say("\n  SORT cancelled: records in their original order\n");
             }
             Stmt::Sort { keys } => {
                 let d = self.data(line)?;
@@ -542,6 +590,177 @@ impl Session {
                 self.order = Some(order);
             }
             Stmt::Typeout(t) => self.say(format!("\n  {t}\n")),
+            Stmt::CancelSort => {
+                self.order = None;
+                self.say("\n  SORT cancelled: records in their original order\n");
+            }
+            Stmt::Quit => {
+                self.quit = true;
+                self.say("\n  QUIT: the rest of the program is not run\n");
+            }
+            Stmt::Header { level, text } => {
+                let rule = if *level <= 1 { '=' } else { '-' };
+                self.say(format!("\n  {text}\n  {}\n", rule.to_string().repeat(text.chars().count())));
+            }
+            Stmt::TypeoutFile(path) => {
+                let p = epi_data::resolve(&self.base_dir, path);
+                let t = std::fs::read_to_string(&p).map_err(|e| fail(format!("{}: {e}", p.display())))?;
+                self.say(format!("\n{t}\n"));
+            }
+            Stmt::RouteOut { path, append } => {
+                let p = epi_data::resolve(&self.base_dir, path);
+                if let Some(dir) = p.parent().filter(|d| !d.as_os_str().is_empty()) {
+                    std::fs::create_dir_all(dir).map_err(|e| fail(e.to_string()))?;
+                }
+                if !append {
+                    std::fs::write(&p, "").map_err(|e| fail(format!("{}: {e}", p.display())))?;
+                }
+                self.say(format!("\n  ROUTEOUT: output also goes to {}\n", p.display()));
+                self.route = Some(p);
+            }
+            Stmt::CloseOut => {
+                if let Some(p) = self.route.take() {
+                    self.say(format!("\n  CLOSEOUT: {} closed\n", p.display()));
+                }
+            }
+            Stmt::RunPgm(path) => {
+                if self.depth >= 10 {
+                    return Err(fail("RUNPGM goes more than 10 programs deep (does a program run itself?)".into()));
+                }
+                let p = epi_data::resolve(&self.base_dir, path);
+                let src = std::fs::read_to_string(&p).map_err(|e| fail(format!("{}: {e}", p.display())))?;
+                let prog = super::parse(&src).map_err(|e| fail(format!("{}: {e}", p.display())))?;
+                self.say(format!("\n  RUNPGM {}\n", p.display()));
+                self.depth += 1;
+                let r = self.run(&prog);
+                self.depth -= 1;
+                r.map_err(|e| fail(format!("{} line {}: {}", p.display(), e.line, e.message)))?;
+            }
+            Stmt::Delete { cond, permanent } => {
+                let d = self.data(line)?;
+                let n = d.rows();
+                let sel = self.selection();
+                let hit: Vec<bool> = match cond {
+                    None => sel.clone(),
+                    Some(e) => (0..n).map(|i| Ok(sel[i] && truthy(&eval(e, d, i)?))).collect::<Result<_, String>>().map_err(|m| fail(m))?,
+                };
+                let count = hit.iter().filter(|x| **x).count();
+                if *permanent {
+                    let keep: Vec<usize> = (0..n).filter(|&i| !hit[i]).collect();
+                    let kept = d.take_rows(&keep);
+                    let names = self.read_names.clone();
+                    self.new_data(kept);
+                    self.read_names = names;
+                    self.say(format!("\n  DELETE PERMANENT: {count} record(s) removed from this session's data ({} left); the file is unchanged until WRITE\n", n - count));
+                } else {
+                    let mut del = self.deleted.clone().unwrap_or_else(|| vec![false; n]);
+                    for (x, h) in del.iter_mut().zip(&hit) {
+                        *x |= h;
+                    }
+                    self.deleted = Some(del);
+                    self.say(format!("\n  DELETE: {count} record(s) marked deleted (left out from now on; UNDELETE brings them back)\n"));
+                }
+            }
+            Stmt::Undelete(cond) => {
+                let d = self.data(line)?;
+                let n = d.rows();
+                let mut del = self.deleted.clone().unwrap_or_else(|| vec![false; n]);
+                let mut count = 0;
+                for i in 0..n {
+                    if del[i] && cond.as_ref().map_or(Ok(true), |e| eval(e, d, i).map(|v| truthy(&v))).map_err(|m| fail(m))? {
+                        del[i] = false;
+                        count += 1;
+                    }
+                }
+                self.deleted = Some(del);
+                self.say(format!("\n  UNDELETE: {count} record(s) back\n"));
+            }
+            Stmt::Hide { vars, except, hide } => {
+                let d = self.data(line)?;
+                for v in vars {
+                    if d.column(v).is_none() {
+                        return Err(fail(format!("there is no variable called \"{v}\"")));
+                    }
+                }
+                let all: Vec<String> = d.names().iter().map(|s| s.to_string()).collect();
+                let targets: Vec<String> = if *except { all.into_iter().filter(|n| !vars.iter().any(|v| v.eq_ignore_ascii_case(n))).collect() } else { vars.clone() };
+                if *hide {
+                    for t in targets {
+                        if !self.hidden.iter().any(|h| h.eq_ignore_ascii_case(&t)) {
+                            self.hidden.push(t);
+                        }
+                    }
+                } else {
+                    self.hidden.retain(|h| !targets.iter().any(|t| t.eq_ignore_ascii_case(h)));
+                }
+                self.say(format!("\n  {} hidden from * lists\n", if self.hidden.is_empty() { "No variables".to_string() } else { self.hidden.join(", ") }));
+            }
+            Stmt::Undefine(names) => {
+                let d = self.data.as_mut().ok_or_else(|| fail("no data: use READ first".into()))?;
+                let made: Vec<String> = d.names().iter().filter(|n| !self.read_names.iter().any(|r| r.eq_ignore_ascii_case(n))).map(|s| s.to_string()).collect();
+                let targets: Vec<String> = if names.iter().any(|n| n == "*") { made.clone() } else { names.clone() };
+                for t in &targets {
+                    if self.read_names.iter().any(|r| r.eq_ignore_ascii_case(t)) {
+                        return Err(fail(format!("{t} is a field of the data, not a variable made here; use HIDE {t} to keep it out of lists")));
+                    }
+                    if d.column(t).is_none() && !self.defined.iter().any(|(n, _)| n.eq_ignore_ascii_case(t)) {
+                        return Err(fail(format!("there is no variable called \"{t}\"")));
+                    }
+                }
+                d.columns.retain(|c| !targets.iter().any(|t| t.eq_ignore_ascii_case(&c.name)));
+                self.defined.retain(|(n, _)| !targets.iter().any(|t| t.eq_ignore_ascii_case(n)));
+                self.say(format!("\n  UNDEFINE: {}\n", if targets.is_empty() { "nothing to remove".to_string() } else { targets.join(", ") }));
+            }
+            Stmt::Display { what, vars } => {
+                let out = match what.as_str() {
+                    "DBVARIABLES" => {
+                        let d = self.data(line)?;
+                        let names: Vec<String> = if vars.is_empty() { d.names().iter().map(|s| s.to_string()).collect() } else { vars.clone() };
+                        let mut rows = Vec::new();
+                        for n in &names {
+                            let c = d.column(n).ok_or_else(|| fail(format!("there is no variable called \"{n}\"")))?;
+                            let missing = (0..d.rows()).filter(|&i| c.data.is_missing(i)).count();
+                            let kind = match c.data {
+                                ColumnData::Number(_) => "Number",
+                                ColumnData::Text(_) => "Text",
+                                ColumnData::YesNo(_) => "Yes/No",
+                                ColumnData::Date(_) => "Date",
+                                ColumnData::DateTime(_) => "Date-time",
+                            };
+                            let mut notes = Vec::new();
+                            if c.labels.is_some() {
+                                notes.push("value labels");
+                            }
+                            if !self.read_names.iter().any(|r| r.eq_ignore_ascii_case(&c.name)) {
+                                notes.push("made here");
+                            }
+                            if self.hidden.iter().any(|h| h.eq_ignore_ascii_case(&c.name)) {
+                                notes.push("hidden");
+                            }
+                            rows.push(format!("  {:<24}{:<11}{:>8}{:>9}  {}", c.name, kind, d.rows() - missing, missing, notes.join(", ")));
+                        }
+                        format!("\n  {:<24}{:<11}{:>8}{:>9}\n{}\n", "Variable", "Type", "Values", "Missing", rows.join("\n"))
+                    }
+                    _ => {
+                        let mut lines = Vec::new();
+                        if let Some(f) = &self.source_file {
+                            match epi_data::parts(f) {
+                                Ok(p) if !p.is_empty() => lines.push(format!("  In {}: {}", f.display(), p.join(", "))),
+                                Ok(_) => lines.push(format!("  {} is one table", f.display())),
+                                Err(e) => lines.push(format!("  {}: {e}", f.display())),
+                            }
+                        }
+                        if !self.tables.is_empty() {
+                            lines.push(format!("  Made in this session: {}", self.tables.iter().map(|(n, d)| format!("{n} ({} rows)", d.rows())).collect::<Vec<_>>().join(", ")));
+                        }
+                        if lines.is_empty() {
+                            lines.push("  No file read and no tables made yet".into());
+                        }
+                        format!("\n{}\n", lines.join("\n"))
+                    }
+                };
+                self.say(out);
+            }
             Stmt::Unsupported { command, .. } => {
                 self.say(format!("\n  ({command} is not supported yet; skipped)\n"));
             }

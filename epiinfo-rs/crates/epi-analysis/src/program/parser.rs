@@ -82,6 +82,27 @@ pub enum Stmt {
     KmSurvival { time: String, group: String, status: String, failure: String, weight: Option<String> },
     /// GRAPH var [* by] GRAPHTYPE="Epi Curve" [STRATAVAR=x] [INTERVAL="6 Hours"] ...
     Graph(GraphSpec),
+    /// DISPLAY DBVARIABLES [vars] | DISPLAY TABLES | DISPLAY DBVIEWS
+    Display { what: String, vars: Vec<String> },
+    /// UNDEFINE name | UNDEFINE *
+    Undefine(Vec<String>),
+    /// HIDE / UNHIDE vars, or * EXCEPT vars
+    Hide { vars: Vec<String>, except: bool, hide: bool },
+    /// ROUTEOUT {file} [REPLACE|APPEND]
+    RouteOut { path: String, append: bool },
+    CloseOut,
+    /// HEADER n "text"
+    Header { level: u32, text: String },
+    /// TYPEOUT {file}
+    TypeoutFile(String),
+    /// RUNPGM {file}
+    RunPgm(String),
+    Quit,
+    CancelSort,
+    /// DELETE * | DELETE condition [PERMANENT]
+    Delete { cond: Option<Expr>, permanent: bool },
+    /// UNDELETE * | UNDELETE condition
+    Undelete(Option<Expr>),
     /// READ TableName: a table made in this session (SUMMARIZE ... TO)
     ReadTable(String),
     /// SUMMARIZE name::FUNC(var), ... TO table [STRATAVAR=...] [WEIGHTVAR=w]
@@ -648,6 +669,110 @@ impl Parser {
                 Ok(Stmt::ReadTable(name))
             }
             "SUMMARIZE" => self.summarize(line),
+            "DISPLAY" => {
+                let what = self.ident("DBVARIABLES, TABLES or DBVIEWS")?.to_ascii_uppercase();
+                if !matches!(what.as_str(), "DBVARIABLES" | "TABLES" | "DBVIEWS") {
+                    return Err(self.err_at(line, "DISPLAY needs DBVARIABLES, TABLES or DBVIEWS".into()));
+                }
+                let mut vars = Vec::new();
+                while !self.at_eol() {
+                    match self.next() {
+                        Some(Tok::Ident(v)) if !matches!(v.to_ascii_uppercase().as_str(), "LIST" | "DEFINE" | "FIELDVAR") => vars.push(v),
+                        _ => {}
+                    }
+                }
+                self.skip_newlines();
+                Ok(Stmt::Display { what, vars })
+            }
+            "UNDEFINE" => {
+                let names = if self.is_op("*") {
+                    self.pos += 1;
+                    vec!["*".to_string()]
+                } else {
+                    vec![self.ident("a variable to undefine")?]
+                };
+                self.rest_of_line();
+                Ok(Stmt::Undefine(names))
+            }
+            "HIDE" | "UNHIDE" => {
+                let hide = cmd.eq_ignore_ascii_case("HIDE");
+                let mut except = false;
+                if self.is_op("*") {
+                    self.pos += 1;
+                    if self.is_kw("EXCEPT") {
+                        self.pos += 1;
+                        except = true;
+                    } else {
+                        except = true; // * alone: all (except nothing)
+                    }
+                }
+                let mut vars = Vec::new();
+                while !self.at_eol() {
+                    vars.push(self.ident("a variable")?);
+                }
+                self.skip_newlines();
+                Ok(Stmt::Hide { vars, except, hide })
+            }
+            "ROUTEOUT" => {
+                let path = match self.next() {
+                    Some(Tok::Brace(p)) | Some(Tok::Str(p)) => p,
+                    _ => return Err(self.err_at(line, "ROUTEOUT needs a file, e.g. ROUTEOUT {results.html}".into())),
+                };
+                let append = self.is_kw("APPEND");
+                self.rest_of_line();
+                Ok(Stmt::RouteOut { path, append })
+            }
+            "CLOSEOUT" => {
+                self.rest_of_line();
+                Ok(Stmt::CloseOut)
+            }
+            "HEADER" => {
+                let level = match self.next() {
+                    Some(Tok::Num(n)) => n as u32,
+                    _ => return Err(self.err_at(line, "HEADER needs a level and text, e.g. HEADER 1 \"Outbreak report\"".into())),
+                };
+                let text = match self.next() {
+                    Some(Tok::Str(t)) => t,
+                    _ => return Err(self.err_at(line, "HEADER needs \"text\"".into())),
+                };
+                self.rest_of_line();
+                Ok(Stmt::Header { level, text })
+            }
+            "RUNPGM" | "RUN" => {
+                let path = match self.next() {
+                    Some(Tok::Brace(p)) | Some(Tok::Str(p)) => p,
+                    _ => return Err(self.err_at(line, "RUNPGM needs a program file, e.g. RUNPGM {clean.pgm}".into())),
+                };
+                self.rest_of_line();
+                Ok(Stmt::RunPgm(path))
+            }
+            "QUIT" => {
+                self.rest_of_line();
+                Ok(Stmt::Quit)
+            }
+            "CANCEL" if self.is_kw("SORT") => {
+                self.pos += 1;
+                self.end_line()?;
+                Ok(Stmt::CancelSort)
+            }
+            "DELETE" | "UNDELETE" => {
+                let del = cmd.eq_ignore_ascii_case("DELETE");
+                let cond = if self.is_op("*") {
+                    self.pos += 1;
+                    None
+                } else {
+                    Some(self.expr()?)
+                };
+                let mut permanent = false;
+                while !self.at_eol() {
+                    if self.is_kw("PERMANENT") {
+                        permanent = true;
+                    }
+                    self.pos += 1;
+                }
+                self.skip_newlines();
+                Ok(if del { Stmt::Delete { cond, permanent } } else { Stmt::Undelete(cond) })
+            }
             "MERGE" | "RELATE" => self.merge_relate(line, cmd.eq_ignore_ascii_case("MERGE")),
             "READ" => {
                 let path = match self.next() {
@@ -784,6 +909,11 @@ impl Parser {
                 }
                 self.skip_newlines();
                 Ok(Stmt::Sort { keys })
+            }
+            "TYPEOUT" if matches!(self.peek(), Some(Token { tok: Tok::Brace(_), .. })) => {
+                let Some(Tok::Brace(p)) = self.next() else { unreachable!() };
+                self.rest_of_line();
+                Ok(Stmt::TypeoutFile(p))
             }
             "TYPEOUT" => {
                 let text = match self.next() {

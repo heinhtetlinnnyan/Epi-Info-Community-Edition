@@ -1,0 +1,81 @@
+//! The housekeeping commands: DISPLAY, UNDEFINE, HIDE/UNHIDE, ROUTEOUT and
+//! CLOSEOUT, HEADER, TYPEOUT {file}, RUNPGM, QUIT, CANCEL SORT, DELETE and
+//! UNDELETE.
+
+use std::path::PathBuf;
+
+fn session() -> epi_analysis::program::Session {
+    epi_analysis::program::Session::new(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests"))
+}
+
+fn run(s: &mut epi_analysis::program::Session, src: &str) -> Result<(), String> {
+    let p = epi_analysis::program::parse(src).map_err(|e| e.to_string())?;
+    s.run(&p).map_err(|e| e.to_string())
+}
+
+fn tmp() -> PathBuf {
+    let d = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("housekeeping");
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+#[test]
+fn display_hide_undefine() {
+    let mut s = session();
+    run(&mut s, "READ {cases.csv}\nDEFINE OLD\nASSIGN OLD = AGE >= 60\nHIDE NAME ONSET\nDISPLAY DBVARIABLES\nLIST *\n").unwrap();
+    assert!(s.output.contains("OLD") && s.output.contains("made here"), "{}", s.output);
+    assert!(s.output.contains("hidden"));
+    // LIST * leaves the hidden NAME out; naming it still works
+    let list_start = s.output.rfind("ID").unwrap();
+    assert!(!s.output[list_start..].contains("Ma Hla"), "{}", s.output);
+    run(&mut s, "LIST NAME\n").unwrap();
+    assert!(s.output.contains("Ma Hla"));
+    run(&mut s, "UNHIDE * EXCEPT ONSET\nUNDEFINE OLD\n").unwrap();
+    assert!(s.data.as_ref().unwrap().column("OLD").is_none());
+    assert!(run(&mut s, "UNDEFINE AGE\n").unwrap_err().contains("field of the data"));
+    run(&mut s, "DISPLAY TABLES\n").unwrap();
+    assert!(s.output.contains("cases.csv is one table"), "{}", s.output);
+}
+
+#[test]
+fn delete_undelete_sort() {
+    let mut s = session();
+    run(&mut s, "READ {cases.csv}\nDELETE AGE < 20\nFREQ VILLAGE\n").unwrap();
+    assert!(s.output.contains("2 record(s) marked deleted"), "{}", s.output);
+    assert!(s.output.contains("Total") && s.output.contains("  2 "), "{}", s.output);
+    run(&mut s, "UNDELETE *\nSORT AGE\nCANCEL SORT\nLIST ID\n").unwrap();
+    assert!(s.output.contains("UNDELETE: 2 record(s) back"));
+    run(&mut s, "DELETE ILL = (-) PERMANENT\n").unwrap();
+    assert_eq!(s.data.as_ref().unwrap().rows(), 2);
+    assert!(s.output.contains("the file is unchanged until WRITE"));
+}
+
+#[test]
+fn routeout_header_typeout_runpgm_quit() {
+    let dir = tmp();
+    let out = dir.join("report.txt");
+    let html = dir.join("report.html");
+    std::fs::write(dir.join("note.txt"), "Prepared for the district team.").unwrap();
+    std::fs::write(dir.join("part2.pgm"), "FREQ VILLAGE\nQUIT\nFREQ ILL\n").unwrap();
+    let mut s = session();
+    let src = format!(
+        "READ {{cases.csv}}\nROUTEOUT {{{o}}}\nHEADER 1 \"Outbreak report\"\nTYPEOUT {{{n}}}\nRUNPGM {{{p}}}\nTYPEOUT \"after QUIT: not run\"\n",
+        o = out.display(),
+        n = dir.join("note.txt").display(),
+        p = dir.join("part2.pgm").display()
+    );
+    run(&mut s, &src).unwrap();
+    let written = std::fs::read_to_string(&out).unwrap();
+    assert!(written.contains("Outbreak report\n  ===============") && written.contains("Prepared for the district team."), "{written}");
+    assert!(written.contains("Loikaw"), "{written}"); // FREQ VILLAGE from part2
+    assert!(!s.output.contains("after QUIT")); // QUIT stops everything
+    // an HTML route, then CLOSEOUT: later output is not written
+    let mut s = session();
+    run(&mut s, &format!("READ {{cases.csv}}\nROUTEOUT {{{}}}\nFREQ ILL\nCLOSEOUT\nFREQ VILLAGE\n", html.display())).unwrap();
+    let h = std::fs::read_to_string(&html).unwrap();
+    assert!(h.contains("<pre>") && h.contains("ILL") && !h.contains("Demoso"), "{h}");
+    // a program running itself stops
+    std::fs::write(dir.join("loop.pgm"), format!("RUNPGM {{{}}}\n", dir.join("loop.pgm").display())).unwrap();
+    let e = run(&mut session(), &format!("RUNPGM {{{}}}\n", dir.join("loop.pgm").display())).unwrap_err();
+    assert!(e.contains("more than 10"), "{e}");
+}
