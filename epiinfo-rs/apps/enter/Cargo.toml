@@ -1,0 +1,18 @@
+[package]
+name = "enter"
+description = "Epi Info Enter, rebuilt in Rust with egui: simple, fast data entry into Epi Info 7 projects"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+# egui 0.37 needs Rust 1.95+
+rust-version = "1.95"
+
+[[bin]]
+name = "epi-enter"
+path = "src/main.rs"
+
+[dependencies]
+epi-data.workspace = true
+epi-ui.workspace = true
+eframe = { workspace = true, features = ["persistence"] }
+image.workspace = true
