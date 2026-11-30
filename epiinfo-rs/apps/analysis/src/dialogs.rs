@@ -84,6 +84,28 @@ pub struct ReadD {
 pub struct FreqD {
     pub vars: Vec<String>,
     pub strata: String,
+    pub survey: SurveyD,
+}
+
+/// Complex sample design (PSUVAR=, WEIGHTVAR=); with a PSU, "strata" is the
+/// design's strata.
+#[derive(Debug, Clone, Default)]
+pub struct SurveyD {
+    pub psu: String,
+    pub weight: String,
+}
+
+impl SurveyD {
+    fn options(&self) -> String {
+        let mut s = String::new();
+        if !self.weight.is_empty() {
+            s.push_str(&format!(" WEIGHTVAR={}", q(&self.weight)));
+        }
+        if !self.psu.is_empty() {
+            s.push_str(&format!(" PSUVAR={}", q(&self.psu)));
+        }
+        s
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -91,12 +113,16 @@ pub struct TablesD {
     pub exposure: String,
     pub outcome: String,
     pub strata: String,
+    pub survey: SurveyD,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct MeansD {
     pub var: String,
     pub by: String,
+    /// Design strata (with a PSU).
+    pub strata: String,
+    pub survey: SurveyD,
 }
 
 /// A model term: include it, and treat a number as categories `(VAR)`.
@@ -218,16 +244,18 @@ impl Dialog {
                 if d.vars.is_empty() {
                     return Err("choose at least one variable".into());
                 }
-                Ok(format!("FREQ {}{}", d.vars.iter().map(|v| q(v)).collect::<Vec<_>>().join(" "), opt_strata(&d.strata)))
+                Ok(format!("FREQ {}{}{}", d.vars.iter().map(|v| q(v)).collect::<Vec<_>>().join(" "), opt_strata(&d.strata), d.survey.options()))
             }
             Dialog::Tables(d) => {
                 need(&d.exposure, "the exposure")?;
                 need(&d.outcome, "the outcome")?;
-                Ok(format!("TABLES {} {}{}", q(&d.exposure), q(&d.outcome), opt_strata(&d.strata)))
+                Ok(format!("TABLES {} {}{}{}", q(&d.exposure), q(&d.outcome), opt_strata(&d.strata), d.survey.options()))
             }
             Dialog::Means(d) => {
                 need(&d.var, "a numeric variable")?;
-                Ok(if d.by.is_empty() { format!("MEANS {}", q(&d.var)) } else { format!("MEANS {} {}", q(&d.var), q(&d.by)) })
+                let base = if d.by.is_empty() { format!("MEANS {}", q(&d.var)) } else { format!("MEANS {} {}", q(&d.var), q(&d.by)) };
+                let strata = if d.survey.psu.is_empty() { String::new() } else { opt_strata(&d.strata) };
+                Ok(format!("{base}{strata}{}", d.survey.options()))
             }
             Dialog::Logistic(d) | Dialog::Regress(d) => {
                 let cmd = if matches!(self, Dialog::Logistic(_)) { "LOGISTIC" } else { "REGRESS" };
@@ -327,9 +355,10 @@ impl Dialog {
                 ui.label("Variables");
                 checklist(ui, "freq-vars", &mut d.vars, &vars.names(any));
                 ui.end_row();
-                ui.label("Stratify by");
+                ui.label(if d.survey.psu.is_empty() { "Stratify by" } else { "Design strata" });
                 combo(ui, "freq-strata", &mut d.strata, &vars.names(any), true);
                 ui.end_row();
+                survey_rows(ui, "freq", &mut d.survey, vars);
             }
             Dialog::Tables(d) => {
                 ui.label("Exposure");
@@ -338,9 +367,10 @@ impl Dialog {
                 ui.label("Outcome");
                 combo(ui, "t-out", &mut d.outcome, &vars.names(any), false);
                 ui.end_row();
-                ui.label("Stratify by");
+                ui.label(if d.survey.psu.is_empty() { "Stratify by" } else { "Design strata" });
                 combo(ui, "t-strata", &mut d.strata, &vars.names(any), true);
                 ui.end_row();
+                survey_rows(ui, "tables", &mut d.survey, vars);
             }
             Dialog::Means(d) => {
                 ui.label("Means of");
@@ -349,6 +379,12 @@ impl Dialog {
                 ui.label("Grouped by");
                 combo(ui, "m-by", &mut d.by, &vars.names(any), true);
                 ui.end_row();
+                survey_rows(ui, "means", &mut d.survey, vars);
+                if !d.survey.psu.is_empty() {
+                    ui.label("Design strata");
+                    combo(ui, "m-strata", &mut d.strata, &vars.names(any), true);
+                    ui.end_row();
+                }
             }
             Dialog::Logistic(d) | Dialog::Regress(d) => {
                 ui.label("Outcome");
@@ -488,6 +524,19 @@ impl Dialog {
     }
 }
 
+/// The complex sample design rows: PSU (cluster) and weight.
+fn survey_rows(ui: &mut egui::Ui, id: &str, d: &mut SurveyD, vars: &Vars) {
+    ui.label(egui::RichText::new("Complex sample").weak());
+    ui.label(egui::RichText::new("for cluster or stratified surveys; leave empty otherwise").small().weak());
+    ui.end_row();
+    ui.label("PSU (cluster)");
+    combo(ui, &format!("{id}-psu"), &mut d.psu, &vars.names(any), true);
+    ui.end_row();
+    ui.label("Weight");
+    combo(ui, &format!("{id}-weight"), &mut d.weight, &vars.names(numeric), true);
+    ui.end_row();
+}
+
 /// A variable picker; free text when there is no dataset yet.
 fn combo(ui: &mut egui::Ui, id: &str, value: &mut String, names: &[String], optional: bool) {
     if names.is_empty() {
@@ -580,9 +629,9 @@ mod tests {
 
     #[test]
     fn commands_are_written_as_epi_info_reads_them() {
-        let d = Dialog::Tables(TablesD { exposure: "VANILLA".into(), outcome: "ILL".into(), strata: "SEX".into() });
+        let d = Dialog::Tables(TablesD { exposure: "VANILLA".into(), outcome: "ILL".into(), strata: "SEX".into(), ..Default::default() });
         assert_eq!(d.command().unwrap(), "TABLES VANILLA ILL STRATAVAR=SEX");
-        let d = Dialog::Freq(FreqD { vars: vec!["ILL".into(), "Onset time".into()], strata: String::new() });
+        let d = Dialog::Freq(FreqD { vars: vec!["ILL".into(), "Onset time".into()], ..Default::default() });
         assert_eq!(d.command().unwrap(), "FREQ ILL [Onset time]");
         let d = Dialog::Logistic(ModelD {
             outcome: "ILL".into(),
@@ -603,6 +652,8 @@ mod tests {
         let d = Dialog::Read(ReadD { path: "/data/Sample.mdb".into(), part: "Oswego".into(), ..Default::default() });
         assert_eq!(d.command().unwrap(), "READ {/data/Sample.mdb}:Oswego");
         assert_eq!(Dialog::List(SimpleD::default()).command().unwrap(), "LIST *");
+        let d = Dialog::Means(MeansD { var: "NUMCIGAR".into(), by: "SEX".into(), strata: "STRATA".into(), survey: SurveyD { psu: "PSUID".into(), weight: "SAMPW".into() } });
+        assert_eq!(d.command().unwrap(), "MEANS NUMCIGAR SEX STRATAVAR=STRATA WEIGHTVAR=SAMPW PSUVAR=PSUID");
     }
 
     #[test]
@@ -615,8 +666,10 @@ mod tests {
     #[test]
     fn written_commands_parse() {
         let all = [
-            Dialog::Tables(TablesD { exposure: "A".into(), outcome: "B".into(), strata: "C".into() }),
-            Dialog::Means(MeansD { var: "AGE".into(), by: "ILL".into() }),
+            Dialog::Tables(TablesD { exposure: "A".into(), outcome: "B".into(), strata: "C".into(), ..Default::default() }),
+            Dialog::Freq(FreqD { vars: vec!["VAC".into()], strata: "S".into(), survey: SurveyD { psu: "CLUSTER".into(), weight: "POPW".into() } }),
+            Dialog::Means(MeansD { var: "NUMCIGAR".into(), by: "SEX".into(), strata: "STRATA".into(), survey: SurveyD { psu: "PSUID".into(), weight: "SAMPW".into() } }),
+            Dialog::Means(MeansD { var: "AGE".into(), by: "ILL".into(), ..Default::default() }),
             Dialog::Regress(ModelD { outcome: "Y".into(), terms: vec![("X".into(), true)], confidence: 95, ..Default::default() }),
             Dialog::Logistic(ModelD { outcome: "Y".into(), terms: vec![("X".into(), false)], match_var: "SET".into(), confidence: 95, ..Default::default() }),
             Dialog::Km(SurvD { time: "T".into(), group: "G".into(), status: "S".into(), failure: "dead".into(), ..Default::default() }),

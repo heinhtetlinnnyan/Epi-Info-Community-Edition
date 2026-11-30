@@ -25,6 +25,9 @@ const USAGE: &str = "usage: epi tables <a> <b> <c> <d> [--conf 0.95]
        epi regress <file> [--form NAME] [--conf 0.95] OUTCOME TERM...   (linear)
              terms: AGE, (AGEGROUP) for a number as categories, VANILLA*SEX
 
+  complex samples: add --psu CLUSTER [--weight W] [--design-strata S] to
+        freq, tables or means (Taylor-series SEs, as Epi Info's PSUVAR=).
+
   freq: file is .csv, .xlsx/.xls/.ods, .db (SQLite / Epi Info) or .mdb;
         --form picks the form, table or sheet; --missing counts (.) too;
         --codes shows stored codes instead of value labels (as Epi Info).
@@ -36,9 +39,14 @@ const USAGE: &str = "usage: epi tables <a> <b> <c> <d> [--conf 0.95]
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
-        Some("tables") => tables(&args[1..]),
-        Some("freq") => freq_cmd(&args[1..]),
-        Some("means") => means_cmd(&args[1..]),
+        Some(k @ ("tables" | "freq" | "means")) => match survey_options(&args[1..]) {
+            (rest, Some(spec)) => survey_cmd(k, &rest, spec),
+            (rest, None) => match k {
+                "tables" => tables(&rest),
+                "freq" => freq_cmd(&rest),
+                _ => means_cmd(&rest),
+            },
+        },
         Some("run") => run_cmd(&args[1..]),
         Some("logistic") => model_cmd(&args[1..], false),
         Some("regress") => model_cmd(&args[1..], true),
@@ -140,6 +148,65 @@ fn tables_data(args: &[String]) -> ExitCode {
 
 
 
+
+/// Take --psu / --weight / --design-strata out of the arguments.
+fn survey_options(args: &[String]) -> (Vec<String>, Option<epi_analysis::complex::SurveySpec>) {
+    let (mut rest, mut psu, mut weight, mut strata) = (Vec::new(), None, None, None);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--psu" => psu = it.next().cloned(),
+            "--weight" => weight = it.next().cloned(),
+            "--design-strata" => strata = it.next().cloned(),
+            _ => rest.push(a.clone()),
+        }
+    }
+    (rest, psu.map(|psu| epi_analysis::complex::SurveySpec { psu, strata, weight }))
+}
+
+/// FREQ / TABLES / MEANS with a complex sample design.
+fn survey_cmd(kind: &str, args: &[String], spec: epi_analysis::complex::SurveySpec) -> ExitCode {
+    let mut it = args.iter();
+    let Some(path) = it.next() else {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    };
+    let (mut form, mut vars) = (None, Vec::new());
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--form" => form = it.next().cloned(),
+            v => vars.push(v.to_string()),
+        }
+    }
+    let data = match epi_data::open(std::path::Path::new(path), form.as_deref()) {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(1);
+        }
+    };
+    use epi_analysis::complex;
+    let out = match (kind, &vars[..]) {
+        ("freq", vs) if !vs.is_empty() => vs.iter().map(|v| complex::cs_freq(&data, v, &spec, 0.95).map(|r| report::cs_freq(&r, 0.95))).collect::<Result<String, _>>(),
+        ("tables", [e, o]) => complex::cs_tables(&data, e, o, &spec, 0.95).map(|r| report::cs_tables(&r, 0.95)),
+        ("means", [v]) => complex::cs_means(&data, v, None, &spec, 0.95).map(|r| report::cs_means(&r, 0.95)),
+        ("means", [v, b]) => complex::cs_means(&data, v, Some(b), &spec, 0.95).map(|r| report::cs_means(&r, 0.95)),
+        _ => {
+            eprintln!("{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    match out {
+        Ok(t) => {
+            print!("{t}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::from(1)
+        }
+    }
+}
 
 fn freq_cmd(args: &[String]) -> ExitCode {
     let mut it = args.iter();

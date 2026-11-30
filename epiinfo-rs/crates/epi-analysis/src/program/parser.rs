@@ -69,6 +69,12 @@ pub enum Stmt {
     Freq { vars: Vec<String>, strata: Option<String> },
     Tables { exposure: String, outcome: String, strata: Option<String> },
     Means { var: String, by: Option<String> },
+    /// FREQ with PSUVAR=: complex sample frequencies
+    CsFreq { vars: Vec<String>, design: crate::complex::SurveySpec },
+    /// TABLES with PSUVAR=
+    CsTables { exposure: String, outcome: String, design: crate::complex::SurveySpec },
+    /// MEANS with PSUVAR=
+    CsMeans { var: String, by: Option<String>, design: crate::complex::SurveySpec },
     /// LOGISTIC outcome = terms [PVALUE=95%] [MATCHVAR=set]
     Logistic { outcome: String, terms: Vec<crate::TermSpec>, confidence: f64, match_var: Option<String> },
     /// KMSURVIVAL time = group * status (failure value)
@@ -550,25 +556,9 @@ impl Parser {
                 self.end_line()?;
                 Ok(Stmt::Recode { from, to, rules })
             }
-            "FREQ" => {
-                let (vars, strata) = self.vars_and_strata()?;
-                Ok(Stmt::Freq { vars, strata })
-            }
-            "TABLES" => {
-                let (vars, strata) = self.vars_and_strata()?;
-                match &vars[..] {
-                    [e, o] => Ok(Stmt::Tables { exposure: e.clone(), outcome: o.clone(), strata }),
-                    _ => Err(self.err_at(line, "TABLES needs an exposure and an outcome".into())),
-                }
-            }
-            "MEANS" => {
-                let (vars, _) = self.vars_and_strata()?;
-                match &vars[..] {
-                    [v] => Ok(Stmt::Means { var: v.clone(), by: None }),
-                    [v, b] => Ok(Stmt::Means { var: v.clone(), by: Some(b.clone()) }),
-                    _ => Err(self.err_at(line, "MEANS needs a variable and, optionally, a grouping variable".into())),
-                }
-            }
+            "FREQ" => self.analysis(line, "FREQ"),
+            "TABLES" => self.analysis(line, "TABLES"),
+            "MEANS" => self.analysis(line, "MEANS"),
             "LOGISTIC" => self.model(line, "LOGISTIC"),
             "REGRESS" => self.model(line, "REGRESS"),
             "KMSURVIVAL" => self.kmsurvival(line),
@@ -625,9 +615,15 @@ impl Parser {
     }
 
     /// Variable names, with STRATAVAR=x (other NAME=value options ignored).
-    fn vars_and_strata(&mut self) -> Result<(Vec<String>, Option<String>), ParseError> {
-        let (mut vars, mut strata) = (Vec::new(), None);
+    /// Variables, then NAME=value options (names upper-cased).
+    fn vars_and_options(&mut self) -> Result<(Vec<String>, Vec<(String, String)>), ParseError> {
+        let (mut vars, mut opts) = (Vec::new(), Vec::new());
         while !self.at_eol() {
+            if self.is_op("*") {
+                self.pos += 1;
+                vars.push("*".into());
+                continue;
+            }
             let name = self.ident("a variable name")?;
             if self.is_op("=") {
                 self.pos += 1;
@@ -636,15 +632,49 @@ impl Parser {
                     Some(Tok::Num(n)) => n.to_string(),
                     _ => return Err(self.err(format!("expected a value after {name}="))),
                 };
-                if name.eq_ignore_ascii_case("STRATAVAR") {
-                    strata = Some(value);
-                }
+                opts.push((name.to_ascii_uppercase(), value));
             } else {
                 vars.push(name);
             }
         }
         self.skip_newlines();
-        Ok((vars, strata))
+        Ok((vars, opts))
+    }
+
+    /// FREQ / TABLES / MEANS: the plain statement, its complex-sample form
+    /// (PSUVAR=), or a note for weights alone (not run yet).
+    fn analysis(&mut self, line: usize, cmd: &str) -> Result<Stmt, ParseError> {
+        let (vars, opts) = self.vars_and_options()?;
+        let opt = |n: &str| opts.iter().find(|(k, _)| k == n).map(|(_, v)| v.clone());
+        let (strata, weight, psu) = (opt("STRATAVAR"), opt("WEIGHTVAR"), opt("PSUVAR"));
+        let design = psu.map(|psu| crate::complex::SurveySpec { psu, strata: strata.clone(), weight: weight.clone() });
+        if design.is_none() && weight.is_some() {
+            return Ok(Stmt::Unsupported { command: format!("{cmd} with WEIGHTVAR (without PSUVAR)"), line });
+        }
+        match cmd {
+            "FREQ" => Ok(match design {
+                Some(d) => Stmt::CsFreq { vars, design: d },
+                None => Stmt::Freq { vars, strata },
+            }),
+            "TABLES" => match &vars[..] {
+                [e, o] => Ok(match design {
+                    Some(d) => Stmt::CsTables { exposure: e.clone(), outcome: o.clone(), design: d },
+                    None => Stmt::Tables { exposure: e.clone(), outcome: o.clone(), strata },
+                }),
+                _ => Err(self.err_at(line, "TABLES needs an exposure and an outcome".into())),
+            },
+            _ => {
+                let (var, by) = match &vars[..] {
+                    [v] => (v.clone(), None),
+                    [v, b] => (v.clone(), Some(b.clone())),
+                    _ => return Err(self.err_at(line, "MEANS needs a variable and, optionally, a grouping variable".into())),
+                };
+                Ok(match design {
+                    Some(d) => Stmt::CsMeans { var, by, design: d },
+                    None => Stmt::Means { var, by },
+                })
+            }
+        }
     }
 
     // Expressions, lowest precedence first: OR/XOR, AND, NOT, comparison, &,

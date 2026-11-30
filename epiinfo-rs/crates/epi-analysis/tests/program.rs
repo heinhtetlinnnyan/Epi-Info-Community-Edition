@@ -187,3 +187,14 @@ fn graph_command() {
     assert!(s.output.contains("\"Pareto\" is not drawn yet"));
     assert!(s.output.contains("[graph 6: Survival: SURVTIME]"));
 }
+
+/// PSUVAR= makes FREQ / TABLES / MEANS complex-sample analyses (STRATAVAR
+/// is then the design's strata); WEIGHTVAR alone is noted, never ignored.
+#[test]
+fn complex_sample_options() {
+    let p = epi_analysis::program::parse("FREQ VAC STRATAVAR=S WEIGHTVAR=W PSUVAR=P\nMEANS AGE SEX PSUVAR=P\nTABLES A B WEIGHTVAR=W\n").unwrap();
+    use epi_analysis::program::parser::Stmt;
+    assert!(matches!(&p[0].stmt, Stmt::CsFreq { design, .. } if design.psu == "P" && design.strata.as_deref() == Some("S") && design.weight.as_deref() == Some("W")));
+    assert!(matches!(&p[1].stmt, Stmt::CsMeans { by: Some(b), .. } if b == "SEX"));
+    assert!(matches!(&p[2].stmt, Stmt::Unsupported { command, .. } if command.contains("WEIGHTVAR")));
+}

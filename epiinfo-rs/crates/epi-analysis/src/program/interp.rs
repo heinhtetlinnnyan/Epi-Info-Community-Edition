@@ -241,6 +241,28 @@ impl Session {
                     }
                 }
             }
+            Stmt::CsFreq { vars, design } => {
+                let cur = self.current(line)?;
+                let names: Vec<String> = if vars.is_empty() || vars.iter().any(|v| v == "*") {
+                    cur.names().iter().map(|s| s.to_string()).collect()
+                } else {
+                    vars.clone()
+                };
+                for v in &names {
+                    let r = crate::complex::cs_freq(&cur, v, design, 0.95).map_err(|e| fail(e.to_string()))?;
+                    self.say(report::cs_freq(&r, 0.95));
+                }
+            }
+            Stmt::CsTables { exposure, outcome, design } => {
+                let cur = self.current(line)?;
+                let r = crate::complex::cs_tables(&cur, exposure, outcome, design, 0.95).map_err(|e| fail(e.to_string()))?;
+                self.say(report::cs_tables(&r, 0.95));
+            }
+            Stmt::CsMeans { var, by, design } => {
+                let cur = self.current(line)?;
+                let r = crate::complex::cs_means(&cur, var, by.as_deref(), design, 0.95).map_err(|e| fail(e.to_string()))?;
+                self.say(report::cs_means(&r, 0.95));
+            }
             Stmt::Means { var, by } => {
                 let cur = self.current(line)?;
                 let m = means(&cur, var, by.as_deref()).map_err(|e| fail(e.to_string()))?;
