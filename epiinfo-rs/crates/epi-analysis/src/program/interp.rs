@@ -210,8 +210,12 @@ impl Session {
                 }
                 self.store(to, vals).map_err(|m| fail(m))?;
             }
-            Stmt::Freq { vars, strata } => {
-                let cur = self.current(line)?;
+            Stmt::Freq { vars, strata, weight } => {
+                let before = self.current(line)?.rows();
+                let cur = weighted(self.current(line)?, weight).map_err(|m| fail(m))?;
+                if let Some(n) = weight_note(before, weight, cur.rows()) {
+                    self.say(n);
+                }
                 let names: Vec<String> = if vars.is_empty() || vars.iter().any(|v| v == "*") {
                     cur.names().iter().map(|s| s.to_string()).collect()
                 } else {
@@ -228,8 +232,12 @@ impl Session {
                     }
                 }
             }
-            Stmt::Tables { exposure, outcome, strata } => {
-                let cur = self.current(line)?;
+            Stmt::Tables { exposure, outcome, strata, weight } => {
+                let before = self.current(line)?.rows();
+                let cur = weighted(self.current(line)?, weight).map_err(|m| fail(m))?;
+                if let Some(n) = weight_note(before, weight, cur.rows()) {
+                    self.say(n);
+                }
                 match strata {
                     Some(sv) => {
                         let st = crosstab_strata(&cur, exposure, outcome, sv).map_err(|e| fail(e.to_string()))?;
@@ -263,8 +271,12 @@ impl Session {
                 let r = crate::complex::cs_means(&cur, var, by.as_deref(), design, 0.95).map_err(|e| fail(e.to_string()))?;
                 self.say(report::cs_means(&r, 0.95));
             }
-            Stmt::Means { var, by } => {
-                let cur = self.current(line)?;
+            Stmt::Means { var, by, weight } => {
+                let before = self.current(line)?.rows();
+                let cur = weighted(self.current(line)?, weight).map_err(|m| fail(m))?;
+                if let Some(n) = weight_note(before, weight, cur.rows()) {
+                    self.say(n);
+                }
                 let m = means(&cur, var, by.as_deref()).map_err(|e| fail(e.to_string()))?;
                 self.say(report::means(&m));
             }
@@ -277,8 +289,12 @@ impl Session {
                 .map_err(|e| fail(e.to_string()))?;
                 self.say(report::logistic(&r, *confidence));
             }
-            Stmt::KmSurvival { time, group, status, failure } => {
-                let cur = self.current(line)?;
+            Stmt::KmSurvival { time, group, status, failure, weight } => {
+                let before = self.current(line)?.rows();
+                let cur = weighted(self.current(line)?, weight).map_err(|m| fail(m))?;
+                if let Some(n) = weight_note(before, weight, cur.rows()) {
+                    self.say(n);
+                }
                 let r = crate::kmsurvival(&cur, time, Some(group), status, failure, 0.95).map_err(|e| fail(e.to_string()))?;
                 self.say(report::kmsurvival(&r, 0.95));
                 self.add_graph(crate::graph::km_chart(&r));
@@ -456,27 +472,21 @@ impl Session {
     }
 }
 
+/// With WEIGHTVAR: each record repeated by its weight (frequency weights).
+fn weighted(d: Dataset, weight: &Option<String>) -> Result<Dataset, String> {
+    match weight {
+        None => Ok(d),
+        Some(w) => crate::weights::expand(&d, w).map_err(|e| e.to_string()),
+    }
+}
+
+/// The note shown above weighted results.
+fn weight_note(rows: usize, weight: &Option<String>, counted: usize) -> Option<String> {
+    weight.as_ref().map(|w| format!("\n  (WEIGHTVAR={w}: {rows} rows counted as {counted} records)\n"))
+}
+
 fn subset(d: &Dataset, rows: &[usize]) -> Dataset {
-    fn pick<T: Clone>(v: &[T], rows: &[usize]) -> Vec<T> {
-        rows.iter().map(|&i| v[i].clone()).collect()
-    }
-    Dataset {
-        columns: d
-            .columns
-            .iter()
-            .map(|c| Column {
-                name: c.name.clone(),
-                labels: c.labels.clone(),
-                data: match &c.data {
-                    ColumnData::Number(v) => ColumnData::Number(pick(v, rows)),
-                    ColumnData::Text(v) => ColumnData::Text(pick(v, rows)),
-                    ColumnData::YesNo(v) => ColumnData::YesNo(pick(v, rows)),
-                    ColumnData::Date(v) => ColumnData::Date(pick(v, rows)),
-                    ColumnData::DateTime(v) => ColumnData::DateTime(pick(v, rows)),
-                },
-            })
-            .collect(),
-    }
+    d.take_rows(rows)
 }
 
 /// (stratum label, records) for FREQ ... STRATAVAR=.

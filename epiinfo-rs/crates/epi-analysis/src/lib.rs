@@ -14,6 +14,7 @@ pub mod regress;
 pub mod report;
 pub mod tables;
 mod values;
+pub mod weights;
 
 pub use freq::{freq, FreqOptions, FreqRow, FreqTable};
 pub use coxph::{coxph, CoxResult};

@@ -66,9 +66,10 @@ pub enum Stmt {
     Assign { name: String, expr: Expr },
     If { cond: Expr, then: Vec<Located>, otherwise: Vec<Located> },
     Recode { from: String, to: String, rules: Vec<(RecodeFrom, Expr)> },
-    Freq { vars: Vec<String>, strata: Option<String> },
-    Tables { exposure: String, outcome: String, strata: Option<String> },
-    Means { var: String, by: Option<String> },
+    /// `weight`: WEIGHTVAR without PSUVAR (frequency weights)
+    Freq { vars: Vec<String>, strata: Option<String>, weight: Option<String> },
+    Tables { exposure: String, outcome: String, strata: Option<String>, weight: Option<String> },
+    Means { var: String, by: Option<String>, weight: Option<String> },
     /// FREQ with PSUVAR=: complex sample frequencies
     CsFreq { vars: Vec<String>, design: crate::complex::SurveySpec },
     /// TABLES with PSUVAR=
@@ -78,7 +79,7 @@ pub enum Stmt {
     /// LOGISTIC outcome = terms [PVALUE=95%] [MATCHVAR=set]
     Logistic { outcome: String, terms: Vec<crate::TermSpec>, confidence: f64, match_var: Option<String> },
     /// KMSURVIVAL time = group * status (failure value)
-    KmSurvival { time: String, group: String, status: String, failure: String },
+    KmSurvival { time: String, group: String, status: String, failure: String, weight: Option<String> },
     /// GRAPH var [* by] GRAPHTYPE="Epi Curve" [STRATAVAR=x] [INTERVAL="6 Hours"] ...
     Graph(GraphSpec),
     /// COXPH time = terms * status (failure value) [STRATAVAR=...]
@@ -406,17 +407,22 @@ impl Parser {
         let status = self.ident("the status (censoring) variable")?;
         let failure = self.failure_value("KMSURVIVAL")?;
         // options: TIMEUNIT, GRAPHTYPE, TITLETEXT only change the display;
-        // WEIGHTVAR and OUTTABLE are not run yet
+        // OUTTABLE is not run yet
+        let mut weight = None;
         while !self.at_eol() {
-            if self.is_kw("WEIGHTVAR") || self.is_kw("OUTTABLE") {
-                let o = if self.is_kw("WEIGHTVAR") { "WEIGHTVAR" } else { "OUTTABLE" };
+            if self.is_kw("OUTTABLE") {
                 self.rest_of_line();
-                return Ok(Stmt::Unsupported { command: format!("KMSURVIVAL with {o}"), line });
+                return Ok(Stmt::Unsupported { command: "KMSURVIVAL with OUTTABLE".into(), line });
+            }
+            if self.is_kw("WEIGHTVAR") && matches!(self.toks.get(self.pos + 1), Some(Token { tok: Tok::Op("="), .. })) {
+                self.pos += 2;
+                weight = Some(self.ident("the weight variable")?);
+                continue;
             }
             self.pos += 1;
         }
         self.skip_newlines();
-        Ok(Stmt::KmSurvival { time, group, status, failure })
+        Ok(Stmt::KmSurvival { time, group, status, failure, weight })
     }
 
     /// VAR, or (VAR) to treat a number as categorical
@@ -648,18 +654,17 @@ impl Parser {
         let opt = |n: &str| opts.iter().find(|(k, _)| k == n).map(|(_, v)| v.clone());
         let (strata, weight, psu) = (opt("STRATAVAR"), opt("WEIGHTVAR"), opt("PSUVAR"));
         let design = psu.map(|psu| crate::complex::SurveySpec { psu, strata: strata.clone(), weight: weight.clone() });
-        if design.is_none() && weight.is_some() {
-            return Ok(Stmt::Unsupported { command: format!("{cmd} with WEIGHTVAR (without PSUVAR)"), line });
-        }
+        // without PSUVAR, WEIGHTVAR counts records (frequency weights)
+        let fweight = if design.is_none() { weight.clone() } else { None };
         match cmd {
             "FREQ" => Ok(match design {
                 Some(d) => Stmt::CsFreq { vars, design: d },
-                None => Stmt::Freq { vars, strata },
+                None => Stmt::Freq { vars, strata, weight: fweight },
             }),
             "TABLES" => match &vars[..] {
                 [e, o] => Ok(match design {
                     Some(d) => Stmt::CsTables { exposure: e.clone(), outcome: o.clone(), design: d },
-                    None => Stmt::Tables { exposure: e.clone(), outcome: o.clone(), strata },
+                    None => Stmt::Tables { exposure: e.clone(), outcome: o.clone(), strata, weight: fweight },
                 }),
                 _ => Err(self.err_at(line, "TABLES needs an exposure and an outcome".into())),
             },
@@ -671,7 +676,7 @@ impl Parser {
                 };
                 Ok(match design {
                     Some(d) => Stmt::CsMeans { var, by, design: d },
-                    None => Stmt::Means { var, by },
+                    None => Stmt::Means { var, by, weight: fweight },
                 })
             }
         }
@@ -855,7 +860,7 @@ TYPEOUT "Done"
         assert!(matches!(&p[2].stmt, Stmt::Assign { name, expr: Expr::Call(f, a) } if name == "Incubation" && f == "HOURS" && a.len() == 2));
         assert!(matches!(&p[3].stmt, Stmt::If { then, otherwise, .. } if then.len() == 1 && otherwise.len() == 1));
         assert!(matches!(&p[4].stmt, Stmt::Recode { rules, .. } if rules.len() == 3 && rules[0].0 == RecodeFrom::Range(None, Some(Expr::Num(17.0)))));
-        assert!(matches!(&p[6].stmt, Stmt::Freq { vars, strata: Some(s) } if vars.len() == 2 && s == "SEX"));
+        assert!(matches!(&p[6].stmt, Stmt::Freq { vars, strata: Some(s), .. } if vars.len() == 2 && s == "SEX"));
         assert!(matches!(&p[9].stmt, Stmt::Unsupported { command, line: 20 } if command == "MAP"));
     }
 
