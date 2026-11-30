@@ -33,6 +33,42 @@ pub struct Draft {
     pub conditions: Vec<(String, &'static str, String)>,
     /// Related form fields: the form the button opens (made if new).
     pub related: String,
+    /// The name follows the question until it is typed by hand.
+    pub name_auto: bool,
+    /// Put the cursor in the question box (a new field just started).
+    pub focus: bool,
+}
+
+/// A field name from the question, as Epi Info makes it: the words joined
+/// with capitals ("What is your age?" → WhatIsYourAge), only letters and
+/// digits (A–Z), "N" in front of a leading digit, at most 40 characters,
+/// and a number added if the form has the name already. A question with
+/// no Latin letters (e.g. Burmese) gives Field, Field1, …
+pub fn name_from_question(question: &str, taken: &[String]) -> String {
+    let mut name: String = question
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let mut c = w.chars();
+            let first = c.next().unwrap().to_ascii_uppercase();
+            std::iter::once(first).chain(c).collect::<String>()
+        })
+        .collect();
+    if name.is_empty() {
+        name = "Field".into();
+    }
+    if name.starts_with(|c: char| c.is_ascii_digit()) {
+        name.insert(0, 'N');
+    }
+    name.truncate(40);
+    if epi_data::project::check_name(&name).is_err() {
+        name = format!("F{name}"); // a reserved word such as Date
+    }
+    let used = |n: &str| taken.iter().any(|t| t.eq_ignore_ascii_case(n));
+    if !used(&name) {
+        return name;
+    }
+    (1..).map(|k| format!("{name}{k}")).find(|n| !used(n)).unwrap()
 }
 
 /// The comparisons the builder offers: (label, operator).
@@ -75,6 +111,8 @@ impl Draft {
             default: String::new(),
             conditions: Vec::new(),
             related: String::new(),
+            name_auto: true,
+            focus: true,
         }
     }
 
@@ -139,6 +177,8 @@ impl Draft {
             max_length: d.max_length.map(|m| m.to_string()).unwrap_or_default(),
             choices: d.choices.join("\n"),
             related: d.related.clone().unwrap_or_default(),
+            name_auto: false,
+            focus: false,
             ..Draft::new_field()
         }
     }
@@ -147,7 +187,7 @@ impl Draft {
     pub fn def(&self) -> Result<FieldDef, String> {
         let name = self.name.trim();
         if name.is_empty() {
-            return Err("give the field a name (letters, digits, _; e.g. Age)".into());
+            return Err(if self.prompt.trim().is_empty() { "type the question".into() } else { "give the field a name (letters, digits, _; e.g. Age)".into() });
         }
         epi_data::project::check_name(name)?;
         let mut d = FieldDef::new(name, if self.prompt.trim().is_empty() { name } else { self.prompt.trim() }, self.kind);
@@ -414,6 +454,7 @@ fn short(k: FieldType) -> &'static str {
 pub fn editor(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer) {
     let form = e.form.clone();
     let new = d.draft.field_id.is_none();
+    let mut enter_adds = false;
     ui.label(egui::RichText::new(if new { "New field" } else { "Field" }).heading());
     egui::Grid::new("draft").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
         ui.label("Type");
@@ -423,11 +464,30 @@ pub fn editor(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer) {
             }
         });
         ui.end_row();
-        ui.label("Name");
-        ui.add(egui::TextEdit::singleline(&mut d.draft.name).hint_text("e.g. Age (no spaces)").desired_width(220.0));
-        ui.end_row();
+        // the question first, as on the paper form; the name follows it
         ui.label(if d.draft.kind == FieldType::Label { "Text" } else { "Question" });
-        ui.add(egui::TextEdit::singleline(&mut d.draft.prompt).hint_text("e.g. Age (years)").desired_width(320.0));
+        let q = ui.add(egui::TextEdit::singleline(&mut d.draft.prompt).hint_text("e.g. What is your age? (Enter adds it)").desired_width(320.0));
+        if std::mem::take(&mut d.draft.focus) {
+            q.request_focus();
+        }
+        if q.changed() && d.draft.name_auto && new {
+            let taken: Vec<String> = form.fields.iter().map(|f| f.def.name.clone()).collect();
+            d.draft.name = name_from_question(&d.draft.prompt, &taken);
+        }
+        if q.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && new {
+            enter_adds = true;
+        }
+        ui.end_row();
+        ui.label("Name");
+        ui.horizontal(|ui| {
+            let n = ui.add(egui::TextEdit::singleline(&mut d.draft.name).hint_text("made from the question").desired_width(220.0));
+            if n.changed() {
+                d.draft.name_auto = d.draft.name.trim().is_empty();
+            }
+            if d.draft.name_auto && new && !d.draft.name.is_empty() {
+                ui.label(egui::RichText::new("from the question; type to change").small().weak());
+            }
+        });
         ui.end_row();
         if d.draft.kind.has_data() {
             ui.label("");
@@ -485,7 +545,11 @@ pub fn editor(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer) {
     });
     if d.draft.kind.has_data() {
         ui.add_space(8.0);
-        egui::CollapsingHeader::new(egui::RichText::new("Rules (optional)").strong()).default_open(true).show(ui, |ui| rules_ui(ui, &form, &mut d.draft));
+        // folded for a new field (fast typing of questions); open when changing one
+        egui::CollapsingHeader::new(egui::RichText::new("Rules (optional): show only if, calculate, check, starts as").strong())
+            .id_salt(("rules", d.draft.field_id))
+            .default_open(!new)
+            .show(ui, |ui| rules_ui(ui, &form, &mut d.draft));
     }
     ui.add_space(8.0);
     let def = d.draft.def().and_then(|f| match d.draft.rules_problem() {
@@ -498,16 +562,23 @@ pub fn editor(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer) {
     ui.horizontal(|ui| {
         let page_id = form.pages.get(d.page).map(|p| p.page_id);
         if new {
-            if ui.add_enabled(def.is_ok() && page_id.is_some(), egui::Button::new("Add to page")).clicked() {
+            let ready = def.is_ok() && page_id.is_some();
+            if ui.add_enabled(ready, egui::Button::new("Add to page")).on_hover_text("or press Enter in the question box").clicked() || (enter_adds && ready) {
                 let def = def.clone().expect("checked");
                 d.message = match make_target(e, &def).and_then(|_| e.project.add_field(&form.name, page_id.expect("checked"), &def)).and_then(|f| save_rules(e, &f.def.name, &d.draft).map(|_| f)) {
                     Ok(f) => {
-                        d.draft = Draft::new_field();
-                        format!("{} added", f.def.name)
+                        // the next question, same type, cursor ready
+                        d.draft = Draft { kind: def.kind, ..Draft::new_field() };
+                        format!("{} added. Next question:", f.def.name)
                     }
                     Err(err) => err.to_string(),
                 };
                 let _ = e.reload();
+            } else if enter_adds {
+                if let Err(m) = &def {
+                    d.message = format!("Not added yet: {m}");
+                }
+                d.draft.focus = true;
             }
         } else {
             let id = d.draft.field_id.expect("existing field");
@@ -698,6 +769,19 @@ pub fn new_project_panel(ui: &mut egui::Ui, d: &mut Designer) -> Action {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_from_questions() {
+        let none: Vec<String> = Vec::new();
+        assert_eq!(name_from_question("What is your age?", &none), "WhatIsYourAge");
+        assert_eq!(name_from_question("  date of onset (dd/mm) ", &none), "DateOfOnsetDdMm");
+        assert_eq!(name_from_question("2nd dose given", &none), "N2ndDoseGiven");
+        assert_eq!(name_from_question("အသက်", &none), "Field");
+        assert_eq!(name_from_question("Age", &["age".to_string(), "Age1".to_string()]), "Age2");
+        assert_eq!(name_from_question("Rec status", &none), "FRecStatus"); // RecStatus is Epi Info's own column
+        let long = name_from_question(&"word ".repeat(20), &none);
+        assert!(long.len() <= 40 && epi_data::project::check_name(&long).is_ok());
+    }
 
     fn draft(kind: FieldType, name: &str) -> Draft {
         Draft { kind, name: name.into(), ..Draft::new_field() }
