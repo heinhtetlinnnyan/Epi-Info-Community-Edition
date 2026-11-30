@@ -17,7 +17,7 @@ replaces, and the tests check the Rust results against CDC's own code.
 | `apps/statcalc` – StatCalc (egui), **all 8 calculators**: population survey, cohort, unmatched case-control, chi square for trend, Tables (2 x 2), Poisson, binomial, matched pair | `StatCalc/`, `EpiDashboard/StatCalc/*`, `Strat2X2.vb`, `Epi.Statistics/pmccTable.cs` | done |
 | `epi-stats::stratified` – 2 x 2 x N: crude, Mantel–Haenszel OR (RGB limits) and RR (Greenland–Robins), MH chi-square, exact adjusted OR; on StatCalc's Tables screen | `Strat2X2.vb`, `EpiDashboard/StatCalc/TwoByTwo.xaml.cs` | done |
 | `epi-stats::mxn` – M x N tables: Pearson chi-square, Fisher's exact (network algorithm, memory-capped; simulated p-value fallback) | `Epi.Statistics/SingleMxN.cs` | done (no screen yet: it belongs to Analysis) |
-| `crates/epi-data` – datasets (number, text, yes/no, date, date-time; missing values); read CSV, Excel (.xlsx, .xls, .ods), SQLite, Epi Info 7 forms and Access `.mdb` projects (via mdbtools) | `Epi.Data.*`, Analysis `READ` | done |
+| `crates/epi-data` – datasets (number, text, yes/no, date, date-time; missing values); read CSV, Excel (.xlsx, .xls, .ods), SQLite, Epi Info 7 forms and Access `.mdb` projects (via jetdb, pure Rust) | `Epi.Data.*`, Analysis `READ` | done |
 | `crates/epi-analysis` – FREQ (counts, percents, exact/Wilson limits as Epi Info, value labels); TABLES (2 x 2 with full statistics, larger tables with chi-square and Fisher, strata with MH, exact and Breslow–Day/Woolf homogeneity); MEANS (descriptives, t-tests, ANOVA, Bartlett, Kruskal–Wallis); `epi freq`, `epi tables <file> [--strata VAR] EXPOSURE OUTCOME`, `epi means <file> VAR [BY]` | `Epi.Analysis.Statistics/Frequency.cs`, `freq.vb` | done |
 | `epi_analysis::program` – the Analysis command language: READ, SELECT, DEFINE, ASSIGN, IF/ELSE, RECODE, FREQ, TABLES, MEANS, LIST, SORT, TYPEOUT, Epi Info functions (HOURS, DAYS, YEARS, ROUND, SUBSTRING, …); `epi run program.pgm` | `Epi.Core.Interpreter` | first set done (other commands are skipped with a note) |
 | `epi_analysis::logistic` – LOGISTIC: unconditional logistic regression with odds ratios, Wald limits, score and likelihood-ratio tests; text and `(VAR)` terms as dummies, Yes/No terms, `A*B` interactions; `epi logistic <file> [--match SET] OUTCOME TERM...` and the LOGISTIC command; MATCHVAR = conditional logistic regression for matched sets | `StatisticsRepository/EILogisticRegression.vb`, `EIDummyVariables.vb` | done (WEIGHTVAR, NOINTERCEPT next) |
@@ -112,7 +112,7 @@ correctly (`--font-sample` shows a check screen):
 ## Build and test
 
 The GUI uses egui 0.37 (the same as RustGIS), which needs Rust 1.95 or newer.
-Reading Access (`.mdb`) projects needs mdbtools (`sudo apt install mdbtools`).
+Access (`.mdb`) projects are read by [jetdb](https://crates.io/crates/jetdb), a pure-Rust reader: nothing to install, on Windows, macOS and Linux. On all 19 CDC sample projects it gives what mdbtools gives (670 tables, 60,578 rows), and better where mdbtools falls short: GUIDs, dates before 1900 (John Snow's 1854), text longer than 199,999 characters, full number precision. mdbtools is only used by that comparison test.
 Tests against Epi Info's sample projects run when `EPI_SAMPLES` points at the
 `Projects` folder of an Epi Info 7 install.
 On Ubuntu: `sudo apt install rustc-1.97 cargo-1.97`, then use `cargo-1.97`.

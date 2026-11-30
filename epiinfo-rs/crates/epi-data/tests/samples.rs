@@ -191,3 +191,84 @@ fn grid_fields_from_epi_info() {
     assert!(names.contains(&"Medication_Grid_Medication") && names.contains(&"Medication_Grid_DateStarted"), "{names:?}");
     assert!(med.iter().any(|c| c.kind == epi_data::project::FieldType::Date), "{med:?}");
 }
+
+/// The pure-Rust Access reader (jetdb, used on every system) gives the same
+/// tables, rows and values as mdbtools on all of CDC's sample projects.
+#[test]
+fn jetdb_matches_mdbtools_on_every_sample() {
+    use rusqlite::types::Value as V;
+    let Some(dir) = std::env::var_os("EPI_SAMPLES").map(std::path::PathBuf::from) else { return };
+    if !epi_data::mdb::mdbtools_available() {
+        return;
+    }
+    let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()).flat_map(|e| std::fs::read_dir(e.path()).into_iter().flatten().filter_map(|x| x.ok().map(|x| x.path()))).filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("mdb"))).collect();
+    files.sort();
+    assert!(files.len() >= 19, "{}", files.len());
+    let cell = |v: &V| -> Option<String> {
+        match v {
+            V::Null => Some(String::new()),
+            V::Integer(i) => Some(i.to_string()),
+            V::Real(x) => Some(format!("{x}")),
+            V::Text(t) => Some(t.trim_end().to_string()),
+            V::Blob(_) => None,
+        }
+    };
+    let (mut tables, mut rows_checked, mut problems) = (0, 0, Vec::new());
+    for f in &files {
+        let a = epi_data::mdb::MdbProject::open_with(f, true).unwrap();
+        let b = epi_data::mdb::MdbProject::open_with(f, false).unwrap_or_else(|e| panic!("{}: {e}", f.display()));
+        let (ca, cb) = (rusqlite::Connection::open(a.sqlite_file()).unwrap(), rusqlite::Connection::open(b.sqlite_file()).unwrap());
+        let list = |c: &rusqlite::Connection| -> Vec<String> {
+            let mut st = c.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").unwrap();
+            st.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+        };
+        let (ta, tb) = (list(&ca), list(&cb));
+        if ta != tb {
+            problems.push(format!("{}: tables differ: mdbtools {ta:?} jetdb {tb:?}", f.display()));
+            continue;
+        }
+        for t in &ta {
+            tables += 1;
+            let rows = |c: &rusqlite::Connection| -> Vec<Vec<Option<String>>> {
+                let mut st = c.prepare(&format!("SELECT * FROM \"{t}\"")).unwrap();
+                let n = st.column_count();
+                let mut v: Vec<Vec<Option<String>>> = st.query_map([], |r| Ok((0..n).map(|i| cell(&r.get::<_, V>(i).unwrap())).collect())).unwrap().map(Result::unwrap).collect();
+                v.sort();
+                v
+            };
+            let (ra, rb) = (rows(&ca), rows(&cb));
+            if ra.len() != rb.len() {
+                problems.push(format!("{} {t}: {} rows by mdbtools, {} by jetdb", f.display(), ra.len(), rb.len()));
+                continue;
+            }
+            for (x, y) in ra.iter().zip(&rb) {
+                rows_checked += 1;
+                // mdbtools leaves GUID columns empty; jetdb reads them
+                let diffs: Vec<String> = x
+                    .iter()
+                    .zip(y)
+                    .enumerate()
+                    .filter(|(_, (p, q))| p.is_some() && q.is_some() && p != q)
+                    .filter(|(_, (p, q))| !(p.as_deref() == Some("") && q.as_deref().is_some_and(|g| g.starts_with('{') && g.ends_with('}'))))
+                    // mdbtools prints numbers with fewer digits than are stored
+                    .filter(|(_, (p, q))| {
+                        let (a, b) = (p.as_deref().and_then(|x| x.parse::<f64>().ok()), q.as_deref().and_then(|x| x.parse::<f64>().ok()));
+                        !matches!((a, b), (Some(a), Some(b)) if (a - b).abs() <= 1e-6 * a.abs().max(b.abs()).max(1.0))
+                    })
+                    // mdbtools cuts long text at 199,999 characters
+                    .filter(|(_, (p, q))| !(p.as_ref().is_some_and(|a| a.chars().count() >= 199_999 && q.as_ref().is_some_and(|b| b.starts_with(a.as_str())))))
+                    // mdbtools cannot write dates before 1900 ("1900-01-00")
+                    .filter(|(_, (p, _))| !p.as_deref().is_some_and(|a| a.starts_with("1900-01-00")))
+                    .map(|(k, (p, q))| format!("col {k}: {p:?} vs {q:?}"))
+                    .collect();
+                if !diffs.is_empty() {
+                    problems.push(format!("{} {t}: {}", f.display().to_string().rsplit('/').next().unwrap_or(""), diffs.join("; ")));
+                    break;
+                }
+            }
+        }
+    }
+    eprintln!("compared {} files, {tables} tables, {rows_checked} rows", files.len());
+    assert!(problems.is_empty(), "{} problem(s):\n{}", problems.len(), problems.iter().take(15).cloned().collect::<Vec<_>>().join("\n"));
+}
+

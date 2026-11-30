@@ -40,9 +40,6 @@ fn errors() {
 #[test]
 fn leukem2_sample() {
     let Some(dir) = std::env::var_os("EPI_SAMPLES").map(PathBuf::from) else { return };
-    if !epi_data::mdb::mdbtools_available() {
-        return;
-    }
     let d = epi_data::open(&dir.join("Sample/Sample.mdb"), Some("LEUKEM2")).unwrap();
     let r = kmsurvival(&d, "SURVTIME", Some("TREATMENT"), "CENSORED", "0", 0.95).unwrap();
     let (lr, wil) = r.tests.unwrap();

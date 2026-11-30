@@ -12,6 +12,7 @@ csv.workspace = true
 calamine.workspace = true
 rusqlite.workspace = true
 postgres.workspace = true
+jetdb.workspace = true
 
 [dev-dependencies]
 rusqlite.workspace = true

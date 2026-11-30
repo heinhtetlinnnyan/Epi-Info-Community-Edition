@@ -43,9 +43,6 @@ fn fixture_model() {
 #[test]
 fn oswego_models() {
     let Some(dir) = std::env::var_os("EPI_SAMPLES").map(PathBuf::from) else { return };
-    if !epi_data::mdb::mdbtools_available() {
-        return;
-    }
     let d = epi_data::open(&dir.join("Sample/Sample.mdb"), Some("Oswego")).unwrap();
     let terms: Vec<TermSpec> = ["SEX", "ILL", "VANILLA*SEX"].map(TermSpec::parse).into();
     let r = regress(&d, "AGE", &terms, 0.95).unwrap();

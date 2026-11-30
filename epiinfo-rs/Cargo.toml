@@ -24,6 +24,7 @@ shapefile = "0.6"
 ureq = "2"
 rusqlite = { version = "0.32", features = ["bundled"] }
 postgres = "0.19"
+jetdb = "0.3"
 libm = "0.2"
 eframe = "0.37"
 egui_extras = { version = "0.37", default-features = false }

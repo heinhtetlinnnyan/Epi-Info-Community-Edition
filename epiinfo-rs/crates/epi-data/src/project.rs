@@ -649,8 +649,7 @@ impl Project {
     }
 
     /// Import an Epi Info 7 Access project (.mdb) as a new SQLite project at
-    /// `dest`, with its forms, fields and records, ready for entry. (Reading
-    /// .mdb needs mdbtools.)
+    /// `dest`, with its forms, fields and records, ready for entry.
     pub fn import_mdb(mdb: &Path, dest: &Path) -> Result<Project, DataError> {
         if crate::db::is_url(&dest.to_string_lossy()) {
             return Err(DataError::Format("import into a project file (.db) first; copying into PostgreSQL comes later".into()));

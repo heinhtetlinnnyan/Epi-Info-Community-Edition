@@ -130,9 +130,6 @@ fn oswego_incubation_hours() {
 fn oswego_program() {
     use epi_analysis::program::{parse, Session};
     let Some(dir) = std::env::var_os("EPI_SAMPLES").map(PathBuf::from) else { return };
-    if !epi_data::mdb::mdbtools_available() {
-        return;
-    }
     let program = parse(r#"
 * Oswego church supper, April 1940
 READ {Sample.mdb}:Oswego

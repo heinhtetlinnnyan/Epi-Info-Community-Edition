@@ -43,9 +43,6 @@ fn numeric_bins_and_columns_on_fixture() {
 #[test]
 fn oswego_hourly_curve() {
     let Some(dir) = std::env::var_os("EPI_SAMPLES").map(PathBuf::from) else { return };
-    if !epi_data::mdb::mdbtools_available() {
-        return;
-    }
     let d = epi_data::open(&dir.join("Sample/Sample.mdb"), Some("Oswego")).unwrap();
     let g = epi_curve(&d, "DATEONSET", None, None, None).unwrap();
     assert_eq!(g.labels.first().unwrap(), "04-18 15:00");
