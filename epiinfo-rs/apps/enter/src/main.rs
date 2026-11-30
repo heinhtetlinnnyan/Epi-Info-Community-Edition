@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 mod design;
+mod dictionary;
 mod model;
 use design::{Action, Ask, Designer};
 use model::{Entry, Position};

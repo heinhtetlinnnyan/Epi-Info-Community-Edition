@@ -135,3 +135,19 @@ mod tests {
         assert_eq!(file_name("", "x.pgm"), "x.pgm");
     }
 }
+
+/// Open a file with the computer's own program for it (a web page in the
+/// browser, a folder in the file manager).
+pub fn open_with_desktop(path: &Path) -> String {
+    let program = if cfg!(target_os = "macos") {
+        "open"
+    } else if cfg!(target_os = "windows") {
+        "explorer"
+    } else {
+        "xdg-open"
+    };
+    match std::process::Command::new(program).arg(path).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn() {
+        Ok(_) => format!("Opened {}", path.display()),
+        Err(e) => format!("Could not open {} ({program}: {e})", path.display()),
+    }
+}

@@ -629,6 +629,19 @@ pub fn editor(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer) {
     ui.separator();
     ui.horizontal(|ui| {
         ui.label(egui::RichText::new(format!("Form {}", form.name)).strong());
+        if ui.small_button("Data dictionary").on_hover_text("Every field, its question, type, choices and rules, as a web page to read, print or share").clicked() {
+            let rules = e.project.rules(&form).unwrap_or_default();
+            let project = e.project.path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+            let html = crate::dictionary::html(&project, &form, &rules);
+            let out = epi_data::resolve(&std::env::current_dir().unwrap_or_default(), &format!("~/Documents/EpiInfo/{}-{}-dictionary.html", project, form.name));
+            if let Some(dir) = out.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            d.message = match std::fs::write(&out, html) {
+                Ok(()) => epi_ui::files::open_with_desktop(&out),
+                Err(err) => format!("Could not save the dictionary: {err}"),
+            };
+        }
         if ui.small_button("Delete this form…").clicked() {
             d.ask = Some(Ask::DeleteForm(form.name.clone()));
         }
