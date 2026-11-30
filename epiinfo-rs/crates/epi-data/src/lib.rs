@@ -199,6 +199,30 @@ impl Dataset {
         }
     }
 
+    /// As [`take_rows`](Self::take_rows); `None` gives a missing value.
+    pub fn take_rows_opt(&self, rows: &[Option<usize>]) -> Dataset {
+        fn pick<T: Clone>(v: &[Option<T>], rows: &[Option<usize>]) -> Vec<Option<T>> {
+            rows.iter().map(|r| r.and_then(|i| v[i].clone())).collect()
+        }
+        Dataset {
+            columns: self
+                .columns
+                .iter()
+                .map(|c| Column {
+                    name: c.name.clone(),
+                    labels: c.labels.clone(),
+                    data: match &c.data {
+                        ColumnData::Number(v) => ColumnData::Number(pick(v, rows)),
+                        ColumnData::Text(v) => ColumnData::Text(pick(v, rows)),
+                        ColumnData::YesNo(v) => ColumnData::YesNo(pick(v, rows)),
+                        ColumnData::Date(v) => ColumnData::Date(pick(v, rows)),
+                        ColumnData::DateTime(v) => ColumnData::DateTime(pick(v, rows)),
+                    },
+                })
+                .collect(),
+        }
+    }
+
     pub fn names(&self) -> Vec<&str> {
         self.columns.iter().map(|c| c.name.as_str()).collect()
     }

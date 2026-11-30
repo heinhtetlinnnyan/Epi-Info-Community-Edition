@@ -52,6 +52,8 @@ pub struct Session {
     pub output: String,
     /// Charts drawn so far (GRAPH, KMSURVIVAL), in order.
     pub graphs: Vec<epi_graph::Chart>,
+    /// Tables made in this session (SUMMARIZE ... TO name), for READ name.
+    pub tables: Vec<(String, Dataset)>,
 }
 
 impl Session {
@@ -91,6 +93,20 @@ impl Session {
         };
         let rows: Vec<usize> = order.into_iter().filter(|&i| sel[i]).collect();
         Ok(subset(d, &rows))
+    }
+
+    /// The records of a MERGE / RELATE source.
+    fn source(&self, src: &super::parser::Source) -> Result<Dataset, String> {
+        if src.file {
+            let p = epi_data::resolve(&self.base_dir, &src.path);
+            epi_data::open(&p, src.what.as_deref()).map_err(|e| e.to_string())
+        } else {
+            self.tables
+                .iter()
+                .find(|(n, _)| n.eq_ignore_ascii_case(&src.path))
+                .map(|(_, d)| d.clone())
+                .ok_or_else(|| format!("there is no table called \"{}\" in this session; give a file in braces, e.g. {{lab.csv}}", src.path))
+        }
     }
 
     /// Keep a chart and note it in the output.
@@ -270,6 +286,57 @@ impl Session {
                 let cur = self.current(line)?;
                 let r = crate::complex::cs_means(&cur, var, by.as_deref(), design, 0.95).map_err(|e| fail(e.to_string()))?;
                 self.say(report::cs_means(&r, 0.95));
+            }
+            Stmt::ReadTable(name) => {
+                let d = self
+                    .tables
+                    .iter()
+                    .find(|(n, _)| n.eq_ignore_ascii_case(name))
+                    .map(|(_, d)| d.clone())
+                    .ok_or_else(|| fail(format!("there is no table called \"{name}\" in this session (make one with SUMMARIZE ... TO {name}, or READ a file in braces)")))?;
+                self.say(format!("\n  READ {name}: {} records, {} variables\n", d.rows(), d.columns.len()));
+                self.data = Some(d);
+                self.selected = None;
+                self.order = None;
+            }
+            Stmt::Summarize { aggs, to, strata, weight } => {
+                let cur = weighted(self.current(line)?, weight).map_err(|m| fail(m))?;
+                let t = crate::combine::summarize(&cur, aggs, strata).map_err(|m| fail(m))?;
+                let note = if strata.is_empty() { String::new() } else { format!(" by {}", strata.join(", ")) };
+                self.say(format!("\n  SUMMARIZE{note}: {} row(s) to {to} (READ {to} to use it)\n{}", t.rows(), table_text(&t, &t.columns.iter().collect::<Vec<_>>())));
+                self.tables.retain(|(n, _)| !n.eq_ignore_ascii_case(to));
+                self.tables.push((to.clone(), t));
+            }
+            Stmt::Merge { source, keys, mode } => {
+                let other = self.source(source).map_err(|m| fail(m))?;
+                let cur = self.data(line)?.clone();
+                let (d, r) = crate::combine::merge(&cur, &other, keys, *mode).map_err(|m| fail(m))?;
+                let mut note = format!("\n  MERGE: {} record(s) updated, {} added; now {} records, {} variables\n", r.updated, r.appended, d.rows(), d.columns.len());
+                for (f, n) in &r.not_converted {
+                    note += &format!("  ({n} value(s) of {f} did not fit the field's kind and were left as they were)\n");
+                }
+                self.say(note);
+                self.data = Some(d);
+                self.selected = None;
+                self.order = None;
+            }
+            Stmt::Relate { source, keys, all } => {
+                let other = self.source(source).map_err(|m| fail(m))?;
+                let prefix = std::path::Path::new(&source.path).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "related".into());
+                let prefix = source.what.clone().unwrap_or(prefix);
+                let cur = self.data(line)?.clone();
+                let (d, r) = crate::combine::relate(&cur, &other, keys, *all, &prefix).map_err(|m| fail(m))?;
+                self.say(format!(
+                    "\n  RELATE: {} record(s) matched, {} without a match{}; now {} records, {} variables\n",
+                    r.matched,
+                    r.unmatched,
+                    if *all { " (kept)" } else { " (left out: MATCHING)" },
+                    r.rows,
+                    d.columns.len()
+                ));
+                self.data = Some(d);
+                self.selected = None;
+                self.order = None;
             }
             Stmt::Write { mode, format, path, table, vars, except } => {
                 let cur = self.current(line)?;
@@ -453,27 +520,7 @@ impl Session {
                         .map(|v| cur.column(v).ok_or_else(|| fail(format!("there is no variable called \"{v}\""))))
                         .collect::<Result<_, _>>()?
                 };
-                let text: Vec<Vec<String>> = (0..cur.rows())
-                    .map(|i| cols.iter().map(|c| c.label(i).unwrap_or_else(|| "(.)".into())).collect())
-                    .collect();
-                let w: Vec<usize> = cols
-                    .iter()
-                    .enumerate()
-                    .map(|(j, c)| text.iter().map(|r| r[j].chars().count()).max().unwrap_or(0).max(c.name.chars().count()))
-                    .collect();
-                let mut out = String::from("\n  ");
-                for (c, w) in cols.iter().zip(&w) {
-                    out += &format!("{:<w$}  ", c.name);
-                }
-                out = out.trim_end().to_string() + "\n";
-                for r in &text {
-                    out += "  ";
-                    for (v, w) in r.iter().zip(&w) {
-                        out += &format!("{v:<w$}  ");
-                    }
-                    out = out.trim_end().to_string() + "\n";
-                }
-                self.say(out);
+                self.say(table_text(&cur, &cols));
             }
             Stmt::Sort { keys } => {
                 let d = self.data(line)?;
@@ -523,6 +570,29 @@ impl Session {
         debug_assert_eq!(d.column(name).unwrap().data.len(), n);
         Ok(())
     }
+}
+
+/// Records as a text table (LIST, SUMMARIZE): labels, (.) for missing.
+fn table_text(d: &Dataset, cols: &[&Column]) -> String {
+    let text: Vec<Vec<String>> = (0..d.rows()).map(|i| cols.iter().map(|c| c.label(i).unwrap_or_else(|| "(.)".into())).collect()).collect();
+    let w: Vec<usize> = cols
+        .iter()
+        .enumerate()
+        .map(|(j, c)| text.iter().map(|r| r[j].chars().count()).max().unwrap_or(0).max(c.name.chars().count()))
+        .collect();
+    let mut out = String::from("\n  ");
+    for (c, w) in cols.iter().zip(&w) {
+        out += &format!("{:<w$}  ", c.name);
+    }
+    out = out.trim_end().to_string() + "\n";
+    for r in &text {
+        out += "  ";
+        for (v, w) in r.iter().zip(&w) {
+            out += &format!("{v:<w$}  ");
+        }
+        out = out.trim_end().to_string() + "\n";
+    }
+    out
 }
 
 /// With WEIGHTVAR: each record repeated by its weight (frequency weights).

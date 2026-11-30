@@ -82,6 +82,14 @@ pub enum Stmt {
     KmSurvival { time: String, group: String, status: String, failure: String, weight: Option<String> },
     /// GRAPH var [* by] GRAPHTYPE="Epi Curve" [STRATAVAR=x] [INTERVAL="6 Hours"] ...
     Graph(GraphSpec),
+    /// READ TableName: a table made in this session (SUMMARIZE ... TO)
+    ReadTable(String),
+    /// SUMMARIZE name::FUNC(var), ... TO table [STRATAVAR=...] [WEIGHTVAR=w]
+    Summarize { aggs: Vec<crate::combine::Aggregate>, to: String, strata: Vec<String>, weight: Option<String> },
+    /// MERGE source KEY::KEY [AND ...] [APPEND|UPDATE]
+    Merge { source: Source, keys: Vec<(String, String)>, mode: crate::combine::MergeMode },
+    /// RELATE source KEY::KEY [AND ...] [ALL|MATCHING]
+    Relate { source: Source, keys: Vec<(String, String)>, all: bool },
     /// WRITE [REPLACE|APPEND] "Text"|"Epi7" {file}[:table] * [EXCEPT vars] | vars
     Write { mode: Option<String>, format: String, path: String, table: Option<String>, vars: Vec<String>, except: Vec<String> },
     /// COXPH time = terms * status (failure value) [STRATAVAR=...]
@@ -93,6 +101,16 @@ pub enum Stmt {
     Typeout(String),
     /// A command this rebuild does not run yet (kept so the rest runs).
     Unsupported { command: String, line: usize },
+}
+
+/// Where MERGE / RELATE take records from: a file ({path}[:table]) or a
+/// table made in this session (a bare name).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Source {
+    pub path: String,
+    pub what: Option<String>,
+    /// false: `path` names a session table
+    pub file: bool,
 }
 
 /// A GRAPH command's settings.
@@ -366,6 +384,102 @@ impl Parser {
         Ok(Stmt::Graph(g))
     }
 
+    /// `::` (two ':' tokens)
+    fn double_colon(&mut self) -> Result<(), ParseError> {
+        self.expect_op(":")?;
+        self.expect_op(":")
+    }
+
+    /// SUMMARIZE N::COUNT(), MeanAge::AVG(AGE) TO ByVillage STRATAVAR=VILLAGE
+    fn summarize(&mut self, line: usize) -> Result<Stmt, ParseError> {
+        let mut aggs = Vec::new();
+        while !self.is_kw("TO") {
+            if self.at_eol() {
+                return Err(self.err_at(line, "SUMMARIZE needs TO and a table name, e.g. SUMMARIZE N::COUNT() TO Counts".into()));
+            }
+            if self.is_op(",") {
+                self.pos += 1;
+                continue;
+            }
+            let name = self.ident("a name for the result, e.g. N::COUNT()")?;
+            self.double_colon()?;
+            let func = self.ident("a function: COUNT, SUM, AVG, MIN, MAX, FIRST, LAST, STDEV, VAR")?;
+            self.expect_op("(")?;
+            let var = if self.is_op(")") { None } else { Some(self.ident("a variable")?) };
+            self.expect_op(")")?;
+            aggs.push(crate::combine::Aggregate { name, func, var });
+        }
+        self.pos += 1; // TO
+        let to = self.ident("the table name after TO")?;
+        let (mut strata, mut weight) = (Vec::new(), None);
+        while !self.at_eol() {
+            if self.is_kw("STRATAVAR") {
+                self.pos += 1;
+                self.expect_op("=")?;
+                while matches!(self.peek(), Some(Token { tok: Tok::Ident(_), .. })) && !self.is_kw("WEIGHTVAR") {
+                    strata.push(self.ident("a variable")?);
+                }
+            } else if self.is_kw("WEIGHTVAR") {
+                self.pos += 1;
+                self.expect_op("=")?;
+                weight = Some(self.ident("the weight variable")?);
+            } else {
+                return Err(self.err("expected STRATAVAR= or WEIGHTVAR= after the table name"));
+            }
+        }
+        self.skip_newlines();
+        if aggs.is_empty() {
+            return Err(self.err_at(line, "SUMMARIZE needs at least one result, e.g. N::COUNT()".into()));
+        }
+        Ok(Stmt::Summarize { aggs, to, strata, weight })
+    }
+
+    /// MERGE {file}[:table] ID::ID [AND K::K] [APPEND|UPDATE];
+    /// RELATE {file}[:table] ID::CASEID [ALL|MATCHING]
+    fn merge_relate(&mut self, line: usize, merge: bool) -> Result<Stmt, ParseError> {
+        let cmd = if merge { "MERGE" } else { "RELATE" };
+        let source = match self.next() {
+            Some(Tok::Brace(p)) | Some(Tok::Str(p)) => {
+                let what = if self.is_op(":") && !matches!(self.toks.get(self.pos + 1), Some(Token { tok: Tok::Op(":"), .. })) {
+                    self.pos += 1;
+                    Some(self.ident("a form or table name after ':'")?)
+                } else {
+                    None
+                };
+                Source { path: p, what, file: true }
+            }
+            Some(Tok::Ident(t)) => Source { path: t, what: None, file: false },
+            _ => return Err(self.err_at(line, format!("{cmd} needs a file, e.g. {cmd} {{lab.csv}} ID::ID"))),
+        };
+        let mut keys = Vec::new();
+        let (mut mode, mut all) = (crate::combine::MergeMode::Both, true);
+        while !self.at_eol() {
+            if self.is_kw("AND") {
+                self.pos += 1;
+                continue;
+            }
+            if merge && (self.is_kw("APPEND") || self.is_kw("UPDATE")) {
+                mode = if self.is_kw("APPEND") { crate::combine::MergeMode::Append } else { crate::combine::MergeMode::Update };
+                self.pos += 1;
+                continue;
+            }
+            if !merge && (self.is_kw("ALL") || self.is_kw("MATCHING")) {
+                all = self.is_kw("ALL");
+                self.pos += 1;
+                continue;
+            }
+            let a = self.ident("a key: CURRENTFIELD::OTHERFIELD")?;
+            self.double_colon()?;
+            let b = self.ident("the other file's key field after ::")?;
+            keys.push((a, b));
+        }
+        self.skip_newlines();
+        if keys.is_empty() {
+            return Err(self.err_at(line, format!("{cmd} needs the key that links the records, e.g. ID::ID")));
+        }
+        Ok(if merge { Stmt::Merge { source, keys, mode } } else { Stmt::Relate { source, keys, all } })
+    }
+
     /// WRITE REPLACE "Text" {out.csv} *
     /// WRITE APPEND "Epi7" {project.db}:Cases AGE SEX ILL
     /// WRITE "Text" {out.csv} * EXCEPT NAME
@@ -528,6 +642,13 @@ impl Parser {
         let line = self.line();
         let cmd = self.ident("a command")?;
         match cmd.to_ascii_uppercase().as_str() {
+            "READ" if matches!(self.peek(), Some(Token { tok: Tok::Ident(_), .. })) => {
+                let name = self.ident("a table name")?;
+                self.rest_of_line();
+                Ok(Stmt::ReadTable(name))
+            }
+            "SUMMARIZE" => self.summarize(line),
+            "MERGE" | "RELATE" => self.merge_relate(line, cmd.eq_ignore_ascii_case("MERGE")),
             "READ" => {
                 let path = match self.next() {
                     Some(Tok::Brace(s)) | Some(Tok::Str(s)) => s,

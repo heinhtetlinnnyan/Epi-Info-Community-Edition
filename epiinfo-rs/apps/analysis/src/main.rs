@@ -38,6 +38,9 @@ const COMMANDS: &[(&str, &[(&str, &str)])] = &[
             ("IF", "IF AGE >= 15 THEN\n  ASSIGN ADULT = (+)\nELSE\n  ASSIGN ADULT = (-)\nEND"),
             ("TYPEOUT", "TYPEOUT \"Note\""),
             ("WRITE", "WRITE REPLACE \"Text\" {out.csv} *"),
+            ("SUMMARIZE", "SUMMARIZE N::COUNT(), MeanAge::AVG(AGE) TO Summary STRATAVAR=GROUP\nREAD Summary"),
+            ("MERGE", "MERGE {other.csv} ID::ID"),
+            ("RELATE", "RELATE {lab.csv} ID::CASEID"),
         ],
     ),
     (

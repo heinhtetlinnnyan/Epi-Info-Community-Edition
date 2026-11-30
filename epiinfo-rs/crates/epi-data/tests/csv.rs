@@ -76,3 +76,13 @@ fn missing_file_names_the_path() {
     let e = epi_data::open(std::path::Path::new("/no/such/place/data.csv"), None).unwrap_err().to_string();
     assert!(e.contains("there is no file at \"/no/such/place/data.csv\""), "{e}");
 }
+
+/// Codes with a leading zero stay text (phone numbers, IDs); plain numbers,
+/// 0 and 0.5 stay numbers.
+#[test]
+fn leading_zeros_stay_text() {
+    let col = |vals: &[&str]| epi_data::csv_reader::infer(vals.iter().map(|v| Some(v.to_string())).collect());
+    assert!(matches!(col(&["0911", "0922"]), epi_data::ColumnData::Text(_)));
+    assert!(matches!(col(&["007", "12"]), epi_data::ColumnData::Text(_)));
+    assert!(matches!(col(&["0", "0.5", "12", "-0.25"]), epi_data::ColumnData::Number(_)));
+}

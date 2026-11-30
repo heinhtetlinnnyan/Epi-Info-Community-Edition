@@ -55,7 +55,7 @@ fn yes_no(s: &str) -> Option<bool> {
 }
 
 /// Pick the column's kind from its values.
-pub(crate) fn infer(values: Vec<Option<String>>) -> ColumnData {
+pub fn infer(values: Vec<Option<String>>) -> ColumnData {
     let present = || values.iter().flatten();
     if present().next().is_none() {
         return ColumnData::Text(values);
@@ -63,7 +63,12 @@ pub(crate) fn infer(values: Vec<Option<String>>) -> ColumnData {
     if present().all(|v| yes_no(v).is_some()) {
         return ColumnData::YesNo(values.iter().map(|v| v.as_deref().and_then(yes_no)).collect());
     }
-    if present().all(|v| v.parse::<f64>().is_ok_and(f64::is_finite)) {
+    // codes with a leading zero (phone numbers, IDs like 007) stay text
+    let leading_zero = |v: &String| {
+        let t = v.trim().trim_start_matches(['-', '+']);
+        t.len() > 1 && t.starts_with('0') && t.as_bytes()[1].is_ascii_digit()
+    };
+    if present().all(|v| v.parse::<f64>().is_ok_and(f64::is_finite)) && !present().any(leading_zero) {
         return ColumnData::Number(values.iter().map(|v| v.as_deref().and_then(|s| s.parse().ok())).collect());
     }
     // Dates with a time of day anywhere make a date-time column.
