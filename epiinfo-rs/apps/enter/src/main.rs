@@ -40,6 +40,8 @@ struct App {
     import_from: String,
     import_error: Option<String>,
     shot: Option<Screenshot>,
+    /// The system's Open / Save window.
+    files: epi_ui::files::FileWindow,
     /// Related forms opened from parent records, outermost first: where to
     /// come back to (form, its parent filter, record, button text).
     trail: Vec<Back>,
@@ -96,6 +98,7 @@ impl App {
             import_error: None,
             shot: shot.map(|path| Screenshot { path, frames: 0, requested: false, done: Arc::new(AtomicBool::new(false)) }),
             trail: Vec::new(),
+            files: Default::default(),
         };
         if file.is_some() {
             app.open_project(form.as_deref());
@@ -300,8 +303,11 @@ impl App {
         ui.horizontal(|ui| {
             ui.heading("Enter");
             ui.add_space(12.0);
-            ui.add(egui::TextEdit::singleline(&mut self.path).hint_text("project.db").desired_width(300.0));
-            if ui.button("Open").clicked() {
+            if ui.button("Open…").on_hover_text("Open a project (.db)").clicked() {
+                self.files.show(ui.ctx(), "open", "Open a project", epi_ui::files::start_dir(&self.path), epi_ui::files::PROJECT, None);
+            }
+            let r = ui.add(egui::TextEdit::singleline(&mut self.path).hint_text("or type a path and press Enter").desired_width(260.0));
+            if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 self.open_project(None);
             }
             if ui.button("Demo project").on_hover_text(format!("Make (or open) {DEMO}: a small outbreak form to try")).clicked() {
@@ -465,13 +471,16 @@ impl App {
                 }
             }
         }
-        ui.label("Type a project file at the top and press Open, press Demo project to try one, or start a new project:");
+        ui.label("Press Open… at the top to choose a project, press Demo project to try one, or start a new project:");
         ui.add_space(12.0);
         ui.add_space(18.0);
         ui.label(egui::RichText::new("Import an Epi Info project").strong());
         ui.label(egui::RichText::new("an Epi Info 7 Access project (.mdb): its forms, fields and records, ready to enter into").small().weak());
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.import_from).hint_text("~/Documents/old/Sample.mdb").desired_width(300.0));
+            if ui.button("Choose and import…").on_hover_text("Pick the .mdb; a copy is made in ~/Documents/EpiInfo").clicked() {
+                self.files.show(ui.ctx(), "import", "Import an Epi Info 7 project", epi_ui::files::start_dir(&self.import_from), epi_ui::files::MDB, None);
+            }
+            ui.add(egui::TextEdit::singleline(&mut self.import_from).hint_text("or type ~/Documents/old/Sample.mdb").desired_width(260.0));
             if ui.button("Import").clicked() {
                 self.import_project();
             }
@@ -485,6 +494,10 @@ impl App {
             Action::Open(path) => {
                 self.path = path;
                 self.open_project(None);
+            }
+            Action::ChooseNew => {
+                let name = epi_ui::files::file_name(&self.designer.new_project, "survey.db");
+                self.files.show(ui.ctx(), "new", "New project", epi_ui::files::start_dir(&self.designer.new_project), epi_ui::files::PROJECT, Some(&name));
             }
             Action::None => {}
         }
@@ -827,6 +840,25 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.screenshot_step(&ctx);
+        if let Some((tag, p)) = self.files.take() {
+            let path = p.display().to_string();
+            match tag.as_str() {
+                "open" => {
+                    self.path = path;
+                    self.open_project(None);
+                }
+                "import" => {
+                    self.import_from = path;
+                    self.import_project();
+                }
+                "new" => {
+                    self.designer.new_project = path;
+                    self.designer.existing = None;
+                    self.designer.create_error = None;
+                }
+                _ => {}
+            }
+        }
         // keys
         let (save, new, next, prev) = ctx.input_mut(|i| {
             (

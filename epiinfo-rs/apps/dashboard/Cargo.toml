@@ -19,4 +19,3 @@ epi-ui.workspace = true
 eframe = { workspace = true, features = ["persistence"] }
 egui_extras = { workspace = true, features = ["svg", "svg_text"] }
 image.workspace = true
-rfd.workspace = true

@@ -33,26 +33,8 @@ struct App {
     run_id: u64,
     dirty: bool,
     shot: Option<Shot>,
-    /// Files chosen in the system's Open/Save window.
-    picked: Option<std::sync::mpsc::Receiver<Picked>>,
-}
-
-/// What a file window was opened for, and the file chosen.
-enum Picked {
-    Data(PathBuf),
-    Open(PathBuf),
-    Save(PathBuf),
-}
-
-/// The folder a file window starts in: the file's own, else
-/// ~/Documents/EpiInfo, else home.
-fn start_dir(file: &str, base: &std::path::Path) -> PathBuf {
-    let p = epi_data::resolve(base, file.trim());
-    if let Some(d) = p.parent().filter(|d| !file.trim().is_empty() && d.is_dir()) {
-        return d.to_path_buf();
-    }
-    let docs = epi_data::resolve(base, "~/Documents/EpiInfo");
-    if docs.is_dir() { docs } else { epi_data::resolve(base, "~") }
+    /// The system's Open / Save window.
+    files: epi_ui::files::FileWindow,
 }
 
 struct Shot {
@@ -76,7 +58,7 @@ impl App {
             last_run: Instant::now(),
             run_id: 0,
             dirty: false,
-            picked: None,
+            files: Default::default(),
             shot: shot.map(|path| Shot { path, frames: 0, requested: false, done: Arc::new(AtomicBool::new(false)) }),
         };
         if file.is_some() {
@@ -85,50 +67,29 @@ impl App {
         app
     }
 
-    /// Show the system's file window (on its own thread, so this window
-    /// keeps drawing); the choice arrives in `picked`.
     fn choose(&mut self, ctx: &egui::Context, what: &'static str) {
-        let (tx, rx) = std::sync::mpsc::channel();
-        self.picked = Some(rx);
-        let dir = match what {
-            "data" => start_dir(&self.dash.source, &self.base()),
-            _ => start_dir(&self.file, &std::env::current_dir().unwrap_or_default()),
-        };
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            let d = rfd::FileDialog::new().set_directory(dir);
-            let got = match what {
-                "data" => d
-                    .set_title("Choose the data")
-                    .add_filter("Data (CSV, Excel, Epi Info project)", &["csv", "txt", "xlsx", "xls", "xlsm", "ods", "db", "sqlite", "mdb"])
-                    .add_filter("All files", &["*"])
-                    .pick_file()
-                    .map(Picked::Data),
-                "open" => d.set_title("Open a dashboard").add_filter("Dashboard / Analysis program", &["pgm"]).pick_file().map(Picked::Open),
-                _ => d.set_title("Save the dashboard").add_filter("Dashboard / Analysis program", &["pgm"]).set_file_name("dashboard.pgm").save_file().map(Picked::Save),
-            };
-            if let Some(g) = got {
-                let _ = tx.send(g);
-            }
-            ctx.request_repaint();
-        });
+        use epi_ui::files::{start_dir, DATA, PROGRAM};
+        let data = epi_data::resolve(&self.base(), self.dash.source.trim()).display().to_string();
+        match what {
+            "data" => self.files.show(ctx, "data", "Choose the data", start_dir(if self.dash.source.trim().is_empty() { "" } else { &data }), DATA, None),
+            "open" => self.files.show(ctx, "open", "Open a dashboard", start_dir(&self.file), PROGRAM, None),
+            _ => self.files.show(ctx, "save", "Save the dashboard", start_dir(&self.file), PROGRAM, Some(&epi_ui::files::file_name(&self.file, "dashboard.pgm"))),
+        }
     }
 
     fn take_picked(&mut self) {
-        let Some(rx) = &self.picked else { return };
-        let Ok(p) = rx.try_recv() else { return };
-        self.picked = None;
-        match p {
-            Picked::Data(f) => {
+        let Some((tag, f)) = self.files.take() else { return };
+        match tag.as_str() {
+            "data" => {
                 self.dash.source = f.display().to_string();
                 self.dash.form.clear();
                 self.open_data();
             }
-            Picked::Open(f) => {
+            "open" => {
                 self.file = f.display().to_string();
                 self.open_file();
             }
-            Picked::Save(f) => {
+            _ => {
                 self.file = f.with_extension("pgm").display().to_string();
                 self.save_file();
             }

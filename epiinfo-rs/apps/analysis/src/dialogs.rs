@@ -71,6 +71,23 @@ fn opt_strata(s: &str) -> String {
     if s.is_empty() { String::new() } else { format!(" STRATAVAR={}", q(s)) }
 }
 
+impl ReadD {
+    /// List the file's forms, tables or sheets (picking the first).
+    pub fn look(&mut self) {
+        let here = std::env::current_dir().unwrap_or_default();
+        match epi_data::parts(&epi_data::resolve(&here, &self.path)) {
+            Ok(p) => {
+                self.note = if p.is_empty() { "Nothing to choose: the file is one table.".into() } else { format!("{} found", p.len()) };
+                if !p.iter().any(|x| x.eq_ignore_ascii_case(&self.part)) {
+                    self.part = p.first().cloned().unwrap_or_default();
+                }
+                self.parts = p;
+            }
+            Err(e) => self.note = e.to_string(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct ReadD {
     pub path: String,
@@ -78,6 +95,8 @@ pub struct ReadD {
     /// Forms/tables/sheets found in the file.
     pub parts: Vec<String>,
     pub note: String,
+    /// Choose… was pressed: the window shows the system's file window.
+    pub browse: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -191,6 +210,8 @@ pub struct WriteD {
     pub table: String,
     /// empty = all
     pub vars: Vec<String>,
+    /// Choose… was pressed: the window shows the system's save window.
+    pub browse: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -362,16 +383,12 @@ impl Dialog {
             Dialog::Read(d) => {
                 ui.label("File");
                 ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut d.path).hint_text(".csv  .xlsx  .db  .mdb").desired_width(320.0));
+                    if ui.button("Choose…").on_hover_text("Pick the file: CSV, Excel, Epi Info project").clicked() {
+                        d.browse = true;
+                    }
+                    ui.add(egui::TextEdit::singleline(&mut d.path).hint_text(".csv  .xlsx  .db  .mdb").desired_width(300.0));
                     if ui.button("Look inside").on_hover_text("List the forms, tables or sheets").clicked() {
-                        let here = std::env::current_dir().unwrap_or_default();
-                        match epi_data::parts(&epi_data::resolve(&here, &d.path)) {
-                            Ok(p) => {
-                                d.note = if p.is_empty() { "Nothing to choose: the file is one table.".into() } else { format!("{} found", p.len()) };
-                                d.parts = p;
-                            }
-                            Err(e) => d.note = e.to_string(),
-                        }
+                        d.look();
                     }
                 });
                 ui.end_row();
@@ -539,7 +556,12 @@ impl Dialog {
                 });
                 ui.end_row();
                 ui.label("File");
-                ui.add(egui::TextEdit::singleline(&mut d.path).desired_width(320.0));
+                ui.horizontal(|ui| {
+                    if ui.button("Choose…").on_hover_text("Pick where to write").clicked() {
+                        d.browse = true;
+                    }
+                    ui.add(egui::TextEdit::singleline(&mut d.path).desired_width(300.0));
+                });
                 ui.end_row();
                 if d.database {
                     ui.label("Table");
@@ -779,7 +801,7 @@ mod tests {
             Dialog::Sort(SimpleD { text: "AGE".into(), descending: true, ..Default::default() }),
             Dialog::Select(SimpleD { text: "AGE > 10".into(), ..Default::default() }),
             Dialog::Write(WriteD { path: "~/out.csv".into(), mode: "REPLACE", ..Default::default() }),
-            Dialog::Write(WriteD { path: "/data/p.db".into(), mode: "APPEND", database: true, table: "Cases".into(), vars: vec!["AGE".into(), "Onset date".into()] }),
+            Dialog::Write(WriteD { path: "/data/p.db".into(), mode: "APPEND", database: true, table: "Cases".into(), vars: vec!["AGE".into(), "Onset date".into()], browse: false }),
         ];
         for d in all {
             let c = d.command().unwrap();

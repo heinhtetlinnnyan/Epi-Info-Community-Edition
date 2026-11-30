@@ -260,6 +260,8 @@ pub enum Action {
     NewProject(String, String),
     /// Open a project that already exists.
     Open(String),
+    /// Choose the new project's file in the system's save window.
+    ChooseNew,
 }
 
 /// The left column: pages and their fields.
@@ -661,7 +663,12 @@ pub fn new_project_panel(ui: &mut egui::Ui, d: &mut Designer) -> Action {
     ui.label(egui::RichText::new("New project").strong());
     egui::Grid::new("newproj").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
         ui.label("File");
-        ui.add(egui::TextEdit::singleline(&mut d.new_project).hint_text("~/Documents/EpiInfo/survey.db").desired_width(300.0));
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut d.new_project).hint_text("~/Documents/EpiInfo/survey.db").desired_width(300.0));
+            if ui.button("Choose…").on_hover_text("Pick the folder and name").clicked() {
+                act = Action::ChooseNew;
+            }
+        });
         ui.end_row();
         ui.label("First form");
         ui.add(egui::TextEdit::singleline(&mut d.new_project_form).desired_width(160.0));

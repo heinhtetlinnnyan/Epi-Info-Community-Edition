@@ -1,0 +1,100 @@
+//! The system's Open / Save file window (Windows, macOS, Linux), shown on
+//! its own thread so the app keeps drawing; the choice arrives later.
+
+use eframe::egui;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{channel, Receiver};
+
+/// Data files Analysis and the Dashboard read.
+pub const DATA: (&str, &[&str]) = ("Data (CSV, Excel, Epi Info project)", &["csv", "txt", "xlsx", "xls", "xlsm", "ods", "db", "sqlite", "mdb"]);
+/// Epi Info projects made here (SQLite).
+pub const PROJECT: (&str, &[&str]) = ("Epi Info project (.db)", &["db"]);
+/// Old Epi Info 7 projects (Access).
+pub const MDB: (&str, &[&str]) = ("Epi Info 7 project (.mdb)", &["mdb"]);
+/// Analysis programs and dashboards.
+pub const PROGRAM: (&str, &[&str]) = ("Analysis program (.pgm)", &["pgm"]);
+/// What WRITE makes.
+pub const OUTPUT: (&str, &[&str]) = ("CSV or project (.csv, .db)", &["csv", "db"]);
+
+/// One file window at a time; `tag` says what it was for.
+#[derive(Default)]
+pub struct FileWindow {
+    rx: Option<Receiver<(String, PathBuf)>>,
+}
+
+impl FileWindow {
+    /// Show the window. `save_as`: a save window with this file name;
+    /// None: an open window. `start`: the folder it opens in.
+    pub fn show(&mut self, ctx: &egui::Context, tag: &str, title: &str, start: PathBuf, filter: (&str, &[&str]), save_as: Option<&str>) {
+        let (tx, rx) = channel();
+        self.rx = Some(rx);
+        let (tag, title, ctx) = (tag.to_string(), title.to_string(), ctx.clone());
+        let (fname, exts): (String, Vec<String>) = (filter.0.to_string(), filter.1.iter().map(|e| e.to_string()).collect());
+        let save_as = save_as.map(str::to_string);
+        std::thread::spawn(move || {
+            let d = rfd::FileDialog::new().set_title(&title).set_directory(start).add_filter(&fname, &exts);
+            let got = match save_as {
+                Some(name) => d.set_file_name(&name).save_file(),
+                None => d.add_filter("All files", &["*"]).pick_file(),
+            };
+            if let Some(p) = got {
+                let _ = tx.send((tag, p));
+            }
+            ctx.request_repaint();
+        });
+    }
+
+    /// The file chosen, once (tag, path).
+    pub fn take(&mut self) -> Option<(String, PathBuf)> {
+        let got = self.rx.as_ref()?.try_recv().ok();
+        if got.is_some() {
+            self.rx = None;
+        }
+        got
+    }
+}
+
+/// The folder a file window starts in: the file's own (as typed: ~ and
+/// relative paths allowed), else ~/Documents/EpiInfo, else home.
+pub fn start_dir(file: &str) -> PathBuf {
+    let here = std::env::current_dir().unwrap_or_default();
+    let file = file.trim().trim_start_matches('{').trim_end_matches('}');
+    let p = resolve(&here, file);
+    if let Some(d) = p.parent().filter(|d| !file.is_empty() && d.is_dir()) {
+        return d.to_path_buf();
+    }
+    let docs = resolve(&here, "~/Documents/EpiInfo");
+    if docs.is_dir() { docs } else { resolve(&here, "~") }
+}
+
+/// The file name part of what is typed (for a save window).
+pub fn file_name(file: &str, default: &str) -> String {
+    Path::new(file.trim()).file_name().map(|n| n.to_string_lossy().to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| default.to_string())
+}
+
+fn resolve(base: &Path, p: &str) -> PathBuf {
+    if let Some(rest) = p.strip_prefix('~') {
+        if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
+            return PathBuf::from(home).join(rest.trim_start_matches(['/', '\\']));
+        }
+    }
+    base.join(p)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn start_folders() {
+        let tmp = std::env::temp_dir();
+        let f = tmp.join("x.csv");
+        assert_eq!(start_dir(&f.display().to_string()), tmp);
+        assert_eq!(start_dir(&format!("{{{}}}", f.display())), tmp);
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+        let s = start_dir("");
+        assert!(s == home.join("Documents/EpiInfo") || s == home);
+        assert_eq!(file_name("~/a/b/report.pgm", "x.pgm"), "report.pgm");
+        assert_eq!(file_name("", "x.pgm"), "x.pgm");
+    }
+}

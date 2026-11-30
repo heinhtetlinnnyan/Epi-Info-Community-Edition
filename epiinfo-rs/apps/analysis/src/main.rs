@@ -135,6 +135,8 @@ struct App {
     asking: Option<Asking>,
     /// For waking the window from the running program.
     ctx: Option<egui::Context>,
+    /// The system's Open / Save window.
+    files: epi_ui::files::FileWindow,
 }
 
 struct Running {
@@ -185,6 +187,7 @@ impl App {
             running: None,
             asking: None,
             ctx: None,
+            files: Default::default(),
         };
         if let Some(f) = file {
             app.path = f.display().to_string();
@@ -534,6 +537,18 @@ impl App {
                     ui.add_space(4.0);
                 }
                 d.ui(ui, &self.vars);
+                match &mut d {
+                    Dialog::Read(r) if r.browse => {
+                        r.browse = false;
+                        self.files.show(ui.ctx(), "read", "Choose the data", epi_ui::files::start_dir(&r.path), epi_ui::files::DATA, None);
+                    }
+                    Dialog::Write(w) if w.browse => {
+                        w.browse = false;
+                        let name = epi_ui::files::file_name(&w.path, "out.csv");
+                        self.files.show(ui.ctx(), "write", "Write the data to", epi_ui::files::start_dir(&w.path), epi_ui::files::OUTPUT, Some(&name));
+                    }
+                    _ => {}
+                }
                 ui.add_space(8.0);
                 ui.separator();
                 let cmd = d.command();
@@ -732,6 +747,31 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.ctx = Some(ctx.clone());
+        if let Some((tag, p)) = self.files.take() {
+            let path = p.display().to_string();
+            match tag.as_str() {
+                "open" => {
+                    self.path = path;
+                    self.open();
+                }
+                "save" => {
+                    self.path = if p.extension().is_none() { format!("{path}.pgm") } else { path };
+                    self.save();
+                }
+                "read" => {
+                    if let Some(Dialog::Read(r)) = &mut self.dialog {
+                        r.path = path;
+                        r.look();
+                    }
+                }
+                "write" => {
+                    if let Some(Dialog::Write(w)) = &mut self.dialog {
+                        w.path = path;
+                    }
+                }
+                _ => {}
+            }
+        }
         self.poll_run();
         if self.running.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
@@ -818,13 +858,21 @@ impl eframe::App for App {
                     self.run_selection(&ctx);
                 }
                 ui.separator();
-                ui.add(egui::TextEdit::singleline(&mut self.path).hint_text("program.pgm").desired_width(260.0));
-                if ui.button("Open").clicked() {
-                    self.open();
+                if ui.button("Open…").on_hover_text("Open a program (.pgm)").clicked() {
+                    self.files.show(&ctx, "open", "Open a program", epi_ui::files::start_dir(&self.path), epi_ui::files::PROGRAM, None);
                 }
-                if ui.button("Save").clicked() {
-                    self.save();
+                if ui.button("Save").on_hover_text(if self.path.trim().is_empty() { "Choose where to save".to_string() } else { format!("Save to {}", self.path.trim()) }).clicked() {
+                    if self.path.trim().is_empty() {
+                        self.files.show(&ctx, "save", "Save the program", epi_ui::files::start_dir(""), epi_ui::files::PROGRAM, Some("analysis.pgm"));
+                    } else {
+                        self.save();
+                    }
                 }
+                if ui.button("Save as…").clicked() {
+                    let name = epi_ui::files::file_name(&self.path, "analysis.pgm");
+                    self.files.show(&ctx, "save", "Save the program", epi_ui::files::start_dir(&self.path), epi_ui::files::PROGRAM, Some(&name));
+                }
+                ui.add(egui::TextEdit::singleline(&mut self.path).hint_text("no file yet").desired_width(220.0));
                 if ui.button("New").clicked() {
                     self.program.clear();
                     self.path.clear();
