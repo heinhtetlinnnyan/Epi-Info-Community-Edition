@@ -21,6 +21,7 @@ calamine = "0.30"
 roxmltree = "0.20"
 serde_json = "1"
 shapefile = "0.6"
+ureq = "2"
 rusqlite = { version = "0.32", features = ["bundled"] }
 libm = "0.2"
 eframe = "0.37"

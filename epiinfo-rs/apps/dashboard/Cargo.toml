@@ -18,5 +18,5 @@ epi-graph.workspace = true
 epi-map.workspace = true
 epi-ui.workspace = true
 eframe = { workspace = true, features = ["persistence"] }
-egui_extras = { workspace = true, features = ["svg", "svg_text"] }
+egui_extras = { workspace = true, features = ["svg", "svg_text", "svg_images"] }
 image.workspace = true

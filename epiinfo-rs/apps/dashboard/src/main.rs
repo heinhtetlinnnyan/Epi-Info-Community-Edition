@@ -329,9 +329,14 @@ impl App {
                                     let dark = ui.visuals().dark_mode;
                                     for (g, chart) in o.graphs.iter().enumerate() {
                                         let theme = if dark { epi_graph::Theme::Dark } else { epi_graph::Theme::Light };
-                                        let svg = epi_graph::svg(chart, theme, 900.0, 480.0);
                                         let uri = format!("bytes://dash-{}-{i}-{g}-{}.svg", self.run_id, if dark { "d" } else { "l" });
-                                        ui.add(egui::Image::from_bytes(uri, svg.into_bytes()).max_width(card_w - 26.0));
+                                        // built once per run: a map with its street tiles is large
+                                        let img = if ui.ctx().try_load_bytes(&uri).is_ok() {
+                                            egui::Image::new(uri)
+                                        } else {
+                                            egui::Image::from_bytes(uri, epi_graph::svg(chart, theme, 900.0, 480.0).into_bytes())
+                                        };
+                                        ui.add(img.max_width(card_w - 26.0));
                                     }
                                     if o.graphs.is_empty() && !o.text.is_empty() {
                                         egui::ScrollArea::both().id_salt(("card", i)).max_height(380.0).show(ui, |ui| {
@@ -501,6 +506,10 @@ fn edit_card(ui: &mut egui::Ui, i: usize, c: &mut Card, vars: &[String], attrs: 
                     changed |= pick(ui, (i, "b"), &mut c.b, vars, false);
                     ui.end_row();
                 }
+                ui.label("Background");
+                let r = ui.checkbox(&mut c.background, "Street map (OpenStreetMap, needs internet once; kept for 30 days)");
+                changed |= r.changed();
+                ui.end_row();
                 ui.label(if points { "Areas under (optional)" } else { "Map file" });
                 ui.horizontal(|ui| {
                     browse = ui.button("Choose…").on_hover_text("A .kml, .geojson or .shp file of the areas").clicked();

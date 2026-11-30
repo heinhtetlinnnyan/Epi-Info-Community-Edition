@@ -865,11 +865,11 @@ impl Session {
                 self.deleted = Some(del);
                 self.say(format!("\n  UNDELETE: {count} record(s) back\n"));
             }
-            Stmt::MapAreas { agg, var, key, shapes, feature_key, denominator, title } => {
+            Stmt::MapAreas { agg, var, key, shapes, feature_key, denominator, title, background } => {
                 let cur = self.current(line)?;
                 let path = epi_data::resolve(&self.base_dir, shapes);
                 let a = crate::map::Agg::parse(agg).expect("checked by the parser");
-                let (chart, sum) = crate::map::area_map(&cur, a, var, key, &path, feature_key, denominator.as_deref(), title.as_deref()).map_err(|m| fail(m))?;
+                let (chart, sum) = crate::map::area_map(&cur, a, var, key, &path, feature_key, denominator.as_deref(), title.as_deref(), *background).map_err(|m| fail(m))?;
                 let mut t = format!("\n  {}\n  {} of {} areas have data", chart.title, sum.values.len(), sum.areas);
                 if sum.missing > 0 {
                     t.push_str(&format!("; {} records with a missing key or value left out", sum.missing));
@@ -886,10 +886,10 @@ impl Session {
                 self.say(t);
                 self.add_graph(chart);
             }
-            Stmt::MapPoints { lat, lon, group, shapes, title } => {
+            Stmt::MapPoints { lat, lon, group, shapes, title, background } => {
                 let cur = self.current(line)?;
                 let path = shapes.as_ref().map(|s| epi_data::resolve(&self.base_dir, s));
-                let (chart, sum) = crate::map::point_map(&cur, lat, lon, group.as_deref(), path.as_deref(), title.as_deref()).map_err(|m| fail(m))?;
+                let (chart, sum) = crate::map::point_map(&cur, lat, lon, group.as_deref(), path.as_deref(), title.as_deref(), *background).map_err(|m| fail(m))?;
                 let n = match &chart.kind {
                     epi_graph::Kind::Map(m) => m.points.len(),
                     _ => 0,

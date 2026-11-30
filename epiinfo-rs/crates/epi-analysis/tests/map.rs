@@ -70,3 +70,25 @@ fn cdc_samples() {
     let s = run(&format!("READ {{{}}}:Survey\nMAP POINTS Latitude Longitude\n", dir.join("JohnSnow/JohnSnow.mdb").display())).unwrap();
     assert_eq!(plot(&s, 0).points.len(), 452);
 }
+
+#[test]
+fn street_map_option_and_drawing() {
+    use epi_analysis::program::Stmt;
+    let p = parse("MAP POINTS LAT LON BACKGROUND=STREETS\nMAP COUNT(ID) V :: {a.kml} : N BACKGROUND = NONE\n").unwrap();
+    assert!(matches!(p[0].stmt, Stmt::MapPoints { background: true, .. }));
+    assert!(matches!(p[1].stmt, Stmt::MapAreas { background: false, .. }));
+    assert!(parse("MAP POINTS LAT LON BACKGROUND=SATELLITE\n").unwrap_err().to_string().contains("STREETS"));
+    // drawing (no internet needed): tiles go under the map with the credit
+    let s = run("READ {cases_gps.csv}\nMAP POINTS LAT LON\n").unwrap();
+    let mut chart = s.graphs[0].clone();
+    if let epi_graph::Kind::Map(m) = &mut chart.kind {
+        let (x0, y0) = epi_map::mercator(97.1, 19.5);
+        let (x1, y1) = epi_map::mercator(97.3, 19.7);
+        m.background = vec![epi_graph::MapTile { x0, y0, x1, y1, png: vec![0x89, b'P', b'N', b'G'] }];
+        m.credit = epi_map::tiles::ATTRIBUTION.into();
+    }
+    let svg = epi_graph::svg(&chart, epi_graph::Theme::Dark, 900.0, 480.0);
+    let img = svg.find("<image").unwrap();
+    assert!(img < svg.find("<circle").unwrap(), "tiles under the points");
+    assert!(svg.contains("data:image/png;base64,iVBORw==") && svg.contains("© OpenStreetMap contributors"));
+}

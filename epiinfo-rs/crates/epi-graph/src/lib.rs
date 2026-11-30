@@ -71,6 +71,35 @@ pub struct MapPlot {
     pub groups: Vec<String>,
     /// A line under the map ("8 counties without data").
     pub note: String,
+    /// Street-map tiles under everything (same coordinates as the map).
+    pub background: Vec<MapTile>,
+    /// The background's credit, shown in the corner.
+    pub credit: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MapTile {
+    pub x0: f64,
+    pub y0: f64,
+    pub x1: f64,
+    pub y1: f64,
+    pub png: Vec<u8>,
+}
+
+fn base64(b: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut o = String::with_capacity(b.len().div_ceil(3) * 4);
+    for c in b.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        for k in 0..4 {
+            if k <= c.len() {
+                o.push(T[(n >> (18 - 6 * k) & 63) as usize] as char);
+            } else {
+                o.push('=');
+            }
+        }
+    }
+    o
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -344,7 +373,19 @@ fn draw_map(o: &mut String, c: &Chart, p: &Palette, m: &MapPlot, dark: bool, wid
     let oy = top + ((bottom - top) - (y1 - y0) * scale) / 2.0;
     let px = |x: f64| ox + (x - x0) * scale;
     let py = |y: f64| oy + (y1 - y) * scale;
+    let bg = !m.background.is_empty();
+    // street tiles are light whatever the theme: shade as on light, so darker is always more
+    let dark = dark && !bg;
     let no_data = if dark { "#2c2c2a" } else { "#ecebe6" };
+    if bg {
+        writeln!(o, r#"<clipPath id="mapclip"><rect x="{left}" y="{top:.1}" width="{:.1}" height="{:.1}"/></clipPath><g clip-path="url(#mapclip)">"#, right - left, bottom - top).unwrap();
+        for t in &m.background {
+            // a hair of overlap hides seams between tiles
+            let (x, y, w, h) = (px(t.x0), py(t.y1), (t.x1 - t.x0) * scale + 0.5, (t.y1 - t.y0) * scale + 0.5);
+            writeln!(o, r#"<image x="{x:.1}" y="{y:.1}" width="{w:.1}" height="{h:.1}" preserveAspectRatio="none" href="data:image/png;base64,{}"/>"#, base64(&t.png)).unwrap();
+        }
+        writeln!(o, "</g>").unwrap();
+    }
     for a in &m.areas {
         let mut d = String::new();
         for ring in &a.rings {
@@ -376,7 +417,14 @@ fn draw_map(o: &mut String, c: &Chart, p: &Palette, m: &MapPlot, dark: bool, wid
             None if m.classes.is_empty() => a.name.clone(),
             None => format!("{}: no data", a.name),
         };
-        writeln!(o, r#"<path d="{d}" fill="{fill}" fill-rule="evenodd" stroke="{}" stroke-width="0.8" stroke-linejoin="round"><title>{}</title></path>"#, if m.classes.is_empty() { p.axis } else { p.surface }, esc(&tip)).unwrap();
+        // over a street map: see-through shading, empty areas outlined only
+        let (fill, op) = match (bg, a.class) {
+            (true, Some(_)) => (fill, 0.7),
+            (true, None) => ("none", 1.0),
+            _ => (fill, 1.0),
+        };
+        let stroke = if bg { "#52514e" } else if m.classes.is_empty() { p.axis } else { p.surface };
+        writeln!(o, r#"<path d="{d}" fill="{fill}" fill-opacity="{op}" fill-rule="evenodd" stroke="{stroke}" stroke-width="{}" stroke-linejoin="round"><title>{}</title></path>"#, if bg { 1.2 } else { 0.8 }, esc(&tip)).unwrap();
     }
     let (r, op) = if m.points.len() > 500 { (2.5, 0.6) } else { (4.0, 0.9) };
     for q in &m.points {
@@ -390,10 +438,25 @@ fn draw_map(o: &mut String, c: &Chart, p: &Palette, m: &MapPlot, dark: bool, wid
         x += text_w(label, 12.0) + 34.0;
     }
     if !m.classes.is_empty() && m.areas.iter().any(|a| a.class.is_none()) {
-        writeln!(o, r#"<rect x="{x:.1}" y="{:.1}" width="14" height="12" rx="2" fill="{no_data}" stroke="{}" stroke-width="0.8"/><text x="{:.1}" y="{ly:.1}" {font} font-size="12" fill="{}">No data</text>"#, ly - 10.0, p.axis, x + 19.0, p.ink2).unwrap();
+        writeln!(o, r#"<rect x="{x:.1}" y="{:.1}" width="14" height="12" rx="2" fill="{}" stroke="{}" stroke-width="0.8"/><text x="{:.1}" y="{ly:.1}" {font} font-size="12" fill="{}">No data</text>"#, ly - 10.0, if bg { "none" } else { no_data }, if bg { p.ink2 } else { p.axis }, x + 19.0, p.ink2).unwrap();
     }
     if !m.note.is_empty() {
         writeln!(o, r#"<text x="{left}" y="{:.1}" {font} font-size="11" fill="{}">{}</text>"#, height - 10.0, p.muted, esc(&m.note)).unwrap();
+    }
+    if bg && !m.credit.is_empty() {
+        let w = text_w(&m.credit, 10.0) + 10.0;
+        writeln!(o, r##"<rect x="{:.1}" y="{:.1}" width="{w:.1}" height="15" fill="#ffffff" fill-opacity="0.8"/><text x="{:.1}" y="{:.1}" text-anchor="end" {font} font-size="10" fill="#333333">{}</text>"##, right - w, bottom - 15.0, right - 5.0, bottom - 4.0, esc(&m.credit)).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod b64 {
+    #[test]
+    fn base64_matches_rfc4648() {
+        assert_eq!(super::base64(b""), "");
+        assert_eq!(super::base64(b"f"), "Zg==");
+        assert_eq!(super::base64(b"fo"), "Zm8=");
+        assert_eq!(super::base64(b"foobar"), "Zm9vYmFy");
     }
 }
 

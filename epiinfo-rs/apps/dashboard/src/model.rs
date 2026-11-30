@@ -57,6 +57,8 @@ pub struct Card {
     pub file: String,
     pub c: String,
     pub agg: String,
+    /// Map: OpenStreetMap under it.
+    pub background: bool,
 }
 
 impl Card {
@@ -66,7 +68,7 @@ impl Card {
             Kind::Map => "Shaded areas",
             _ => "",
         };
-        Card { kind, a: String::new(), b: String::new(), chart: chart.into(), interval: String::new(), file: String::new(), c: String::new(), agg: if kind == Kind::Map { "COUNT".into() } else { String::new() } }
+        Card { kind, a: String::new(), b: String::new(), chart: chart.into(), interval: String::new(), file: String::new(), c: String::new(), agg: if kind == Kind::Map { "COUNT".into() } else { String::new() }, background: kind == Kind::Map }
     }
 
     /// The card's heading.
@@ -128,10 +130,13 @@ impl Card {
                     if !file.is_empty() {
                         m.push_str(&format!(" :: {{{file}}}"));
                     }
+                    if self.background {
+                        m.push_str(" BACKGROUND=STREETS");
+                    }
                     m
                 } else {
                     let c = if c.chars().all(|ch| ch.is_alphanumeric() || ch == '_') { c.to_string() } else { format!("\"{c}\"") };
-                    format!("MAP {}({a}) {b} :: {{{file}}} : {c}", self.agg)
+                    format!("MAP {}({a}) {b} :: {{{file}}} : {c}{}", self.agg, if self.background { " BACKGROUND=STREETS" } else { "" })
                 }
             }
             Kind::Chart => {
@@ -152,8 +157,8 @@ impl Card {
             Stmt::Tables { exposure, outcome, .. } => Card { a: exposure.clone(), b: outcome.clone(), ..Card::new(Kind::Table) },
             Stmt::Means { var, by, .. } => Card { a: var.clone(), b: by.clone().unwrap_or_default(), ..Card::new(Kind::Means) },
             Stmt::List { vars } => Card { a: vars.join(" "), ..Card::new(Kind::List) },
-            Stmt::MapAreas { agg, var, key, shapes, feature_key, .. } => Card { a: var.clone(), b: key.clone(), file: shapes.clone(), c: feature_key.clone(), agg: agg.clone(), ..Card::new(Kind::Map) },
-            Stmt::MapPoints { lat, lon, group, shapes, .. } => Card { a: lat.clone(), b: lon.clone(), c: group.clone().unwrap_or_default(), file: shapes.clone().unwrap_or_default(), chart: "Points".into(), ..Card::new(Kind::Map) },
+            Stmt::MapAreas { agg, var, key, shapes, feature_key, background, .. } => Card { a: var.clone(), b: key.clone(), file: shapes.clone(), c: feature_key.clone(), agg: agg.clone(), background: *background, ..Card::new(Kind::Map) },
+            Stmt::MapPoints { lat, lon, group, shapes, background, .. } => Card { a: lat.clone(), b: lon.clone(), c: group.clone().unwrap_or_default(), file: shapes.clone().unwrap_or_default(), chart: "Points".into(), background: *background, ..Card::new(Kind::Map) },
             Stmt::Graph(g) => Card { a: g.var.clone(), b: g.by.clone().unwrap_or_default(), chart: g.kind.clone(), interval: g.interval.clone().unwrap_or_default(), ..Card::new(Kind::Chart) },
             _ => return None,
         })
@@ -367,9 +372,12 @@ mod map_tests {
     fn map_cards_round_trip_and_run() {
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../crates/epi-analysis/tests");
         let mut areas = Card::new(Kind::Map);
-        (areas.a, areas.b, areas.file, areas.c) = ("ID".into(), "VILLAGE".into(), "villages.geojson".into(), "name".into());
+        (areas.a, areas.b, areas.file, areas.c, areas.background) = ("ID".into(), "VILLAGE".into(), "villages.geojson".into(), "name".into(), false);
         let mut pts = Card::new(Kind::Map);
         (pts.chart, pts.a, pts.b, pts.c) = ("Points".into(), "LAT".into(), "LON".into(), "ILL".into());
+        assert!(pts.background); // new map cards show the street map
+        assert!(pts.command().ends_with(" BACKGROUND=STREETS"));
+        pts.background = false; // tests stay offline
         let d = Dashboard { source: "cases_gps.csv".into(), form: String::new(), filter: String::new(), cards: vec![areas.clone(), pts.clone()] };
         let p = d.to_program();
         assert!(p.contains("MAP COUNT(ID) VILLAGE :: {villages.geojson} : name\nMAP POINTS LAT LON * ILL\n"), "{p}");

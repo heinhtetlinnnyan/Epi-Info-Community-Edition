@@ -71,7 +71,7 @@ const COMMANDS: &[(&str, &[(&str, &str)])] = &[
             ("MEANS", "MEANS VARIABLE GROUP"),
             ("MATCH", "MATCH EXPOSURE CASE MATCHVAR = SETID"),
             ("MAP (areas)", "MAP COUNT(ID) DISTRICT :: {~/Documents/EpiInfo/districts.kml} : NAME"),
-            ("MAP (points)", "MAP POINTS LATITUDE LONGITUDE * ILL"),
+            ("MAP (points)", "MAP POINTS LATITUDE LONGITUDE * ILL BACKGROUND=STREETS"),
         ],
     ),
     (
@@ -631,8 +631,12 @@ impl App {
         let chart = self.graphs.get(n)?;
         let dark = ui.visuals().dark_mode;
         let theme = if dark { epi_graph::Theme::Dark } else { epi_graph::Theme::Light };
-        let svg = epi_graph::svg(chart, theme, 900.0, 480.0);
         let uri = format!("bytes://graph-{}-{n}-{}.svg", self.run_id, if dark { "dark" } else { "light" });
+        // built once: a map with its street tiles is large
+        if ui.ctx().try_load_bytes(&uri).is_ok() {
+            return Some(egui::Image::new(uri));
+        }
+        let svg = epi_graph::svg(chart, theme, 900.0, 480.0);
         Some(egui::Image::from_bytes(uri, svg.into_bytes()))
     }
 }

@@ -132,7 +132,7 @@ fn project_rings(f: &Feature, geo: bool) -> Vec<Vec<(f64, f64)>> {
 
 /// Shaded areas.
 #[allow(clippy::too_many_arguments)]
-pub fn area_map(data: &Dataset, agg: Agg, var: &str, key: &str, shapes: &Path, feature_key: &str, denominator: Option<&str>, title: Option<&str>) -> Result<(Chart, MapSummary), String> {
+pub fn area_map(data: &Dataset, agg: Agg, var: &str, key: &str, shapes: &Path, feature_key: &str, denominator: Option<&str>, title: Option<&str>, background: bool) -> Result<(Chart, MapSummary), String> {
     let col = |n: &str| data.column(n).ok_or_else(|| format!("there is no variable called \"{n}\""));
     let (v, k) = (col(var)?, col(key)?);
     let den = denominator.map(col).transpose()?;
@@ -204,13 +204,14 @@ pub fn area_map(data: &Dataset, agg: Agg, var: &str, key: &str, shapes: &Path, f
         (a, Some(d)) => format!("{} of {var} per {d}", a.name()),
     };
     let title = title.map(str::to_string).unwrap_or_else(|| format!("{what} by {key}"));
-    let note = if nodata > 0 { format!("{nodata} of {} areas without data", summary.areas) } else { String::new() };
-    let plot = MapPlot { areas, points: Vec::new(), classes: labels, groups: Vec::new(), note };
+    let mut note = if nodata > 0 { format!("{nodata} of {} areas without data", summary.areas) } else { String::new() };
+    let (bg, credit) = street_map(background, geo, areas.iter().flat_map(|a| a.rings.iter().flatten().copied()), &mut note);
+    let plot = MapPlot { areas, points: Vec::new(), classes: labels, groups: Vec::new(), note, background: bg, credit };
     Ok((Chart { title, x_title: String::new(), y_title: String::new(), kind: Kind::Map(plot) }, summary))
 }
 
 /// Points from latitude/longitude, coloured by `group`, over `shapes`.
-pub fn point_map(data: &Dataset, lat: &str, lon: &str, group: Option<&str>, shapes: Option<&Path>, title: Option<&str>) -> Result<(Chart, MapSummary), String> {
+pub fn point_map(data: &Dataset, lat: &str, lon: &str, group: Option<&str>, shapes: Option<&Path>, title: Option<&str>, background: bool) -> Result<(Chart, MapSummary), String> {
     let col = |n: &str| data.column(n).ok_or_else(|| format!("there is no variable called \"{n}\""));
     let (la, lo) = (col(lat)?, col(lon)?);
     let g = group.map(col).transpose()?;
@@ -253,10 +254,56 @@ pub fn point_map(data: &Dataset, lat: &str, lon: &str, group: Option<&str>, shap
     }
     let n = points.len();
     let areas = features.iter().map(|f| MapArea { name: f.prop("name").unwrap_or("").to_string(), rings: project_rings(f, true), class: None, value: None }).collect();
-    let note = if missing > 0 { format!("{missing} records without a location left out") } else { String::new() };
+    let mut note = if missing > 0 { format!("{missing} records without a location left out") } else { String::new() };
     let title = title.map(str::to_string).unwrap_or_else(|| format!("{n} records by location"));
-    let plot = MapPlot { areas, points, classes: Vec::new(), groups, note };
+    let (bg, credit) = street_map(background, true, points.iter().map(|q| (q.x, q.y)), &mut note);
+    let plot = MapPlot { areas, points, classes: Vec::new(), groups, note, background: bg, credit };
     Ok((Chart { title, x_title: String::new(), y_title: String::new(), kind: Kind::Map(plot) }, MapSummary { areas: features.len(), missing, ..Default::default() }))
+}
+
+/// OpenStreetMap tiles under a map in longitude/latitude (`coords` are
+/// already projected). Problems go into the note; the map still draws.
+fn street_map(wanted: bool, geo: bool, coords: impl Iterator<Item = (f64, f64)>, note: &mut String) -> (Vec<epi_graph::MapTile>, String) {
+    if !wanted {
+        return (Vec::new(), String::new());
+    }
+    let mut add = |t: &str| {
+        if !note.is_empty() {
+            note.push_str("; ");
+        }
+        note.push_str(t);
+    };
+    if !geo {
+        add("no street map: the map file is not in longitude/latitude");
+        return (Vec::new(), String::new());
+    }
+    let mut b: Option<(f64, f64, f64, f64)> = None;
+    for (x, y) in coords {
+        b = Some(match b {
+            None => (x, y, x, y),
+            Some((a, c, d, e)) => (a.min(x), c.min(y), d.max(x), e.max(y)),
+        });
+    }
+    let Some((x0, y0, x1, y1)) = b else { return (Vec::new(), String::new()) };
+    // the drawing pads by 5% and centres the map in a wide frame (about
+    // 2.4 : 1 in a 900 × 480 picture): cover all of that
+    let pad = ((x1 - x0).max(y1 - y0) * 0.06).max(50.0);
+    let (mut x0, mut y0, mut x1, mut y1) = (x0 - pad, y0 - pad, x1 + pad, y1 + pad);
+    let (w, h) = (x1 - x0, y1 - y0);
+    if w < 2.4 * h {
+        let e = (2.4 * h - w) / 2.0;
+        (x0, x1) = (x0 - e, x1 + e);
+    } else {
+        let e = (w / 2.4 - h) / 2.0;
+        (y0, y1) = (y0 - e, y1 + e);
+    }
+    match epi_map::tiles::background((x0, y0, x1, y1), 900.0) {
+        Ok(t) => (t.into_iter().map(|t| epi_graph::MapTile { x0: t.x0, y0: t.y0, x1: t.x1, y1: t.y1, png: t.png }).collect(), epi_map::tiles::ATTRIBUTION.to_string()),
+        Err(e) => {
+            add(&e);
+            (Vec::new(), String::new())
+        }
+    }
 }
 
 #[cfg(test)]

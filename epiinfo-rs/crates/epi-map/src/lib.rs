@@ -5,6 +5,8 @@
 //! Replaces what Epi Info 7's Maps took from ESRI's client: only reading
 //! and drawing boundaries, which is what MAP and the Dashboard need.
 
+pub mod tiles;
+
 use std::path::Path;
 
 /// One feature: its attributes, its rings (outer boundaries and holes,

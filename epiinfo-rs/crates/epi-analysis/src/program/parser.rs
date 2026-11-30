@@ -112,9 +112,9 @@ pub enum Stmt {
     /// HIDE / UNHIDE vars, or * EXCEPT vars
     Hide { vars: Vec<String>, except: bool, hide: bool },
     /// MAP COUNT(var) KEY :: {areas} : FEATUREKEY [DENOMINATOR = var] [TITLETEXT = ""]
-    MapAreas { agg: String, var: String, key: String, shapes: String, feature_key: String, denominator: Option<String>, title: Option<String> },
+    MapAreas { agg: String, var: String, key: String, shapes: String, feature_key: String, denominator: Option<String>, title: Option<String>, background: bool },
     /// MAP POINTS LAT LON [* GROUP] [:: {areas}] [TITLETEXT = ""]
-    MapPoints { lat: String, lon: String, group: Option<String>, shapes: Option<String>, title: Option<String> },
+    MapPoints { lat: String, lon: String, group: Option<String>, shapes: Option<String>, title: Option<String>, background: bool },
     /// MATCH exposure outcome MATCHVAR = set variable(s)
     Match { exposure: String, outcome: String, match_vars: Vec<String> },
     /// SET option = value [, value...] ...; none: show the settings.
@@ -773,7 +773,7 @@ impl Parser {
                         self.double_colon()?;
                         shapes = Some(file(self)?);
                     }
-                    Stmt::MapPoints { lat, lon, group, shapes, title: None }
+                    Stmt::MapPoints { lat, lon, group, shapes, title: None, background: false }
                 } else {
                     let agg = self.ident("COUNT, SUM, AVG, MIN or MAX, e.g. MAP COUNT(ID) COUNTY :: {counties.kml} : NAME")?;
                     if crate::map::Agg::parse(&agg).is_none() {
@@ -796,11 +796,11 @@ impl Parser {
                         _ => return Err(self.err_at(line, "after the map file: the areas' attribute that matches the key, e.g. : NAME".into())),
                     };
                     let var = if var == "*" { key.clone() } else { var };
-                    Stmt::MapAreas { agg: agg.to_ascii_uppercase(), var, key, shapes, feature_key, denominator: None, title: None }
+                    Stmt::MapAreas { agg: agg.to_ascii_uppercase(), var, key, shapes, feature_key, denominator: None, title: None, background: false }
                 };
-                let (mut den, mut ttl) = (None, None);
+                let (mut den, mut ttl, mut bg) = (None, None, false);
                 while !self.at_eol() {
-                    let k = self.ident("an option (DENOMINATOR = var, TITLETEXT = \"...\")")?.to_ascii_uppercase();
+                    let k = self.ident("an option (DENOMINATOR = var, TITLETEXT = \"...\", BACKGROUND = STREETS)")?.to_ascii_uppercase();
                     if k == "RUNSILENT" {
                         continue;
                     }
@@ -808,18 +808,25 @@ impl Parser {
                     match (k.as_str(), self.next()) {
                         ("DENOMINATOR", Some(Tok::Ident(v))) => den = Some(v),
                         ("TITLETEXT", Some(Tok::Str(t))) => ttl = Some(t),
+                        ("BACKGROUND", Some(Tok::Ident(v) | Tok::Str(v))) => {
+                            bg = match v.to_ascii_uppercase().as_str() {
+                                "STREETS" | "OPENSTREETMAP" | "OSM" | "ON" | "YES" => true,
+                                "NONE" | "OFF" | "NO" => false,
+                                _ => return Err(self.err_at(line, "BACKGROUND is STREETS (OpenStreetMap) or NONE".into())),
+                            }
+                        }
                         ("OUTTABLE" | "TEMPLATE", Some(_)) => {}
                         (k, _) => return Err(self.err_at(line, format!("MAP: {k} is not an option here (DENOMINATOR = var, TITLETEXT = \"...\")"))),
                     }
                 }
                 self.skip_newlines();
                 Ok(match stmt {
-                    Stmt::MapAreas { agg, var, key, shapes, feature_key, .. } => Stmt::MapAreas { agg, var, key, shapes, feature_key, denominator: den, title: ttl },
+                    Stmt::MapAreas { agg, var, key, shapes, feature_key, .. } => Stmt::MapAreas { agg, var, key, shapes, feature_key, denominator: den, title: ttl, background: bg },
                     Stmt::MapPoints { lat, lon, group, shapes, .. } => {
                         if den.is_some() {
                             return Err(self.err_at(line, "DENOMINATOR goes with shaded areas, not points".into()));
                         }
-                        Stmt::MapPoints { lat, lon, group, shapes, title: ttl }
+                        Stmt::MapPoints { lat, lon, group, shapes, title: ttl, background: bg }
                     }
                     other => other,
                 })
