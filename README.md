@@ -7,8 +7,7 @@
 > here only to say where this work comes from. CDC's official Epi Info is at
 > <https://www.cdc.gov/epiinfo>.
 
-**This fork rebuilds CDC's Epi Info 7 in Rust** so it runs on Windows (as a
-portable app: no install, no admin rights, runs from a USB stick), macOS and
+**This fork rebuilds CDC's Epi Info 7 in Rust** so it runs on Windows, macOS and
 Linux, offline — one local chain from the entry form to analysis and the
 report. Same files, same commands, same numbers, every result cross-checked
 against CDC's own code, R (and Python as needed) and CDC's sample projects.
