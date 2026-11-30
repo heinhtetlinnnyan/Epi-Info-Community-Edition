@@ -50,6 +50,29 @@ pub enum RecodeFrom {
 }
 
 /// A statement with the source line it starts on.
+/// What a DIALOG asks for.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DialogKind {
+    /// Just a message (no variable).
+    Message,
+    Number,
+    Text,
+    YesNo,
+    Date,
+    DateTime,
+    Time,
+    /// One of these.
+    Choice(Vec<String>),
+    /// One of a variable's values in the current data (DBVALUES).
+    Values(String),
+    /// A variable's name (DBVARIABLES).
+    Variables,
+    /// A form of the project read (DBVIEWS).
+    Forms,
+    /// A file to read (READ, DATABASES) or write (WRITE).
+    File { write: bool },
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Located {
     pub line: usize,
@@ -90,6 +113,9 @@ pub enum Stmt {
     Hide { vars: Vec<String>, except: bool, hide: bool },
     /// SET option = value [, value...] ...; none: show the settings.
     Set(Vec<(String, Vec<String>)>),
+    /// DIALOG "prompt" [variable kind] [TITLETEXT="..."]: a message, or a
+    /// question whose answer goes into the variable.
+    Dialog { prompt: String, var: Option<String>, kind: DialogKind, title: Option<String> },
     /// ROUTEOUT {file} [REPLACE|APPEND]
     RouteOut { path: String, append: bool },
     CloseOut,
@@ -719,6 +745,81 @@ impl Parser {
                 }
                 self.skip_newlines();
                 Ok(Stmt::Hide { vars, except, hide })
+            }
+            "DIALOG" => {
+                let prompt = match self.next() {
+                    Some(Tok::Str(t)) => t,
+                    _ => return Err(self.err_at(line, "DIALOG needs a message in quotes, e.g. DIALOG \"Year?\" YEAR NUMERIC".into())),
+                };
+                let mut title = None;
+                let mut var = None;
+                let mut kind = DialogKind::Message;
+                if let Some(Token { tok: Tok::Ident(v), .. }) = self.peek() {
+                    if !v.eq_ignore_ascii_case("TITLETEXT") {
+                        var = Some(v.clone());
+                        self.pos += 1;
+                        kind = DialogKind::Number; // a variable alone: a number, as in Epi Info
+                        let word = match self.peek() {
+                            Some(Token { tok: Tok::Ident(w), .. }) if !w.eq_ignore_ascii_case("TITLETEXT") => Some(w.to_ascii_uppercase()),
+                            _ => None,
+                        };
+                        if let Some(w) = word {
+                            self.pos += 1;
+                            kind = match w.as_str() {
+                                "NUMERIC" => DialogKind::Number,
+                                "TEXTINPUT" => DialogKind::Text,
+                                "YN" => DialogKind::YesNo,
+                                "DATEFORMAT" => DialogKind::Date,
+                                "DATETIMEFORMAT" => DialogKind::DateTime,
+                                "TIMEFORMAT" => DialogKind::Time,
+                                "DBVARIABLES" => DialogKind::Variables,
+                                "DBVIEWS" => DialogKind::Forms,
+                                "DATABASES" | "READ" => DialogKind::File { write: false },
+                                "WRITE" => DialogKind::File { write: true },
+                                "DBVALUES" => {
+                                    // DBVALUES table variable: the variable's values
+                                    let a = self.ident("a table and a variable after DBVALUES")?;
+                                    let b = match self.peek() {
+                                        Some(Token { tok: Tok::Ident(b), .. }) if !b.eq_ignore_ascii_case("TITLETEXT") => {
+                                            let b = b.clone();
+                                            self.pos += 1;
+                                            b
+                                        }
+                                        _ => a,
+                                    };
+                                    DialogKind::Values(b)
+                                }
+                                _ => return Err(self.err_at(line, format!("DIALOG: unknown kind {w} (NUMERIC, TEXTINPUT, YN, DATEFORMAT, DBVALUES, DBVARIABLES, READ, WRITE or a list of \"choices\")"))),
+                            };
+                            // a mask or file filter in quotes: not needed here
+                            if let Some(Token { tok: Tok::Str(_), .. }) = self.peek() {
+                                self.pos += 1;
+                            }
+                        } else if let Some(Token { tok: Tok::Str(_), .. }) = self.peek() {
+                            let mut choices = Vec::new();
+                            while let Some(Token { tok: Tok::Str(c), .. }) = self.peek() {
+                                choices.push(c.clone());
+                                self.pos += 1;
+                                if self.is_op(",") {
+                                    self.pos += 1;
+                                }
+                            }
+                            kind = DialogKind::Choice(choices);
+                        }
+                    }
+                }
+                if self.is_kw("TITLETEXT") {
+                    self.pos += 1;
+                    if self.is_op("=") {
+                        self.pos += 1;
+                    }
+                    match self.next() {
+                        Some(Tok::Str(t)) => title = Some(t),
+                        _ => return Err(self.err_at(line, "TITLETEXT needs a title in quotes".into())),
+                    }
+                }
+                self.skip_newlines();
+                Ok(Stmt::Dialog { prompt, var, kind, title })
             }
             "SET" => {
                 let mut opts = Vec::new();

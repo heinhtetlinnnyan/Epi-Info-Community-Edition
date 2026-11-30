@@ -72,6 +72,45 @@ pub struct Session {
     pub settings: Settings,
     /// The last READ (path, form), to read again when SET PROCESS changes.
     last_read: Option<(String, Option<String>)>,
+    /// Answers DIALOG questions (the Analysis window shows a box); without
+    /// it, DIALOG messages are printed and questions stop the program.
+    pub asker: Option<Asker>,
+    /// Values DIALOG set: kept as variables across READs.
+    globals: Vec<(String, Val)>,
+}
+
+/// A DIALOG question, for the window to show.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Ask {
+    pub title: String,
+    pub prompt: String,
+    pub kind: AskKind,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum AskKind {
+    /// OK only.
+    Message,
+    Text,
+    Number,
+    YesNo,
+    /// "YYYY-MM-DD", "YYYY-MM-DD HH:MM", "HH:MM".
+    Date,
+    DateTime,
+    Time,
+    Choice(Vec<String>),
+    /// A file path (to save to, if `write`).
+    File { write: bool },
+}
+
+/// What answers DIALOG: given the question, the answer as typed, or None
+/// when the user cancels (the program stops).
+pub struct Asker(pub Box<dyn FnMut(&Ask) -> Option<String> + Send>);
+
+impl std::fmt::Debug for Asker {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Asker")
+    }
 }
 
 /// What SET changes.
@@ -187,6 +226,77 @@ impl Session {
         self.selected = None;
         self.order = None;
         self.deleted = None;
+        // DIALOG answers stay
+        for (name, v) in self.globals.clone() {
+            if self.data.as_ref().is_some_and(|d| d.column(&name).is_none()) {
+                let n = self.data.as_ref().map_or(0, |d| d.rows());
+                let _ = self.store(&name, vec![Some(v.clone()); n]);
+            }
+        }
+    }
+
+    /// DIALOG: ask (or show), and put the answer in the variable.
+    fn dialog(&mut self, prompt: &str, var: Option<&str>, kind: &super::parser::DialogKind, title: Option<&str>) -> Result<(), String> {
+        use super::parser::DialogKind as D;
+        let names = || self.data.as_ref().map(|d| d.names().iter().map(|s| s.to_string()).collect::<Vec<_>>()).unwrap_or_default();
+        let ask_kind = match kind {
+            D::Message => AskKind::Message,
+            D::Number => AskKind::Number,
+            D::Text => AskKind::Text,
+            D::YesNo => AskKind::YesNo,
+            D::Date => AskKind::Date,
+            D::DateTime => AskKind::DateTime,
+            D::Time => AskKind::Time,
+            D::Choice(c) => AskKind::Choice(c.clone()),
+            D::Variables => AskKind::Choice(names()),
+            D::Values(v) => {
+                let d = self.data.as_ref().ok_or("DIALOG DBVALUES needs data: READ first")?;
+                let c = d.column(v).ok_or_else(|| format!("there is no variable called \"{v}\""))?;
+                let mut vals: Vec<String> = (0..d.rows()).filter_map(|i| c.data.display(i)).collect();
+                vals.sort();
+                vals.dedup();
+                AskKind::Choice(vals)
+            }
+            D::Forms => {
+                let f = self.source_file.as_ref().ok_or("DIALOG DBVIEWS needs a project: READ one first")?;
+                AskKind::Choice(epi_data::sqlite::list_forms(f).map_err(|e| e.to_string())?)
+            }
+            D::File { write } => AskKind::File { write: *write },
+        };
+        let ask = Ask { title: title.unwrap_or("Epi Info").to_string(), prompt: prompt.to_string(), kind: ask_kind.clone() };
+        let answer = match &mut self.asker {
+            Some(a) => (a.0)(&ask).ok_or("cancelled at the DIALOG box; the program stopped")?,
+            None if ask_kind == AskKind::Message => {
+                self.say(format!("\n  {}\n", prompt));
+                return Ok(());
+            }
+            None => return Err("DIALOG asks the user a question: run the program in the Analysis window".into()),
+        };
+        let Some(var) = var else { return Ok(()) };
+        let t = answer.trim();
+        let v = if t.is_empty() {
+            Val::Missing
+        } else {
+            match ask_kind {
+                AskKind::Number => Val::Num(t.parse().map_err(|_| format!("\"{t}\" is not a number"))?),
+                AskKind::YesNo => Val::Bool(matches!(t.to_ascii_lowercase().as_str(), "yes" | "y" | "(+)" | "1" | "true")),
+                AskKind::Date => Val::Date(Date::parse(t).ok_or_else(|| format!("\"{t}\" is not a date (YYYY-MM-DD)"))?),
+                AskKind::DateTime => Val::DateTime(DateTime::parse(t).ok_or_else(|| format!("\"{t}\" is not a date and time"))?),
+                _ => Val::Text(t.to_string()),
+            }
+        };
+        self.say(format!("\n  DIALOG: {var} = {}\n", if t.is_empty() { "(.)" } else { t }));
+        self.defined.retain(|(n, _)| !n.eq_ignore_ascii_case(var));
+        self.globals.retain(|(n, _)| !n.eq_ignore_ascii_case(var));
+        self.globals.push((var.to_string(), v.clone()));
+        if let Some(n) = self.data.as_ref().map(|d| d.rows()) {
+            // a new value replaces the old (its kind may differ)
+            if let Some(d) = self.data.as_mut() {
+                d.columns.retain(|c| !c.name.eq_ignore_ascii_case(var));
+            }
+            self.store(var, vec![Some(v); n])?;
+        }
+        Ok(())
     }
 
     /// Selected records in output order, as a dataset of their own.
@@ -754,6 +864,9 @@ impl Session {
                 }
                 self.deleted = Some(del);
                 self.say(format!("\n  UNDELETE: {count} record(s) back\n"));
+            }
+            Stmt::Dialog { prompt, var, kind, title } => {
+                self.dialog(prompt, var.as_deref(), kind, title.as_deref()).map_err(|m| fail(m))?;
             }
             Stmt::Set(opts) => {
                 let before = self.settings.process;

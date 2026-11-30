@@ -4,5 +4,5 @@ pub mod interp;
 pub mod lexer;
 pub mod parser;
 
-pub use interp::{eval, holds, RunError, Session, Val};
-pub use parser::{parse, parse_expr, BinOp, Expr, Located, ParseError, RecodeFrom, Stmt};
+pub use interp::{eval, holds, Ask, AskKind, Asker, RunError, Session, Val};
+pub use parser::{parse, parse_expr, BinOp, DialogKind, Expr, Located, ParseError, RecodeFrom, Stmt};

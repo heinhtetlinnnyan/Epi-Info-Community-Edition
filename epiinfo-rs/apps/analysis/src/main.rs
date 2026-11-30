@@ -17,7 +17,8 @@ use eframe::egui;
 
 mod dialogs;
 use dialogs::{Dialog, Vars};
-use epi_analysis::program::{parse, Session};
+use epi_analysis::program::{parse, Ask, AskKind, Asker, RunError, Session};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -56,6 +57,7 @@ const COMMANDS: &[(&str, &[(&str, &str)])] = &[
             ("ROUTEOUT", "ROUTEOUT {~/Documents/EpiInfo/report.html} REPLACE"),
             ("CLOSEOUT", "CLOSEOUT"),
             ("HEADER", "HEADER 1 \"Report title\""),
+            ("DIALOG", "DIALOG \"Oldest age to include?\" MAXAGE NUMERIC TITLETEXT=\"Filter\"\nSELECT AGE <= MAXAGE"),
             ("SET", "SET PROCESS = UNDELETED MISSING = OFF PERCENTS = ON STATISTICS = COMPLETE YN = \"Yes\", \"No\", \"(.)\""),
             ("RUNPGM", "RUNPGM {other.pgm}"),
             ("QUIT", "QUIT"),
@@ -126,6 +128,25 @@ struct App {
     /// The page saved last, for Open page / Open folder.
     last_saved: Option<PathBuf>,
     shot: Option<Screenshot>,
+    /// A program running in the background (DIALOG can pause it).
+    running: Option<Running>,
+    /// A DIALOG box waiting for the user.
+    asking: Option<Asking>,
+    /// For waking the window from the running program.
+    ctx: Option<egui::Context>,
+}
+
+struct Running {
+    done: Receiver<(Session, Result<(), RunError>)>,
+    questions: Receiver<(Ask, Sender<Option<String>>)>,
+    before: usize,
+    label: Option<String>,
+}
+
+struct Asking {
+    ask: Ask,
+    reply: Sender<Option<String>>,
+    answer: String,
 }
 
 struct Screenshot {
@@ -160,6 +181,9 @@ impl App {
             save_as: None,
             last_saved: None,
             shot: shot.map(|path| Screenshot { path, frames: 0, requested: false, done: Arc::new(AtomicBool::new(false)) }),
+            running: None,
+            asking: None,
+            ctx: None,
         };
         if let Some(f) = file {
             app.path = f.display().to_string();
@@ -225,6 +249,10 @@ impl App {
     }
 
     fn execute(&mut self, src: &str, fresh: bool, label: Option<String>) {
+        if self.running.is_some() {
+            self.status = "Still running the last program…".into();
+            return;
+        }
         if fresh {
             self.output.clear();
             self.session = None;
@@ -239,12 +267,113 @@ impl App {
             }
         };
         let base = self.base_dir();
-        let session = self.session.get_or_insert_with(|| Session::new(base));
+        let mut session = self.session.take().unwrap_or_else(|| Session::new(base));
         if let Some(l) = &label {
             self.output.push(Block::Note(format!("Ran {l}")));
         }
         let before = session.output.len();
-        let result = session.run(&program);
+        // DIALOG questions come to the window; the program waits for the answer
+        let (qtx, qrx) = channel::<(Ask, Sender<Option<String>>)>();
+        let wake = self.ctx.clone();
+        session.asker = Some(Asker(Box::new(move |q: &Ask| {
+            let (tx, rx) = channel();
+            qtx.send((q.clone(), tx)).ok()?;
+            if let Some(c) = &wake {
+                c.request_repaint();
+            }
+            rx.recv().ok().flatten()
+        })));
+        let (dtx, drx) = channel();
+        let wake = self.ctx.clone();
+        std::thread::spawn(move || {
+            let r = session.run(&program);
+            let _ = dtx.send((session, r));
+            if let Some(c) = wake {
+                c.request_repaint();
+            }
+        });
+        self.running = Some(Running { done: drx, questions: qrx, before, label });
+        self.status = "Running…".into();
+    }
+
+    /// Pick up a question or the end of the running program.
+    fn poll_run(&mut self) {
+        let Some(run) = &self.running else { return };
+        if self.asking.is_none() {
+            if let Ok((ask, reply)) = run.questions.try_recv() {
+                let answer = match &ask.kind {
+                    AskKind::Choice(c) => c.first().cloned().unwrap_or_default(),
+                    _ => String::new(),
+                };
+                self.asking = Some(Asking { ask, reply, answer });
+            }
+        }
+        let Ok((session, result)) = run.done.try_recv() else { return };
+        let run = self.running.take().expect("running");
+        self.asking = None;
+        self.finish(session, result, run.before, run.label);
+    }
+
+    /// The DIALOG box.
+    fn dialog_box(&mut self, ctx: &egui::Context) {
+        let Some(a) = &mut self.asking else { return };
+        let mut done: Option<Option<String>> = None;
+        egui::Window::new(a.ask.title.clone()).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+            ui.label(&a.ask.prompt);
+            ui.add_space(6.0);
+            let mut enter = false;
+            match &a.ask.kind {
+                AskKind::Message => {}
+                AskKind::YesNo => {
+                    ui.horizontal(|ui| {
+                        for v in ["Yes", "No"] {
+                            if ui.button(v).clicked() {
+                                done = Some(Some(v.to_string()));
+                            }
+                        }
+                    });
+                }
+                AskKind::Choice(c) => {
+                    egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                        for v in c {
+                            ui.radio_value(&mut a.answer, v.clone(), v);
+                        }
+                    });
+                }
+                k => {
+                    let hint = match k {
+                        AskKind::Number => "a number",
+                        AskKind::Date => "YYYY-MM-DD",
+                        AskKind::DateTime => "YYYY-MM-DD HH:MM",
+                        AskKind::Time => "HH:MM",
+                        AskKind::File { write: true } => "file to write, e.g. ~/Documents/EpiInfo/out.csv",
+                        AskKind::File { write: false } => "file to read, e.g. ~/Documents/EpiInfo/data.csv",
+                        _ => "",
+                    };
+                    let r = ui.add(egui::TextEdit::singleline(&mut a.answer).hint_text(hint).desired_width(320.0));
+                    r.request_focus();
+                    enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                }
+            }
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if !matches!(a.ask.kind, AskKind::YesNo) && (ui.button("OK").clicked() || enter) {
+                    done = Some(Some(a.answer.clone()));
+                }
+                if !matches!(a.ask.kind, AskKind::Message) && ui.button("Cancel").clicked() {
+                    done = Some(None);
+                }
+            });
+        });
+        if let Some(answer) = done {
+            let a = self.asking.take().expect("asking");
+            let _ = a.reply.send(answer);
+        }
+    }
+
+    /// Show what a finished run printed and drew.
+    fn finish(&mut self, mut session: Session, result: Result<(), RunError>, before: usize, label: Option<String>) {
+        session.asker = None;
         // "[graph n: title]" lines mark where each graph goes
         let mut text = String::new();
         for line in session.output[before..].lines() {
@@ -284,6 +413,7 @@ impl App {
                 self.status = "Stopped at an error.".into();
             }
         }
+        self.session = Some(session);
     }
 
     /// Save the output (results and graphs) as a web page that opens in any
@@ -462,7 +592,7 @@ impl App {
         }
         shot.frames += 1;
         // a few frames for the graphs to load
-        if shot.frames >= 12 && !shot.requested {
+        if shot.frames >= 12 && !shot.requested && self.running.is_none() {
             shot.requested = true;
             let (path, done, ctx2) = (shot.path.clone(), shot.done.clone(), ctx.clone());
             ctx.request_screenshot(move |img| {
@@ -600,6 +730,12 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.ctx = Some(ctx.clone());
+        self.poll_run();
+        if self.running.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
+        self.dialog_box(&ctx);
         self.screenshot_step(&ctx);
         // Ctrl+Shift+Enter: run the selection; Ctrl+Enter: run all
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::Enter)) {
@@ -876,4 +1012,49 @@ mod tests {
         assert!(html.contains("<p class=\"error\">Error: x</p>"));
         assert!(html.contains("<summary>Program</summary><pre>FREQ ILL</pre>"));
     }
+
+    #[test]
+    fn dialog_waits_for_the_answer() {
+        let cases = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../crates/epi-analysis/tests/cases.csv");
+        let mut app = App::new(None, false, None);
+        app.program = format!("READ {{{}}}\nDIALOG \"Which village?\" V DBVALUES cases VILLAGE\nSELECT VILLAGE = V\nLIST NAME\n", cases.display());
+        let ctx = egui::Context::default();
+        let frame = |app: &mut App| {
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                app.ctx = Some(ui.ctx().clone());
+                app.poll_run();
+                app.dialog_box(ui.ctx());
+            });
+            out.textures_delta.clear();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        app.run();
+        for _ in 0..200 {
+            frame(&mut app);
+            if app.asking.is_some() {
+                break;
+            }
+        }
+        let a = app.asking.as_ref().expect("the box is up");
+        assert_eq!(a.ask.kind, AskKind::Choice(vec!["Demoso".into(), "Loikaw".into()]));
+        // it waits, however many frames pass
+        for _ in 0..30 {
+            frame(&mut app);
+        }
+        assert!(app.asking.is_some() && app.running.is_some());
+        let a = app.asking.take().unwrap();
+        a.reply.send(Some("Loikaw".into())).unwrap();
+        for _ in 0..400 {
+            frame(&mut app);
+            if app.running.is_none() {
+                break;
+            }
+        }
+        assert!(app.running.is_none());
+        let text: String = app.output.iter().filter_map(|b| if let Block::Text(t) = b { Some(t.as_str()) } else { None }).collect();
+        assert!(text.contains("V = Loikaw") && text.contains("Daw Mya") && !text.contains("Ko Aung"), "{text}");
+        // the session goes on: running a selection uses V
+        assert!(app.session.as_ref().unwrap().data.as_ref().unwrap().column("V").is_some());
+    }
+
 }
