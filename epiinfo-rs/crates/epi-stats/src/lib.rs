@@ -14,6 +14,7 @@ pub mod means;
 pub mod mxn;
 pub mod poisson;
 pub mod sample_size;
+pub mod survey;
 pub mod stratified;
 pub mod survival;
 pub mod table2x2;
