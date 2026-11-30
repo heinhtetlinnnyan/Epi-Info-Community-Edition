@@ -482,7 +482,8 @@ impl eframe::App for App {
         self.shot.is_none()
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        self.files.set_parent(frame);
         let ctx = ui.ctx().clone();
         self.screenshot_step(&ctx);
         self.take_picked();

@@ -20,9 +20,40 @@ pub const OUTPUT: (&str, &[&str]) = ("CSV or project (.csv, .db)", &["csv", "db"
 #[derive(Default)]
 pub struct FileWindow {
     rx: Option<Receiver<(String, PathBuf)>>,
+    parent: Option<Parent>,
+}
+
+/// The app's window, so the file window opens in front of it (without a
+/// parent, GNOME on Wayland may open it behind the app, out of sight).
+#[derive(Clone, Copy)]
+struct Parent {
+    window: raw_window_handle::RawWindowHandle,
+    display: raw_window_handle::RawDisplayHandle,
+}
+
+impl raw_window_handle::HasWindowHandle for Parent {
+    fn window_handle(&self) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
+        // SAFETY: taken from the app's live window each frame; the window
+        // outlives the file window it parents.
+        Ok(unsafe { raw_window_handle::WindowHandle::borrow_raw(self.window) })
+    }
+}
+
+impl raw_window_handle::HasDisplayHandle for Parent {
+    fn display_handle(&self) -> Result<raw_window_handle::DisplayHandle<'_>, raw_window_handle::HandleError> {
+        // SAFETY: as above.
+        Ok(unsafe { raw_window_handle::DisplayHandle::borrow_raw(self.display) })
+    }
 }
 
 impl FileWindow {
+    /// Remember the app's window (call each frame with eframe's `Frame`).
+    pub fn set_parent(&mut self, w: &(impl raw_window_handle::HasWindowHandle + raw_window_handle::HasDisplayHandle)) {
+        if let (Ok(a), Ok(b)) = (w.window_handle(), w.display_handle()) {
+            self.parent = Some(Parent { window: a.as_raw(), display: b.as_raw() });
+        }
+    }
+
     /// Show the window. `save_as`: a save window with this file name;
     /// None: an open window. `start`: the folder it opens in.
     pub fn show(&mut self, ctx: &egui::Context, tag: &str, title: &str, start: PathBuf, filter: (&str, &[&str]), save_as: Option<&str>) {
@@ -31,8 +62,12 @@ impl FileWindow {
         let (tag, title, ctx) = (tag.to_string(), title.to_string(), ctx.clone());
         let (fname, exts): (String, Vec<String>) = (filter.0.to_string(), filter.1.iter().map(|e| e.to_string()).collect());
         let save_as = save_as.map(str::to_string);
+        let mut d = rfd::FileDialog::new();
+        if let Some(p) = &self.parent {
+            d = d.set_parent(p);
+        }
         std::thread::spawn(move || {
-            let d = rfd::FileDialog::new().set_title(&title).set_directory(start).add_filter(&fname, &exts);
+            let d = d.set_title(&title).set_directory(start).add_filter(&fname, &exts);
             let got = match save_as {
                 Some(name) => d.set_file_name(&name).save_file(),
                 None => d.add_filter("All files", &["*"]).pick_file(),
