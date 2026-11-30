@@ -111,6 +111,8 @@ pub enum Stmt {
     Undefine(Vec<String>),
     /// HIDE / UNHIDE vars, or * EXCEPT vars
     Hide { vars: Vec<String>, except: bool, hide: bool },
+    /// MATCH exposure outcome MATCHVAR = set variable(s)
+    Match { exposure: String, outcome: String, match_vars: Vec<String> },
     /// SET option = value [, value...] ...; none: show the settings.
     Set(Vec<(String, Vec<String>)>),
     /// DIALOG "prompt" [variable kind] [TITLETEXT="..."]: a message, or a
@@ -745,6 +747,31 @@ impl Parser {
                 }
                 self.skip_newlines();
                 Ok(Stmt::Hide { vars, except, hide })
+            }
+            "MATCH" => {
+                let exposure = self.ident("an exposure, e.g. MATCH EXPOSED CASE MATCHVAR = SETID")?;
+                let outcome = self.ident("an outcome (cases = Yes), e.g. MATCH EXPOSED CASE MATCHVAR = SETID")?;
+                let mut match_vars = Vec::new();
+                while !self.at_eol() {
+                    if self.is_kw("MATCHVAR") {
+                        self.pos += 1;
+                        if self.is_op("=") {
+                            self.pos += 1;
+                        }
+                        while !self.at_eol() && !self.is_kw("WEIGHTVAR") {
+                            match_vars.push(self.ident("a matching variable")?);
+                        }
+                    } else if self.is_kw("WEIGHTVAR") {
+                        return Err(self.err_at(line, "MATCH does not take WEIGHTVAR (each record is one person)".into()));
+                    } else {
+                        return Err(self.err_at(line, "MATCH: after the outcome comes MATCHVAR = the set variable".into()));
+                    }
+                }
+                self.skip_newlines();
+                if match_vars.is_empty() {
+                    return Err(self.err_at(line, "MATCH needs MATCHVAR = the variable naming each matched set".into()));
+                }
+                Ok(Stmt::Match { exposure, outcome, match_vars })
             }
             "DIALOG" => {
                 let prompt = match self.next() {

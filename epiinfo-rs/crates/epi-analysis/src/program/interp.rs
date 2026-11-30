@@ -865,6 +865,11 @@ impl Session {
                 self.deleted = Some(del);
                 self.say(format!("\n  UNDELETE: {count} record(s) back\n"));
             }
+            Stmt::Match { exposure, outcome, match_vars } => {
+                let cur = self.current(line)?;
+                let r = crate::matched::match_analysis(&cur, exposure, outcome, match_vars).map_err(|m| fail(m))?;
+                self.say(report::matched(&r));
+            }
             Stmt::Dialog { prompt, var, kind, title } => {
                 self.dialog(prompt, var.as_deref(), kind, title.as_deref()).map_err(|m| fail(m))?;
             }

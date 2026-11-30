@@ -69,6 +69,7 @@ const COMMANDS: &[(&str, &[(&str, &str)])] = &[
             ("FREQ", "FREQ VARIABLE"),
             ("TABLES", "TABLES EXPOSURE OUTCOME"),
             ("MEANS", "MEANS VARIABLE GROUP"),
+            ("MATCH", "MATCH EXPOSURE CASE MATCHVAR = SETID"),
         ],
     ),
     (
