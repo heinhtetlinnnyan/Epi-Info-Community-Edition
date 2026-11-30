@@ -13,6 +13,26 @@ use epi_stats::table2x2::Estimate;
 use std::fmt::Write;
 
 pub fn cells(row_var: &str, col_var: &str, rows: &[String], cols: &[String], counts: &[Vec<u64>]) -> String {
+    cells_with(row_var, col_var, rows, cols, counts, false)
+}
+
+/// How tables are printed (Analysis SET PERCENTS / STATISTICS).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Show {
+    /// Row and column percents under each row of counts.
+    pub percents: bool,
+    /// Confidence limits and tests (STATISTICS=NONE leaves them out).
+    pub statistics: bool,
+}
+
+impl Default for Show {
+    fn default() -> Show {
+        Show { percents: false, statistics: true }
+    }
+}
+
+/// [`cells`], with row and column percents under each row if asked.
+pub fn cells_with(row_var: &str, col_var: &str, rows: &[String], cols: &[String], counts: &[Vec<u64>], percents: bool) -> String {
     let mut o = String::new();
     let w0 = rows.iter().map(|r| r.chars().count()).max().unwrap_or(0).max(row_var.len()).max(5) + 2;
     let wc = cols.iter().map(|c| c.chars().count()).max().unwrap_or(0).max(6) + 2;
@@ -31,6 +51,21 @@ pub fn cells(row_var: &str, col_var: &str, rows: &[String], cols: &[String], cou
             col_tot[j] += x;
         }
         writeln!(o, "{:>wc$}", row.iter().sum::<u64>()).unwrap();
+        if percents {
+            let n: u64 = row.iter().sum();
+            let pct = |a: u64, b: u64| if b == 0 { "-".to_string() } else { format!("{:.2}", 100.0 * a as f64 / b as f64) };
+            write!(o, "  {:<w0$}", "  Row %").unwrap();
+            for x in row {
+                write!(o, "{:>wc$}", pct(*x, n)).unwrap();
+            }
+            writeln!(o, "{:>wc$}", if n > 0 { "100.00" } else { "-" }).unwrap();
+            write!(o, "  {:<w0$}", "  Col %").unwrap();
+            let col_n: Vec<u64> = (0..row.len()).map(|j| counts.iter().map(|r| r[j]).sum()).collect();
+            for (j, x) in row.iter().enumerate() {
+                write!(o, "{:>wc$}", pct(*x, col_n[j])).unwrap();
+            }
+            writeln!(o, "{:>wc$}", pct(n, col_n.iter().sum())).unwrap();
+        }
     }
     write!(o, "  {:<w0$}", "Total").unwrap();
     for x in &col_tot {
@@ -96,10 +131,17 @@ pub fn two_by_two(r: &epi_stats::TwoByTwoResults) -> String {
 }
 
 pub fn crosstab(t: &CrossTab) -> String {
+    crosstab_with(t, Show::default())
+}
+
+pub fn crosstab_with(t: &CrossTab, show: Show) -> String {
     let mut o = String::new();
-    o.push_str(&cells(&t.exposure, &t.outcome, &t.row_labels, &t.col_labels, &t.counts));
+    o.push_str(&cells_with(&t.exposure, &t.outcome, &t.row_labels, &t.col_labels, &t.counts, show.percents));
     if t.missing > 0 {
         writeln!(o, "  ({} records with a missing value left out)\n", t.missing).unwrap();
+    }
+    if !show.statistics {
+        return o;
     }
     match t.stats(0.95) {
         Ok(TableStats::TwoByTwo(r)) => o.push_str(&two_by_two(&r)),
@@ -122,11 +164,15 @@ pub fn crosstab(t: &CrossTab) -> String {
 }
 
 pub fn strata(st: &StratifiedTables) -> String {
+    strata_with(st, Show::default())
+}
+
+pub fn strata_with(st: &StratifiedTables, show: Show) -> String {
     let mut o = String::new();
     for (label, t) in &st.strata {
         writeln!(o, "\n  {} = {}", st.strata_var, label).unwrap();
-        o.push_str(&cells(&t.exposure, &t.outcome, &t.row_labels, &t.col_labels, &t.counts));
-        if t.is_two_by_two() {
+        o.push_str(&cells_with(&t.exposure, &t.outcome, &t.row_labels, &t.col_labels, &t.counts, show.percents));
+        if t.is_two_by_two() && show.statistics {
             if let Ok(TableStats::TwoByTwo(r)) = t.stats(0.95) {
                 let f = |e: &Estimate| {
                     let g = |v: Option<f64>| v.map(num).unwrap_or_else(|| "Undefined".into());
@@ -138,6 +184,9 @@ pub fn strata(st: &StratifiedTables) -> String {
     }
     if st.strata_missing > 0 {
         writeln!(o, "\n  ({} records with {} missing left out)", st.strata_missing, st.strata_var).unwrap();
+    }
+    if !show.statistics {
+        return o;
     }
     let Some(r) = st.summary(0.95) else {
         writeln!(o, "\n  (Summary statistics need every stratum to be 2 x 2.)\n").unwrap();
@@ -168,6 +217,10 @@ pub fn strata(st: &StratifiedTables) -> String {
 }
 
 pub fn freq(t: &FreqTable) -> String {
+    freq_with(t, Show::default())
+}
+
+pub fn freq_with(t: &FreqTable, show: Show) -> String {
     let mut o = String::new();
     let w = t.rows.iter().map(|r| r.label.chars().count()).max().unwrap_or(0).max(t.variable.len()).max(5);
     writeln!(o, "\n  {:<w$}  {:>9}  {:>8}  {:>12}", t.variable, "Frequency", "Percent", "Cum. Percent").unwrap();
@@ -175,6 +228,12 @@ pub fn freq(t: &FreqTable) -> String {
         writeln!(o, "  {:<w$}  {:>9}  {:>7.2}%  {:>11.2}%", r.label, r.count, r.percent, r.cum_percent).unwrap();
     }
     writeln!(o, "  {:<w$}  {:>9}  {:>7.2}%  {:>11.2}%", "Total", t.total, 100.0, 100.0).unwrap();
+    if !show.statistics {
+        if t.missing > 0 {
+            writeln!(o, "  ({} missing, not counted)", t.missing).unwrap();
+        }
+        return o;
+    }
     let method = match t.method {
         epi_stats::freq::LimitMethod::Exact => "Exact",
         epi_stats::freq::LimitMethod::Wilson => "Wilson",

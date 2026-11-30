@@ -10,6 +10,12 @@ use crate::{csv_reader, excel, sqlite, DataError, Dataset};
 use std::path::Path;
 
 pub fn open(path: &Path, what: Option<&str>) -> Result<Dataset, DataError> {
+    open_scoped(path, what, crate::sqlite::Scope::Undeleted)
+}
+
+/// [`open`], choosing which records of an Epi Info form to take (deleted,
+/// undeleted or both); other files have no deleted records.
+pub fn open_scoped(path: &Path, what: Option<&str>, scope: crate::sqlite::Scope) -> Result<Dataset, DataError> {
     if !path.exists() {
         return Err(DataError::Format(format!("there is no file at \"{}\"", path.display())));
     }
@@ -20,13 +26,13 @@ pub fn open(path: &Path, what: Option<&str>) -> Result<Dataset, DataError> {
         "db" | "sqlite" | "sqlite3" => {
             let forms = sqlite::list_forms(path)?;
             let tables = sqlite::list_tables(path)?;
-            pick(what, &forms, &tables, |f| sqlite::read_form(path, f), |t| sqlite::read_table(path, t))
+            pick(what, &forms, &tables, |f| sqlite::read_form_scoped(path, f, scope), |t| sqlite::read_table(path, t))
         }
         "mdb" => {
             let p = MdbProject::open(path)?;
             let forms = p.forms()?;
             let tables = p.tables()?;
-            pick(what, &forms, &tables, |f| p.read_form(f), |t| p.read_table(t))
+            pick(what, &forms, &tables, |f| p.read_form_scoped(f, scope), |t| p.read_table(t))
         }
         _ => Err(DataError::Format(format!(
             "don't know how to read \"{}\" (use .csv, .xlsx, .xls, .ods, .db or .mdb)",

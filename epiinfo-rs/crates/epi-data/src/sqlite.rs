@@ -118,6 +118,23 @@ struct Field {
 /// data field in form order (pages by position, fields by tab order), plus
 /// `UniqueKey` first.
 pub fn read_form(path: &Path, form: &str) -> Result<Dataset, DataError> {
+    read_form_scoped(path, form, Scope::Undeleted)
+}
+
+/// Which records READ takes from an Epi Info project (Analysis SET PROCESS).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Scope {
+    /// Records not marked deleted (the default).
+    #[default]
+    Undeleted,
+    /// Only records marked deleted (RECSTATUS = 0).
+    Deleted,
+    /// All records.
+    Both,
+}
+
+/// [`read_form`], choosing deleted, undeleted or all records.
+pub fn read_form_scoped(path: &Path, form: &str, scope: Scope) -> Result<Dataset, DataError> {
     let conn = open(path)?;
     let view_id: i64 = conn
         .query_row("SELECT ViewId FROM metaViews WHERE Name = ?1 COLLATE NOCASE", [form], |r| r.get(0))
@@ -179,8 +196,13 @@ pub fn read_form(path: &Path, form: &str) -> Result<Dataset, DataError> {
         let fkey = if is_child { "FKEY" } else { "NULL" };
         let mut st = conn
             .prepare(&format!(
-                "SELECT UniqueKey, GlobalRecordId, {fkey} FROM {} WHERE RECSTATUS <> 0 OR RECSTATUS IS NULL ORDER BY UniqueKey",
-                ident(&base)
+                "SELECT UniqueKey, GlobalRecordId, {fkey} FROM {} WHERE {} ORDER BY UniqueKey",
+                ident(&base),
+                match scope {
+                    Scope::Undeleted => "RECSTATUS <> 0 OR RECSTATUS IS NULL",
+                    Scope::Deleted => "RECSTATUS = 0",
+                    Scope::Both => "1",
+                }
             ))
             .map_err(sql)?;
         let r = st

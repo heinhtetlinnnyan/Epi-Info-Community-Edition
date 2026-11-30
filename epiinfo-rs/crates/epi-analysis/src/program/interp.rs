@@ -68,6 +68,75 @@ pub struct Session {
     quit: bool,
     /// RUNPGM nesting (guards against a program running itself).
     depth: usize,
+    /// SET options.
+    pub settings: Settings,
+    /// The last READ (path, form), to read again when SET PROCESS changes.
+    last_read: Option<(String, Option<String>)>,
+}
+
+/// What SET changes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Settings {
+    /// Which records READ takes from an Epi Info project.
+    pub process: epi_data::sqlite::Scope,
+    /// FREQ counts missing values as a "(.)" row.
+    pub include_missing: bool,
+    /// How yes, no and missing are printed (SET YN, (+), (-), (.)).
+    pub yes: String,
+    pub no: String,
+    pub missing: String,
+    /// TABLES: row and column percents.
+    pub percents: bool,
+    /// FREQ and TABLES: confidence limits and tests (STATISTICS=NONE: off).
+    pub statistics: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Settings {
+        Settings {
+            process: Default::default(),
+            include_missing: false,
+            yes: "Yes".into(),
+            no: "No".into(),
+            missing: "(.)".into(),
+            percents: true,
+            statistics: true,
+        }
+    }
+}
+
+impl Settings {
+    fn show(&self) -> report::Show {
+        report::Show { percents: self.percents, statistics: self.statistics }
+    }
+
+    /// Yes/No/missing labels as SET asked (the defaults stay as they are).
+    fn yn(&self, label: &mut String) {
+        match label.as_str() {
+            "Yes" => *label = self.yes.clone(),
+            "No" => *label = self.no.clone(),
+            "(.)" => *label = self.missing.clone(),
+            _ => {}
+        }
+    }
+
+    fn text(&self) -> String {
+        let process = match self.process {
+            epi_data::sqlite::Scope::Undeleted => "UNDELETED",
+            epi_data::sqlite::Scope::Deleted => "DELETED",
+            epi_data::sqlite::Scope::Both => "BOTH",
+        };
+        let on = |b: bool| if b { "ON" } else { "OFF" };
+        format!(
+            "\n  SET  PROCESS = {process}   MISSING = {}   PERCENTS = {}   STATISTICS = {}   YN = \"{}\", \"{}\", \"{}\"\n",
+            on(self.include_missing),
+            on(self.percents),
+            if self.statistics { "COMPLETE" } else { "NONE" },
+            self.yes,
+            self.no,
+            self.missing
+        )
+    }
 }
 
 impl Session {
@@ -173,8 +242,9 @@ impl Session {
         match &s.stmt {
             Stmt::Read { path, what, .. } => {
                 let p = epi_data::resolve(&self.base_dir, path);
-                let d = epi_data::open(&p, what.as_deref()).map_err(|e| fail(e.to_string()))?;
+                let d = epi_data::open_scoped(&p, what.as_deref(), self.settings.process).map_err(|e| fail(e.to_string()))?;
                 self.say(format!("\n  READ {}{}: {} records, {} variables\n", path, what.as_ref().map(|w| format!(":{w}")).unwrap_or_default(), d.rows(), d.columns.len()));
+                self.last_read = Some((path.clone(), what.clone()));
                 self.new_data(d);
                 self.source_file = Some(p);
                 self.defined.clear();
@@ -289,8 +359,12 @@ impl Session {
                         self.say(format!("\n  {} = {}\n", strata.as_deref().unwrap_or(""), l));
                     }
                     for v in &names {
-                        let t = freq(&part, v, &FreqOptions::default()).map_err(|e| fail(e.to_string()))?;
-                        self.say(report::freq(&t));
+                        let opts = FreqOptions { include_missing: self.settings.include_missing, ..FreqOptions::default() };
+                        let mut t = freq(&part, v, &opts).map_err(|e| fail(e.to_string()))?;
+                        for r in &mut t.rows {
+                            self.settings.yn(&mut r.label);
+                        }
+                        self.say(report::freq_with(&t, self.settings.show()));
                     }
                 }
             }
@@ -302,12 +376,17 @@ impl Session {
                 }
                 match strata {
                     Some(sv) => {
-                        let st = crosstab_strata(&cur, exposure, outcome, sv).map_err(|e| fail(e.to_string()))?;
-                        self.say(report::strata(&st));
+                        let mut st = crosstab_strata(&cur, exposure, outcome, sv).map_err(|e| fail(e.to_string()))?;
+                        for (l, t) in &mut st.strata {
+                            self.settings.yn(l);
+                            t.row_labels.iter_mut().chain(t.col_labels.iter_mut()).for_each(|x| self.settings.yn(x));
+                        }
+                        self.say(report::strata_with(&st, self.settings.show()));
                     }
                     None => {
-                        let t = crosstab(&cur, exposure, outcome, None).map_err(|e| fail(e.to_string()))?;
-                        self.say(report::crosstab(&t));
+                        let mut t = crosstab(&cur, exposure, outcome, None).map_err(|e| fail(e.to_string()))?;
+                        t.row_labels.iter_mut().chain(t.col_labels.iter_mut()).for_each(|x| self.settings.yn(x));
+                        self.say(report::crosstab_with(&t, self.settings.show()));
                     }
                 }
             }
@@ -675,6 +754,73 @@ impl Session {
                 }
                 self.deleted = Some(del);
                 self.say(format!("\n  UNDELETE: {count} record(s) back\n"));
+            }
+            Stmt::Set(opts) => {
+                let before = self.settings.process;
+                let mut notes = Vec::new();
+                for (key, vals) in opts {
+                    let v = vals.first().map(|v| v.to_ascii_uppercase()).unwrap_or_default();
+                    let onoff = |what: &str| match v.as_str() {
+                        "ON" | "YES" | "TRUE" => Ok(true),
+                        "OFF" | "NO" | "FALSE" => Ok(false),
+                        _ => Err(fail(format!("SET {what} is ON or OFF"))),
+                    };
+                    use epi_data::sqlite::Scope;
+                    match key.as_str() {
+                        "PROCESS" => {
+                            self.settings.process = match v.as_str() {
+                                "UNDELETED" => Scope::Undeleted,
+                                "DELETED" => Scope::Deleted,
+                                "BOTH" => Scope::Both,
+                                _ => return Err(fail("SET PROCESS is UNDELETED, DELETED or BOTH".into())),
+                            }
+                        }
+                        "DELETED" => {
+                            self.settings.process = match v.as_str() {
+                                "NO" | "OFF" => Scope::Undeleted,
+                                "ONLY" => Scope::Deleted,
+                                "YES" | "ON" => Scope::Both,
+                                _ => return Err(fail("SET DELETED is YES, NO or ONLY".into())),
+                            }
+                        }
+                        "MISSING" => self.settings.include_missing = onoff("MISSING")?,
+                        "PERCENTS" => self.settings.percents = onoff("PERCENTS")?,
+                        "STATISTICS" => {
+                            self.settings.statistics = match v.as_str() {
+                                "NONE" => false,
+                                "MINIMAL" | "INTERMEDIATE" | "COMPLETE" => true,
+                                _ => return Err(fail("SET STATISTICS is NONE, MINIMAL, INTERMEDIATE or COMPLETE".into())),
+                            }
+                        }
+                        "YN" => {
+                            for (slot, val) in [&mut self.settings.yes, &mut self.settings.no, &mut self.settings.missing].into_iter().zip(vals) {
+                                *slot = val.clone();
+                            }
+                        }
+                        "(+)" => self.settings.yes = vals[0].clone(),
+                        "(-)" => self.settings.no = vals[0].clone(),
+                        "(.)" => self.settings.missing = vals[0].clone(),
+                        "IGNORE" | "SELECT" | "FREQGRAPH" | "HYPERLINKS" | "SHOWPROMPTS" | "TABLES" | "USEBROWSER" => {
+                            onoff(&key)?;
+                            notes.push(key.clone());
+                        }
+                        _ => return Err(fail(format!("SET has no option {key} (PROCESS, DELETED, MISSING, PERCENTS, STATISTICS, YN, (+), (-), (.))"))),
+                    }
+                }
+                self.say(self.settings.text());
+                if !notes.is_empty() {
+                    self.say(format!("  ({} changes nothing in this version)\n", notes.join(", ")));
+                }
+                // a project form is read again with the records now asked for
+                if self.settings.process != before {
+                    if let Some((path, what)) = self.last_read.clone() {
+                        let p = epi_data::resolve(&self.base_dir, &path);
+                        let d = epi_data::open_scoped(&p, what.as_deref(), self.settings.process).map_err(|e| fail(e.to_string()))?;
+                        self.say(format!("  READ again: {} records\n", d.rows()));
+                        self.new_data(d);
+                        self.defined.clear();
+                    }
+                }
             }
             Stmt::Hide { vars, except, hide } => {
                 let d = self.data(line)?;

@@ -10,7 +10,7 @@ pub mod date;
 pub mod excel;
 pub mod mdb;
 pub mod open;
-pub use open::{open, parts, resolve};
+pub use open::{open, open_scoped, parts, resolve};
 pub mod sqlite;
 pub mod project;
 pub mod write;

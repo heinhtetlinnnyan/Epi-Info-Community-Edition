@@ -88,6 +88,8 @@ pub enum Stmt {
     Undefine(Vec<String>),
     /// HIDE / UNHIDE vars, or * EXCEPT vars
     Hide { vars: Vec<String>, except: bool, hide: bool },
+    /// SET option = value [, value...] ...; none: show the settings.
+    Set(Vec<(String, Vec<String>)>),
     /// ROUTEOUT {file} [REPLACE|APPEND]
     RouteOut { path: String, append: bool },
     CloseOut,
@@ -717,6 +719,38 @@ impl Parser {
                 }
                 self.skip_newlines();
                 Ok(Stmt::Hide { vars, except, hide })
+            }
+            "SET" => {
+                let mut opts = Vec::new();
+                while !self.at_eol() {
+                    let key = match self.next() {
+                        Some(Tok::Ident(k)) => k.to_ascii_uppercase(),
+                        Some(Tok::Yes) => "(+)".into(),
+                        Some(Tok::No) => "(-)".into(),
+                        Some(Tok::Missing) => "(.)".into(),
+                        _ => return Err(self.err_at(line, "SET needs option = value, e.g. SET MISSING = ON".into())),
+                    };
+                    if !self.is_op("=") {
+                        return Err(self.err_at(line, format!("SET {key} needs = and a value, e.g. SET {key} = ON")));
+                    }
+                    self.pos += 1;
+                    let mut vals = Vec::new();
+                    loop {
+                        match self.next() {
+                            Some(Tok::Ident(v)) | Some(Tok::Str(v)) => vals.push(v),
+                            Some(Tok::Num(n)) => vals.push(n.to_string()),
+                            _ => return Err(self.err_at(line, format!("SET {key} = needs a value"))),
+                        }
+                        if self.is_op(",") {
+                            self.pos += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    opts.push((key, vals));
+                }
+                self.skip_newlines();
+                Ok(Stmt::Set(opts))
             }
             "ROUTEOUT" => {
                 let path = match self.next() {

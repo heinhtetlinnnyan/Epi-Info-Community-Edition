@@ -115,6 +115,10 @@ impl MdbProject {
         sqlite::read_form(&self.sqlite_path, form)
     }
 
+    pub fn read_form_scoped(&self, form: &str, scope: sqlite::Scope) -> Result<Dataset, DataError> {
+        sqlite::read_form_scoped(&self.sqlite_path, form, scope)
+    }
+
     pub fn read_table(&self, table: &str) -> Result<Dataset, DataError> {
         sqlite::read_table(&self.sqlite_path, table)
     }

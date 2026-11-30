@@ -56,6 +56,7 @@ const COMMANDS: &[(&str, &[(&str, &str)])] = &[
             ("ROUTEOUT", "ROUTEOUT {~/Documents/EpiInfo/report.html} REPLACE"),
             ("CLOSEOUT", "CLOSEOUT"),
             ("HEADER", "HEADER 1 \"Report title\""),
+            ("SET", "SET PROCESS = UNDELETED MISSING = OFF PERCENTS = ON STATISTICS = COMPLETE YN = \"Yes\", \"No\", \"(.)\""),
             ("RUNPGM", "RUNPGM {other.pgm}"),
             ("QUIT", "QUIT"),
         ],
