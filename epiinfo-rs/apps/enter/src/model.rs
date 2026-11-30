@@ -137,6 +137,39 @@ pub struct Entry {
     pub photos: std::collections::HashMap<usize, Vec<u8>>,
 }
 
+/// Codes fields: the chosen row's other columns go into the fields they
+/// fill (cleared when nothing is chosen). True if anything changed.
+pub fn fill_codes(form: &Form, buf: &mut [String]) -> bool {
+    let mut changed = false;
+    for (i, f) in form.fields.iter().enumerate().filter(|(_, f)| f.def.kind == FieldType::Codes) {
+        let Some(head) = f.def.code_table.first() else { continue };
+        let chosen = buf.get(i).map(|t| t.trim().to_string()).unwrap_or_default();
+        let row = f.def.code_table.iter().skip(1).find(|r| r.first().is_some_and(|c| c.trim() == chosen));
+        for (k, target) in head.iter().enumerate().skip(1) {
+            let Some(j) = form.fields.iter().position(|x| x.def.name.eq_ignore_ascii_case(target)) else { continue };
+            let v = if chosen.is_empty() { String::new() } else { row.and_then(|r| r.get(k)).cloned().unwrap_or_default() };
+            if j < buf.len() && buf[j] != v {
+                buf[j] = v;
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
+/// The fields a Codes field fills (by index), with the field filling them.
+pub fn filled_by(form: &Form) -> Vec<Option<usize>> {
+    let mut by = vec![None; form.fields.len()];
+    for (i, f) in form.fields.iter().enumerate().filter(|(_, f)| f.def.kind == FieldType::Codes) {
+        for target in f.def.code_table.first().into_iter().flatten().skip(1) {
+            if let Some(j) = form.fields.iter().position(|x| x.def.name.eq_ignore_ascii_case(target)) {
+                by[j] = Some(i);
+            }
+        }
+    }
+    by
+}
+
 /// How a page is laid out: blocks of rows, each block plain or inside a
 /// Group box (the group field's index); a row is one field or several side
 /// by side. Only fields `visible` says are shown; group fields themselves
@@ -438,7 +471,7 @@ impl Entry {
 
     /// Work out calculated fields from what is typed; true if any changed.
     pub fn calculate(&mut self) -> bool {
-        let mut changed = false;
+        let mut changed = fill_codes(&self.form, &mut self.buf);
         for (i, k, e, _) in &self.rules {
             if *k != RuleKind::Calculate {
                 continue;
@@ -893,6 +926,43 @@ mod tests {
         set(&mut e, "Phone", "call me");
         assert!(!e.save().unwrap());
         assert!(e.errors.iter().any(|(_, m)| m.contains("phone")));
+    }
+
+    #[test]
+    fn codes_fill_other_fields() {
+        let mut e = demo("codes.db");
+        let page = e.form.pages[0].page_id;
+        e.project.add_field("Outbreak", page, &FieldDef::new("District", "District", FieldType::Text)).unwrap();
+        e.project.add_field("Outbreak", page, &FieldDef::new("TsCode", "Township code", FieldType::Text)).unwrap();
+        let mut ts = FieldDef::new("Township", "Township", FieldType::Codes);
+        ts.code_table = crate::design::parse_code_table("Township\tDistrict\tTsCode\nLoikaw\tLoikaw\t1101\nDemoso\tLoikaw\t1102\nHpasawng\tBawlakhe\t1201\n");
+        e.project.add_field("Outbreak", page, &ts).unwrap();
+        e.reload().unwrap();
+        // read back from the database as it was written
+        let t = &e.form.field("Township").unwrap().def.code_table;
+        assert_eq!(t[0], ["Township", "District", "TsCode"]);
+        assert_eq!(t[3], ["Hpasawng", "Bawlakhe", "1201"]);
+        e.go(Position::New).unwrap();
+        set(&mut e, "CaseID", "C1");
+        set(&mut e, "Township", "Hpasawng");
+        e.calculate();
+        assert_eq!((get(&e, "District"), get(&e, "TsCode")), ("Bawlakhe".into(), "1201".into()));
+        set(&mut e, "Township", "Demoso");
+        e.calculate();
+        assert_eq!(get(&e, "TsCode"), "1102");
+        assert!(e.save().unwrap());
+        let d = epi_data::open(&e.project.path, Some("Outbreak")).unwrap();
+        assert_eq!(d.column("District").unwrap().data.display(0).as_deref(), Some("Loikaw"));
+        assert_eq!(d.column("Township").unwrap().data.display(0).as_deref(), Some("Demoso"));
+        // not in the table: refused
+        e.go(Position::New).unwrap();
+        set(&mut e, "CaseID", "C2");
+        set(&mut e, "Township", "Nowhere");
+        assert!(!e.save().unwrap());
+        // a template keeps the table
+        let t = crate::templates::Template::of_form(&e.project, &e.form, Some(page));
+        let back = crate::templates::Template::from_json(&t.to_json()).unwrap();
+        assert_eq!(back.pages[0].1.iter().find(|f| f.name == "Township").unwrap().code_table.len(), 4);
     }
 
     #[test]

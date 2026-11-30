@@ -41,6 +41,7 @@ fn kind_name(k: FieldType) -> &'static str {
         Image => "photo",
         Related => "related",
         Group => "group",
+        Codes => "codes",
     }
 }
 
@@ -62,7 +63,8 @@ pub fn kind_from(s: &str) -> Option<FieldType> {
         "yesno" | "yn" | "boolean" => YesNo,
         "option" | "options" | "radio" | "selectone" => Option,
         "list" | "legalvalues" | "dropdown" => LegalValues,
-        "codedlist" | "commentlegal" | "codes" => CommentLegal,
+        "codedlist" | "commentlegal" => CommentLegal,
+        "codes" | "codetable" => Codes,
         "phone" | "phonenumber" => Phone,
         "autoid" | "guid" | "id" => AutoId,
         "photo" | "image" => Image,
@@ -82,7 +84,7 @@ impl Template {
                     .iter()
                     .map(|d| {
                         json!({"name": d.name, "question": d.prompt, "type": kind_name(d.kind), "required": d.required, "read_only": d.read_only,
-                               "repeat_last": d.repeat_last, "lower": d.lower, "upper": d.upper, "max_length": d.max_length, "choices": d.choices, "related": d.related})
+                               "repeat_last": d.repeat_last, "lower": d.lower, "upper": d.upper, "max_length": d.max_length, "choices": d.choices, "related": d.related, "code_table": d.code_table})
                     })
                     .collect();
                 json!({"name": name, "fields": fs})
@@ -109,6 +111,7 @@ impl Template {
                 (d.lower, d.upper, d.related) = (s(f, "lower"), s(f, "upper"), s(f, "related"));
                 d.max_length = f.get("max_length").and_then(Value::as_u64).map(|m| m as u32);
                 d.choices = f.get("choices").and_then(Value::as_array).map(|a| a.iter().filter_map(|c| c.as_str().map(str::to_string)).collect()).unwrap_or_default();
+                d.code_table = f.get("code_table").and_then(Value::as_array).map(|rows| rows.iter().filter_map(Value::as_array).map(|r| r.iter().filter_map(|c| c.as_str().map(str::to_string)).collect()).collect()).unwrap_or_default();
                 fields.push(d);
             }
             t.pages.push((s(p, "name").unwrap_or_else(|| "Page".into()), fields));

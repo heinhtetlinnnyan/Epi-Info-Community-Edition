@@ -20,6 +20,10 @@ fn answer(f: &epi_data::project::FieldDef) -> String {
             let rest = x.split_once('-').map(|(_, r)| r.trim()).unwrap_or(x);
             format!("{rest} ({code})")
         }),
+        FieldType::Codes => {
+            let first: Vec<String> = f.code_table.iter().skip(1).filter_map(|r| r.first().cloned()).collect();
+            boxes(&first, &|x| x.to_string())
+        }
         FieldType::Multiline => "<div class=\"area\"></div>".into(),
         FieldType::Date => "<span class=\"line short\"></span> <small>YYYY-MM-DD</small>".into(),
         FieldType::DateTime => "<span class=\"line short\"></span> <small>YYYY-MM-DD HH:MM</small>".into(),

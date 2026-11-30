@@ -186,7 +186,7 @@ impl Draft {
             lower: d.lower.clone().unwrap_or_default(),
             upper: d.upper.clone().unwrap_or_default(),
             max_length: d.max_length.map(|m| m.to_string()).unwrap_or_default(),
-            choices: d.choices.join("\n"),
+            choices: if d.kind == FieldType::Codes { d.code_table.iter().map(|r| r.join("\t")).collect::<Vec<_>>().join("\n") } else { d.choices.join("\n") },
             related: d.related.clone().unwrap_or_default(),
             name_auto: false,
             focus: false,
@@ -238,6 +238,16 @@ impl Draft {
                 }
                 if self.kind == FieldType::CommentLegal && d.choices.iter().any(|c| !c.contains('-')) {
                     return Err("comment legal choices are \"code- meaning\", e.g. 1- Male".into());
+                }
+            }
+            FieldType::Codes => {
+                d.code_table = parse_code_table(&self.choices);
+                if d.code_table.len() < 2 {
+                    return Err("type the code table: a heading line (this field, then the fields it fills), then one line per choice".into());
+                }
+                let w = d.code_table[0].len();
+                if let Some(k) = d.code_table.iter().position(|r| r.len() != w) {
+                    return Err(format!("line {} has {} parts; the heading has {w}", k + 1, d.code_table[k].len()));
                 }
             }
             FieldType::Group => {
@@ -586,6 +596,13 @@ fn add_gps(e: &mut Entry, form: &Form, page_id: i64) -> Result<String, epi_data:
     Ok(format!("Latitude{s} and Longitude{s} added"))
 }
 
+/// A code table typed or pasted: lines of cells split by tabs (from a
+/// spreadsheet), else | or , ; blank lines skipped.
+pub fn parse_code_table(text: &str) -> Vec<Vec<String>> {
+    let sep: &[char] = if text.contains('\t') { &['\t'] } else if text.contains('|') { &['|'] } else { &[','] };
+    text.lines().map(str::trim_end).filter(|l| !l.trim().is_empty()).map(|l| l.split(sep).map(|c| c.trim().to_string()).collect()).collect()
+}
+
 /// Where a field goes on its page: beside the question before it (same
 /// height, further right, as Epi Info lays out) or on a line of its own.
 pub fn place(form: &Form, page_id: i64, field_id: Option<i64>, beside: bool, def: &mut epi_data::project::FieldDef) {
@@ -639,6 +656,7 @@ fn short(k: FieldType) -> &'static str {
         FieldType::Phone => "phone",
         FieldType::AutoId => "auto ID",
         FieldType::Group => "group box",
+        FieldType::Codes => "codes",
     }
 }
 
@@ -726,6 +744,21 @@ pub fn editor(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer) {
                 ui.label("Choices");
                 let hint = if d.draft.kind == FieldType::CommentLegal { "1- Male\n2- Female" } else { "one per line" };
                 ui.add(egui::TextEdit::multiline(&mut d.draft.choices).hint_text(hint).desired_rows(5).desired_width(260.0));
+                ui.end_row();
+            }
+            FieldType::Codes => {
+                ui.label("Code table");
+                ui.vertical(|ui| {
+                    ui.add(egui::TextEdit::multiline(&mut d.draft.choices).hint_text("Township\tDistrict\tTownshipCode\nLoikaw\tLoikaw\t1101\nDemoso\tLoikaw\t1102").desired_rows(6).desired_width(360.0).font(egui::TextStyle::Monospace));
+                    ui.label(egui::RichText::new("First line: this field, then the fields to fill (they must exist). Separate with tabs (paste from Excel), commas or |").small().weak());
+                    let t = parse_code_table(&d.draft.choices);
+                    if let Some(head) = t.first() {
+                        let missing: Vec<&String> = head.iter().skip(1).filter(|h| form.field(h).is_none()).collect();
+                        if !missing.is_empty() {
+                            ui.label(egui::RichText::new(format!("No field yet called {}: add it first", missing.iter().map(|m| m.as_str()).collect::<Vec<_>>().join(", "))).small().color(ui.visuals().warn_fg_color));
+                        }
+                    }
+                });
                 ui.end_row();
             }
             FieldType::Group => {

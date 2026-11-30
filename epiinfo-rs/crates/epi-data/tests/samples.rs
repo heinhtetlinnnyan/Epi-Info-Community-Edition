@@ -130,3 +130,24 @@ fn import_mdb_project_for_entry() {
     // importing over an existing file is refused
     assert!(Project::import_mdb(&dir.join("Sample/Sample.mdb"), &dest).is_err());
 }
+
+/// Epi Info's Codes fields (H1N1 short form): choosing a state fills its
+/// ANSI code; choosing a county fills the county's.
+#[test]
+fn codes_fields_from_epi_info() {
+    let Some(dir) = std::env::var_os("EPI_SAMPLES").map(std::path::PathBuf::from) else { return };
+    let out = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("h1n1-codes.db");
+    let _ = std::fs::remove_file(&out);
+    let p = epi_data::project::Project::import_mdb(&dir.join("H1N1ShortForm/H1N1ShortForm.mdb"), &out).unwrap();
+    let form_name = p.form_names().unwrap().into_iter().find(|f| p.form(f).map(|x| x.field("StateReportingPII").is_some()).unwrap_or(false)).unwrap();
+    let f = p.form(&form_name).unwrap();
+    let st = &f.field("StateReportingPII").unwrap().def;
+    assert_eq!(st.kind, epi_data::project::FieldType::Codes);
+    let head = &st.code_table[0];
+    assert_eq!(head.len(), 3, "{head:?}");
+    // the columns fill real fields of the form, by name
+    for h in &head[1..] {
+        assert!(f.field(h).is_some(), "{h} is not a field: {head:?}");
+    }
+    assert!(st.code_table.len() > 50, "{} rows", st.code_table.len());
+}

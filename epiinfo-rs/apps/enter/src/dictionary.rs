@@ -27,6 +27,12 @@ fn accepts(f: &epi_data::project::FieldDef) -> String {
         FieldType::Time => a.push("HH:MM".into()),
         FieldType::Date => a.push("YYYY-MM-DD".into()),
         FieldType::Related => a.push(format!("opens {}", f.related.as_deref().unwrap_or("?"))),
+        FieldType::Codes => {
+            if let Some(head) = f.code_table.first() {
+                a.push(format!("fills {}", head[1..].join(", ")));
+            }
+            a.extend(f.code_table.iter().skip(1).map(|r| r.join(" → ")));
+        }
         _ => {}
     }
     a.join("<br>")

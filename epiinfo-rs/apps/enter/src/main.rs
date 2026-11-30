@@ -769,6 +769,12 @@ fn calculated(form: &epi_data::project::Form, rules: &[(usize, epi_data::project
             c[*i] = true;
         }
     }
+    // filled by a Codes field: not typed either
+    for (j, by) in model::filled_by(form).into_iter().enumerate() {
+        if by.is_some() {
+            c[j] = true;
+        }
+    }
     c
 }
 
@@ -856,7 +862,12 @@ fn cell(ui: &mut egui::Ui, id: &str, form: &epi_data::project::Form, i: usize, b
             ui.add_enabled_ui(!d.read_only && !is_calc, |ui| field_widget(ui, (id, i), d, text, narrow));
         }
         if is_calc {
-            ui.label(egui::RichText::new("calculated").small().weak());
+            let by = model::filled_by(form)[i];
+            let note = match by {
+                Some(k) => format!("from {}", if form.fields[k].def.prompt.is_empty() { &form.fields[k].def.name } else { &form.fields[k].def.prompt }),
+                None => "calculated".into(),
+            };
+            ui.label(egui::RichText::new(note).small().weak());
         }
         if gps.iter().any(|(lat, _)| *lat == i) && text.trim().is_empty() {
             ui.label(egui::RichText::new("or paste a whole location (16.6741, 97.2096 or a map link) to fill both").small().weak());
@@ -960,6 +971,19 @@ fn field_widget(ui: &mut egui::Ui, key: (&str, usize), d: &epi_data::project::Fi
         }
         FieldType::AutoId => {
             ui.label(egui::RichText::new(if text.is_empty() { "made when the record starts" } else { text.as_str() }).monospace().weak());
+        }
+        FieldType::Codes => {
+            let shown = if text.is_empty() { "choose…".to_string() } else { text.clone() };
+            egui::ComboBox::from_id_salt(("codes", i.0, i.1)).width(w(240.0)).selected_text(shown).show_ui(ui, |ui| {
+                ui.selectable_value(text, String::new(), "(blank)");
+                let head = d.code_table.first().cloned().unwrap_or_default();
+                for row in d.code_table.iter().skip(1) {
+                    let v = row.first().cloned().unwrap_or_default();
+                    // what else this choice fills, as a hint
+                    let fills: Vec<String> = head.iter().zip(row).skip(1).map(|(h, c)| format!("{h}: {c}")).collect();
+                    ui.selectable_value(text, v.clone(), &v).on_hover_text(fills.join(", "));
+                }
+            });
         }
         FieldType::Label | FieldType::Related | FieldType::Image | FieldType::Group => {}
     }

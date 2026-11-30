@@ -47,6 +47,9 @@ pub enum FieldType {
     Phone = 6,
     /// An identifier made for each new record (Epi Info's GUID field).
     AutoId = 25,
+    /// One row of a code table chosen; its other columns fill other fields
+    /// (Epi Info's Codes: choose a township, its district and code follow).
+    Codes = 18,
     /// A box with a title around some questions (Epi Info's Group); its
     /// choices are the names of the fields inside. Holds no data.
     Group = 21,
@@ -74,6 +77,7 @@ impl FieldType {
             6 => Phone,
             25 => AutoId,
             21 => Group,
+            18 => Codes,
             _ => return None,
         })
     }
@@ -113,10 +117,11 @@ impl FieldType {
             Phone => "Phone number",
             AutoId => "Automatic ID (made for each record)",
             Group => "Group (a box around questions)",
+            Codes => "Codes (choosing fills other fields)",
         }
     }
 
-    pub const ALL: [FieldType; 18] = [
+    pub const ALL: [FieldType; 19] = [
         FieldType::Text,
         FieldType::Label,
         FieldType::Group,
@@ -131,6 +136,7 @@ impl FieldType {
         FieldType::Option,
         FieldType::LegalValues,
         FieldType::CommentLegal,
+        FieldType::Codes,
         FieldType::Phone,
         FieldType::AutoId,
         FieldType::Image,
@@ -162,6 +168,10 @@ pub struct FieldDef {
     pub height: f64,
     /// Related form fields: the form the button opens.
     pub related: Option<String>,
+    /// Codes fields: the code table. The first row names the columns: this
+    /// field, then the fields each other column fills; then one row per
+    /// choice (its first cell is what is stored).
+    pub code_table: Vec<Vec<String>>,
 }
 
 impl FieldDef {
@@ -182,6 +192,7 @@ impl FieldDef {
             width: 0.3,
             height: 0.04,
             related: None,
+            code_table: Vec::new(),
         }
     }
 }
@@ -451,6 +462,11 @@ pub fn validate(def: &FieldDef, v: &FieldValue) -> Result<(), String> {
         }
         (FieldType::DateTime, FieldValue::DateTime(_)) | (FieldType::Checkbox | FieldType::YesNo, FieldValue::Bool(_)) => {}
         (FieldType::Time | FieldType::Phone | FieldType::AutoId, FieldValue::Text(_)) => {}
+        (FieldType::Codes, FieldValue::Text(t)) => {
+            if def.code_table.len() > 1 && !def.code_table.iter().skip(1).any(|r| r.first().is_some_and(|c| c.trim() == t.trim())) {
+                return Err(format!("{label}: \"{t}\" is not in its code table"));
+            }
+        }
         (FieldType::Image, FieldValue::Image(b)) => {
             if b.len() > MAX_IMAGE {
                 return Err(format!("{}: the picture is {} MB; at most {} MB", def.name, b.len() / 1_000_000, MAX_IMAGE / 1_000_000));
@@ -751,6 +767,7 @@ impl Project {
             self.db.batch(&format!("ALTER TABLE {} ADD COLUMN {} {};", q(&f.page_table(page_id)), q(&def.name), def.kind.sql_type()))?;
         }
         tx.commit()?;
+        self.store_fills(&f.name, field_id, def)?;
         Ok(StoredField { field_id, page_id, tab_index: tab, def: def.clone() })
     }
 
@@ -769,7 +786,7 @@ impl Project {
                     f.Lower, f.Upper, f.MaxLength, f.List, f.SourceTableName, f.TextColumnName,
                     COALESCE(f.ControlTopPositionPercentage, 0), COALESCE(f.ControlLeftPositionPercentage, 0),
                     COALESCE(f.ControlWidthPercentage, 0.3), COALESCE(f.ControlHeightPercentage, 0.04),
-                    (SELECT v.Name FROM metaViews v WHERE v.ViewId = f.RelatedViewId), COALESCE(f.ShouldRepeatLast, 0)
+                    (SELECT v.Name FROM metaViews v WHERE v.ViewId = f.RelatedViewId), COALESCE(f.ShouldRepeatLast, 0), f.RelateCondition
              FROM metaFields f JOIN metaPages p ON p.PageId = f.PageId
              WHERE f.ViewId = ?1 ORDER BY p.Position, f.TabIndex, f.FieldId",
             &vals![view_id],
@@ -781,7 +798,7 @@ impl Project {
             let (list, src, col) = (opt(&r[11]), opt(&r[12]), opt(&r[13]));
             let choices = match kind {
                 FieldType::Option | FieldType::Group => list.as_deref().map(|l| l.split("||").next().unwrap_or("").split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()).unwrap_or_default(),
-                FieldType::LegalValues | FieldType::CommentLegal => match (src, col) {
+                FieldType::LegalValues | FieldType::CommentLegal => match (src, col.clone()) {
                     (Some(t), Some(c)) => self.db.rows(&format!("SELECT {} FROM {}", q(&c), q(&t)), &[])?.iter().filter_map(|x| x[0].text()).collect(),
                     _ => Vec::new(),
                 },
@@ -802,6 +819,10 @@ impl Project {
                     max_length: r[10].int().map(|x| x as u32),
                     choices,
                     repeat_last: r[19].int().unwrap_or(0) != 0,
+                    code_table: match (kind, &r[12].text(), &r[20].text()) {
+                        (FieldType::Codes, Some(t), cond) => self.code_table(t, col.as_deref(), cond.as_deref().unwrap_or(""))?,
+                        _ => Vec::new(),
+                    },
                     top: r[14].real().unwrap_or(0.0),
                     left: r[15].real().unwrap_or(0.0),
                     width: r[16].real().unwrap_or(0.3),
@@ -810,7 +831,44 @@ impl Project {
                 },
             });
         }
+        // Codes: column → field ids resolved to field names
+        let names: Vec<(i64, String)> = fields.iter().map(|f| (f.field_id, f.def.name.clone())).collect();
+        for f in fields.iter_mut().filter(|f| f.def.kind == FieldType::Codes) {
+            if let Some(head) = f.def.code_table.first_mut() {
+                for h in head.iter_mut().skip(1) {
+                    if let Some(id) = h.strip_prefix('#').and_then(|x| x.parse::<i64>().ok()) {
+                        if let Some((_, n)) = names.iter().find(|(fid, _)| *fid == id) {
+                            *h = n.clone();
+                        }
+                    }
+                }
+            }
+        }
         Ok(Form { view_id, name: fname, pages, fields })
+    }
+
+    /// A Codes field's table as [header, rows…]: its own column first, then
+    /// the columns that fill fields (headers "#FieldId" until resolved).
+    fn code_table(&self, table: &str, own: Option<&str>, cond: &str) -> Result<Vec<Vec<String>>, DataError> {
+        let Some(actual) = self.db.table(table)? else { return Ok(Vec::new()) };
+        let pairs: Vec<(String, String)> = cond.split(',').filter_map(|p| p.split_once(':')).map(|(c, id)| (c.trim().to_string(), id.trim().to_string())).collect();
+        let cols_stored = self.db.columns(&actual)?;
+        let find = |c: &str| cols_stored.iter().find(|x| x.eq_ignore_ascii_case(c)).cloned();
+        let own = own.and_then(find).or_else(|| cols_stored.first().cloned()).unwrap_or_default();
+        let mut cols = vec![own.clone()];
+        let mut head = vec![own];
+        for (c, id) in &pairs {
+            if let Some(c) = find(c) {
+                cols.push(c);
+                head.push(format!("#{id}"));
+            }
+        }
+        let sel: Vec<String> = cols.iter().map(|c| q(c)).collect();
+        let mut out = vec![head];
+        for r in self.db.rows(&format!("SELECT {} FROM {}", sel.join(", "), q(&actual)), &[])? {
+            out.push(r.iter().map(|v| v.text().unwrap_or_default()).collect());
+        }
+        Ok(out)
     }
 
     /// The form's records in entry order (deleted ones too, marked).
@@ -937,8 +995,37 @@ impl Project {
                 }
                 (None, Some(table), Some(def.name.clone()))
             }
+            FieldType::Codes => {
+                let head = def.code_table.first().ok_or_else(|| DataError::Format(format!("{} needs its code table", def.name)))?;
+                let table = format!("code{form}{}", def.name).to_lowercase();
+                let cols: Vec<String> = head.iter().map(|h| format!("{} TEXT", q(h))).collect();
+                self.db.batch(&format!("DROP TABLE IF EXISTS {0}; CREATE TABLE {0} ({1});", q(&table), cols.join(", ")))?;
+                let marks: Vec<String> = (1..=head.len()).map(|k| format!("?{k}")).collect();
+                for row in &def.code_table[1..] {
+                    let v: Vec<Val> = (0..head.len()).map(|k| Val::Text(row.get(k).cloned().unwrap_or_default())).collect();
+                    self.db.exec(&format!("INSERT INTO {} VALUES ({})", q(&table), marks.join(", ")), &v)?;
+                }
+                (None, Some(table), Some(head[0].clone()))
+            }
             _ => (None, None, None),
         })
+    }
+
+    /// Codes fields: which field each code-table column fills, as Epi Info
+    /// keeps it (RelateCondition "column:FieldId,…").
+    fn store_fills(&self, form_name: &str, field_id: i64, def: &FieldDef) -> Result<(), DataError> {
+        if def.kind != FieldType::Codes {
+            return Ok(());
+        }
+        let form = self.form(form_name)?;
+        let head = def.code_table.first().cloned().unwrap_or_default();
+        let mut pairs = Vec::new();
+        for col in head.iter().skip(1) {
+            let f = form.field(col).ok_or_else(|| DataError::Format(format!("{}: there is no field {col} to fill", def.name)))?;
+            pairs.push(format!("{col}:{}", f.field_id));
+        }
+        self.db.exec("UPDATE metaFields SET RelateCondition = ?1 WHERE FieldId = ?2", &vals![pairs.join(","), field_id])?;
+        Ok(())
     }
 
     /// Change a field's design. Its prompt, rules and choices can change at
@@ -995,6 +1082,7 @@ impl Project {
             &vals![&def.name, &def.prompt, def.kind as i64, def.required, def.read_only, def.max_length, &def.lower, &def.upper, list, source, column, field_id, def.repeat_last, def.top, def.left],
         )?;
         tx.commit()?;
+        self.store_fills(&form.name, field_id, def)?;
         if renamed {
             for r in self.rules(form)? {
                 let f2 = if r.field.eq_ignore_ascii_case(&old.def.name) { def.name.clone() } else { r.field.clone() };
