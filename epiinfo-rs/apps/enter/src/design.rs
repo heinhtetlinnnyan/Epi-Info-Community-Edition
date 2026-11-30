@@ -186,7 +186,9 @@ impl Draft {
             lower: d.lower.clone().unwrap_or_default(),
             upper: d.upper.clone().unwrap_or_default(),
             max_length: d.max_length.map(|m| m.to_string()).unwrap_or_default(),
-            choices: if d.kind == FieldType::Codes { d.code_table.iter().map(|r| r.join("\t")).collect::<Vec<_>>().join("\n") } else { d.choices.join("\n") },
+            choices: if d.kind == FieldType::Grid {
+                d.grid.iter().map(grid_column_line).collect::<Vec<_>>().join("\n")
+            } else if d.kind == FieldType::Codes { d.code_table.iter().map(|r| r.join("\t")).collect::<Vec<_>>().join("\n") } else { d.choices.join("\n") },
             related: d.related.clone().or_else(|| d.mirror_of.clone()).unwrap_or_default(),
             name_auto: false,
             focus: false,
@@ -238,6 +240,12 @@ impl Draft {
                 }
                 if self.kind == FieldType::CommentLegal && d.choices.iter().any(|c| !c.contains('-')) {
                     return Err("comment legal choices are \"code- meaning\", e.g. 1- Male".into());
+                }
+            }
+            FieldType::Grid => {
+                d.grid = parse_grid_columns(&self.choices)?;
+                if d.grid.is_empty() {
+                    return Err("type the columns, one per line, e.g. Medicine, Dose: number, Started: date".into());
                 }
             }
             FieldType::Mirror => {
@@ -603,6 +611,44 @@ fn add_gps(e: &mut Entry, form: &Form, page_id: i64) -> Result<String, epi_data:
     Ok(format!("Latitude{s} and Longitude{s} added"))
 }
 
+/// A grid's columns from lines like "Dose (mg): number" or "Frequency:
+/// list: daily, weekly" (no type: text).
+pub fn parse_grid_columns(text: &str) -> Result<Vec<epi_data::project::GridColumn>, String> {
+    let mut cols: Vec<epi_data::project::GridColumn> = Vec::new();
+    for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        let mut parts = line.splitn(3, ':').map(str::trim);
+        let heading = parts.next().unwrap_or("").to_string();
+        let ty = parts.next().unwrap_or("text").to_lowercase();
+        let kind = match ty.replace(['/', ' '], "").as_str() {
+            "" | "text" => FieldType::Text,
+            "number" | "numeric" => FieldType::Number,
+            "date" => FieldType::Date,
+            "yesno" | "yn" => FieldType::YesNo,
+            "list" | "dropdown" => FieldType::LegalValues,
+            other => return Err(format!("column {heading}: \"{other}\" is not a type (text, number, date, yes/no, list)")),
+        };
+        let choices: Vec<String> = parts.next().map(|c| c.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect()).unwrap_or_default();
+        if kind == FieldType::LegalValues && choices.is_empty() {
+            return Err(format!("column {heading}: list its choices, e.g. {heading}: list: daily, weekly"));
+        }
+        let taken: Vec<String> = cols.iter().map(|c| c.name.clone()).collect();
+        let name = name_from_question(&heading, &taken);
+        cols.push(epi_data::project::GridColumn { name, text: heading, kind, choices });
+    }
+    Ok(cols)
+}
+
+/// One grid column as its line in the designer.
+fn grid_column_line(c: &epi_data::project::GridColumn) -> String {
+    match c.kind {
+        FieldType::Number => format!("{}: number", c.text),
+        FieldType::Date => format!("{}: date", c.text),
+        FieldType::YesNo => format!("{}: yes/no", c.text),
+        FieldType::LegalValues => format!("{}: list: {}", c.text, c.choices.join(", ")),
+        _ => c.text.clone(),
+    }
+}
+
 /// A code table typed or pasted: lines of cells split by tabs (from a
 /// spreadsheet), else | or , ; blank lines skipped.
 pub fn parse_code_table(text: &str) -> Vec<Vec<String>> {
@@ -665,6 +711,7 @@ fn short(k: FieldType) -> &'static str {
         FieldType::Group => "group box",
         FieldType::Codes => "codes",
         FieldType::Mirror => "mirror",
+        FieldType::Grid => "grid",
     }
 }
 
@@ -752,6 +799,14 @@ pub fn editor(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer) {
                 ui.label("Choices");
                 let hint = if d.draft.kind == FieldType::CommentLegal { "1- Male\n2- Female" } else { "one per line" };
                 ui.add(egui::TextEdit::multiline(&mut d.draft.choices).hint_text(hint).desired_rows(5).desired_width(260.0));
+                ui.end_row();
+            }
+            FieldType::Grid => {
+                ui.label("Columns");
+                ui.vertical(|ui| {
+                    ui.add(egui::TextEdit::multiline(&mut d.draft.choices).hint_text("Medicine\nDose (mg): number\nStarted: date\nSide effects: yes/no\nFrequency: list: daily, weekly").desired_rows(5).desired_width(320.0));
+                    ui.label(egui::RichText::new("One column per line: heading, then : type (text, number, date, yes/no, list: choices)").small().weak());
+                });
                 ui.end_row();
             }
             FieldType::Mirror => {

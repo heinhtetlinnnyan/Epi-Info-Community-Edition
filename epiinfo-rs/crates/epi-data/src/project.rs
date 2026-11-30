@@ -47,6 +47,9 @@ pub enum FieldType {
     Phone = 6,
     /// An identifier made for each new record (Epi Info's GUID field).
     AutoId = 25,
+    /// A small table in the form (one row per medicine, contact, visit…);
+    /// its rows live in a table of their own (Epi Info's Grid).
+    Grid = 16,
     /// Shows another field's answer again (e.g. the name at the top of
     /// every page); holds no data (Epi Info's Mirror, SourceFieldId).
     Mirror = 15,
@@ -82,13 +85,14 @@ impl FieldType {
             21 => Group,
             18 => Codes,
             15 => Mirror,
+            16 => Grid,
             _ => return None,
         })
     }
 
     /// Whether the field stores a value.
     pub fn has_data(self) -> bool {
-        !matches!(self, FieldType::Label | FieldType::Related | FieldType::Group | FieldType::Mirror)
+        !matches!(self, FieldType::Label | FieldType::Related | FieldType::Group | FieldType::Mirror | FieldType::Grid)
     }
 
     fn sql_type(self) -> &'static str {
@@ -123,10 +127,11 @@ impl FieldType {
             Group => "Group (a box around questions)",
             Codes => "Codes (choosing fills other fields)",
             Mirror => "Mirror (shows another field's answer)",
+            Grid => "Grid (a small table: one row per item)",
         }
     }
 
-    pub const ALL: [FieldType; 20] = [
+    pub const ALL: [FieldType; 21] = [
         FieldType::Text,
         FieldType::Label,
         FieldType::Group,
@@ -143,6 +148,7 @@ impl FieldType {
         FieldType::CommentLegal,
         FieldType::Codes,
         FieldType::Mirror,
+        FieldType::Grid,
         FieldType::Phone,
         FieldType::AutoId,
         FieldType::Image,
@@ -180,6 +186,21 @@ pub struct FieldDef {
     pub code_table: Vec<Vec<String>>,
     /// Mirror fields: the field whose answer is shown.
     pub mirror_of: Option<String>,
+    /// Grid fields: the table's columns, in order.
+    pub grid: Vec<GridColumn>,
+}
+
+/// A column of a Grid field.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GridColumn {
+    /// The column's name in the grid's data table.
+    pub name: String,
+    /// Its heading.
+    pub text: String,
+    /// Text, Number, Date, YesNo or LegalValues.
+    pub kind: FieldType,
+    /// LegalValues columns: the choices.
+    pub choices: Vec<String>,
 }
 
 impl FieldDef {
@@ -202,6 +223,7 @@ impl FieldDef {
             related: None,
             code_table: Vec::new(),
             mirror_of: None,
+            grid: Vec::new(),
         }
     }
 }
@@ -222,6 +244,11 @@ mod time_tests {
         assert_eq!(t("13 pm"), None);
         assert_eq!(t("noon"), None);
     }
+}
+
+/// A grid's data table, as Epi Info names it: form, page, grid.
+fn grid_table(form: &Form, page_id: i64, grid: &str) -> String {
+    format!("{}{page_id}{grid}", form.name)
 }
 
 /// Before anything is saved: a Mirror's field and a Codes table's fields
@@ -852,6 +879,7 @@ impl Project {
                     choices,
                     repeat_last: r[19].int().unwrap_or(0) != 0,
                     mirror_of: if kind == FieldType::Mirror { r[21].text() } else { None },
+                    grid: if kind == FieldType::Grid { self.grid_columns(r[0].int().unwrap_or(0))? } else { Vec::new() },
                     code_table: match (kind, &r[12].text(), &r[20].text()) {
                         (FieldType::Codes, Some(t), cond) => self.code_table(t, col.as_deref(), cond.as_deref().unwrap_or(""))?,
                         _ => Vec::new(),
@@ -878,6 +906,164 @@ impl Project {
             }
         }
         Ok(Form { view_id, name: fname, pages, fields })
+    }
+
+    /// A grid's columns from metaGridColumns (system columns left out).
+    fn grid_columns(&self, field_id: i64) -> Result<Vec<GridColumn>, DataError> {
+        if !self.db.has_table("metaGridColumns")? {
+            return Ok(Vec::new());
+        }
+        let rows = self.db.rows(
+            "SELECT Name, COALESCE(Text, Name), FieldTypeId, SourceTableName, TextColumnName FROM metaGridColumns WHERE FieldId = ?1 AND FieldTypeId NOT IN (22, 24, 26, 28) ORDER BY Position, GridColumnId",
+            &vals![field_id],
+        )?;
+        let mut out = Vec::new();
+        for r in rows {
+            let id = r[2].int().unwrap_or(1);
+            let kind = match FieldType::from_id(id) {
+                Some(k @ (FieldType::Number | FieldType::Date | FieldType::YesNo | FieldType::LegalValues)) => k,
+                Some(FieldType::Checkbox) => FieldType::YesNo,
+                Some(FieldType::CommentLegal | FieldType::Codes) => FieldType::LegalValues,
+                _ => FieldType::Text,
+            };
+            let choices = match (kind, r[3].text(), r[4].text()) {
+                (FieldType::LegalValues, Some(t), Some(c)) => match self.db.table(&t)? {
+                    Some(t) => {
+                        let cols = self.db.columns(&t)?;
+                        let c = cols.iter().find(|x| x.eq_ignore_ascii_case(&c)).cloned().unwrap_or(c);
+                        self.db.rows(&format!("SELECT {} FROM {}", q(&c), q(&t)), &[])?.iter().filter_map(|x| x[0].text()).collect()
+                    }
+                    None => Vec::new(),
+                },
+                _ => Vec::new(),
+            };
+            out.push(GridColumn { name: txt(&r[0]), text: txt(&r[1]), kind, choices });
+        }
+        Ok(out)
+    }
+
+    /// A grid's columns into metaGridColumns, its data table made (or
+    /// given new columns), as Epi Info lays them out.
+    fn store_grid(&self, form_name: &str, field_id: i64, def: &FieldDef) -> Result<(), DataError> {
+        if def.grid.is_empty() {
+            return Err(DataError::Format(format!("{} needs its columns", def.name)));
+        }
+        self.db.batch(
+            "CREATE TABLE IF NOT EXISTS metaGridColumns (GridColumnId INTEGER PRIMARY KEY, Name TEXT NOT NULL, Size INTEGER, Position INTEGER NOT NULL DEFAULT 0,
+               Text TEXT, ShouldRepeatLast INTEGER NOT NULL DEFAULT 0, IsRequired INTEGER NOT NULL DEFAULT 0, IsReadOnly INTEGER NOT NULL DEFAULT 0,
+               Pattern TEXT, Upper TEXT, Lower TEXT, Width INTEGER, SourceTableName TEXT, CodeColumnName TEXT, TextColumnName TEXT,
+               Sort INTEGER NOT NULL DEFAULT 0, IsExclusiveTable INTEGER NOT NULL DEFAULT 0, DataTableName TEXT, FieldId INTEGER NOT NULL,
+               FieldTypeId INTEGER NOT NULL, IsUniqueField INTEGER NOT NULL DEFAULT 0);",
+        )?;
+        let form = self.form(form_name)?;
+        let f = form.fields.iter().find(|x| x.field_id == field_id).ok_or_else(|| DataError::Format("grid field not found".into()))?;
+        let table = grid_table(&form, f.page_id, &def.name);
+        let tx = self.db.begin()?;
+        self.db.exec("DELETE FROM metaGridColumns WHERE FieldId = ?1", &vals![field_id])?;
+        for (pos, (n, t)) in [("UniqueRowId", 28i64), ("RECSTATUS", 22), ("FKEY", 24), ("GlobalRecordId", 26)].iter().enumerate() {
+            self.db.exec("INSERT INTO metaGridColumns (Name, Position, IsReadOnly, FieldId, FieldTypeId, IsUniqueField) VALUES (?1, ?2, 1, ?3, ?4, ?5)", &vals![*n, if *n == "RECSTATUS" { 1i64 } else { 0 }, field_id, *t, *n == "GlobalRecordId"])?;
+            let _ = pos;
+        }
+        for (k, c) in def.grid.iter().enumerate() {
+            let (src, col) = if c.kind == FieldType::LegalValues {
+                let t = format!("code{}{}{}", form.name, def.name, c.name).to_lowercase();
+                self.db.batch(&format!("DROP TABLE IF EXISTS {0}; CREATE TABLE {0} ({1} TEXT);", q(&t), q(&c.name)))?;
+                for ch in &c.choices {
+                    self.db.exec(&format!("INSERT INTO {} VALUES (?1)", q(&t)), &vals![ch])?;
+                }
+                (Some(t), Some(c.name.clone()))
+            } else {
+                (None, None)
+            };
+            self.db.exec(
+                "INSERT INTO metaGridColumns (Name, Position, Text, Width, SourceTableName, CodeColumnName, TextColumnName, FieldId, FieldTypeId) VALUES (?1, ?2, ?3, 100, ?4, ?5, ?5, ?6, ?7)",
+                &vals![&c.name, k as i64 + 2, &c.text, src, col, field_id, c.kind as i64],
+            )?;
+        }
+        // the rows' table, and any new columns
+        if !self.db.has_table(&table)? {
+            self.db.batch(&format!(
+                "CREATE TABLE {} (UniqueKey INTEGER PRIMARY KEY AUTOINCREMENT, UniqueRowId TEXT, GlobalRecordId TEXT, RECSTATUS INTEGER NOT NULL DEFAULT 1, FKEY TEXT);",
+                q(&table)
+            ))?;
+        }
+        let have = self.db.columns(&table)?;
+        for c in &def.grid {
+            if !have.iter().any(|h| h.eq_ignore_ascii_case(&c.name)) {
+                self.db.batch(&format!("ALTER TABLE {} ADD COLUMN {} {};", q(&table), q(&c.name), c.kind.sql_type()))?;
+            }
+        }
+        tx.commit()
+    }
+
+    /// A grid's rows for one record, as the text Enter shows (one Vec per
+    /// row, cells in column order).
+    pub fn grid_rows(&self, form: &Form, field: &str, record: &str) -> Result<Vec<Vec<String>>, DataError> {
+        let f = form.field(field).ok_or_else(|| DataError::Format(format!("no field {field}")))?;
+        let table = grid_table(form, f.page_id, &f.def.name);
+        let Some(actual) = self.db.table(&table)? else { return Ok(Vec::new()) };
+        if f.def.grid.is_empty() {
+            return Ok(Vec::new());
+        }
+        let stored = self.db.columns(&actual)?;
+        let cols: Vec<String> = f.def.grid.iter().map(|c| q(stored.iter().find(|s| s.eq_ignore_ascii_case(&c.name)).unwrap_or(&c.name))).collect();
+        let rows = self.db.rows(&format!("SELECT {} FROM {} WHERE FKEY = ?1 AND COALESCE(RECSTATUS, 1) <> 0 ORDER BY UniqueKey", cols.join(", "), q(&actual)), &vals![record])?;
+        Ok(rows
+            .into_iter()
+            .map(|r| {
+                r.iter()
+                    .zip(&f.def.grid)
+                    .map(|(v, c)| match (c.kind, v) {
+                        (FieldType::YesNo, Val::Int(i)) => if *i != 0 { "Yes" } else { "No" }.to_string(),
+                        (FieldType::Number, Val::Real(x)) if x.fract() == 0.0 && x.abs() < 1e15 => format!("{}", *x as i64),
+                        (_, v) => v.text().unwrap_or_default(),
+                    })
+                    .collect()
+            })
+            .collect())
+    }
+
+    /// Replace a record's grid rows (blank rows dropped). Each cell is
+    /// checked: numbers, dates, yes/no, list values.
+    pub fn save_grid(&mut self, form: &Form, field: &str, record: &str, rows: &[Vec<String>]) -> Result<(), DataError> {
+        let f = form.field(field).ok_or_else(|| DataError::Format(format!("no field {field}")))?;
+        let table = grid_table(form, f.page_id, &f.def.name);
+        let actual = self.db.table(&table)?.ok_or_else(|| DataError::Format(format!("{field} has no table yet")))?;
+        let stored = self.db.columns(&actual)?;
+        let mut values: Vec<Vec<Val>> = Vec::new();
+        for (r, row) in rows.iter().enumerate() {
+            if row.iter().all(|c| c.trim().is_empty()) {
+                continue;
+            }
+            let mut v = Vec::new();
+            for (c, text) in f.def.grid.iter().zip(row) {
+                let bad = |what: &str| DataError::Format(format!("{} row {}: {}: \"{}\" {what}", f.def.prompt, r + 1, c.text, text.trim()));
+                let t = text.trim();
+                v.push(match c.kind {
+                    _ if t.is_empty() => Val::Null,
+                    FieldType::Number => Val::Real(t.parse().map_err(|_| bad("is not a number"))?),
+                    FieldType::Date => Val::Text(Date::parse(t).ok_or_else(|| bad("is not a date (YYYY-MM-DD)"))?.to_string()),
+                    FieldType::YesNo => Val::Int(match t.to_lowercase().as_str() {
+                        "yes" | "y" | "1" | "(+)" => 1,
+                        "no" | "n" | "0" | "(-)" => 0,
+                        _ => return Err(bad("is not Yes or No")),
+                    }),
+                    FieldType::LegalValues if !c.choices.is_empty() && !c.choices.iter().any(|x| x == t) => return Err(bad("is not one of its choices")),
+                    _ => Val::Text(t.to_string()),
+                });
+            }
+            values.push(v);
+        }
+        let cols: Vec<String> = f.def.grid.iter().map(|c| q(stored.iter().find(|s| s.eq_ignore_ascii_case(&c.name)).unwrap_or(&c.name))).collect();
+        let marks: Vec<String> = (0..cols.len()).map(|k| format!("?{}", k + 4)).collect();
+        let tx = self.db.begin()?;
+        self.db.exec(&format!("DELETE FROM {} WHERE FKEY = ?1", q(&actual)), &vals![record])?;
+        for v in values {
+            let mut p = vals![new_guid(), new_guid(), record];
+            p.extend(v);
+            self.db.exec(&format!("INSERT INTO {} (UniqueRowId, GlobalRecordId, FKEY, {}) VALUES (?1, ?2, ?3, {})", q(&actual), cols.join(", "), marks.join(", ")), &p)?;
+        }
+        tx.commit()
     }
 
     /// A Codes field's table as [header, rows…]: its own column first, then
@@ -1047,6 +1233,9 @@ impl Project {
     /// Codes fields: which field each code-table column fills, as Epi Info
     /// keeps it (RelateCondition "column:FieldId,…").
     fn store_fills(&self, form_name: &str, field_id: i64, def: &FieldDef) -> Result<(), DataError> {
+        if def.kind == FieldType::Grid {
+            return self.store_grid(form_name, field_id, def);
+        }
         if def.kind == FieldType::Mirror {
             let form = self.form(form_name)?;
             let src = def.mirror_of.as_deref().and_then(|n| form.field(n)).ok_or_else(|| DataError::Format(format!("{}: choose the field it shows", def.name)))?;
@@ -1142,6 +1331,9 @@ impl Project {
     pub fn delete_field(&mut self, form: &Form, field_id: i64) -> Result<(), DataError> {
         let f = form.fields.iter().find(|f| f.field_id == field_id).ok_or_else(|| DataError::Format(format!("no field {field_id} in {}", form.name)))?.clone();
         let table = form.page_table(f.page_id);
+        if f.def.kind == FieldType::Grid && self.values_in(form, field_id)? > 0 {
+            return Err(DataError::Format(format!("{} has rows in some records, so it stays", f.def.name)));
+        }
         if f.def.kind.has_data() {
             let used = self.db.value(&format!("SELECT COUNT(*) FROM {} WHERE {} IS NOT NULL", q(&table), q(&f.def.name)), &[])?.int().unwrap_or(0);
             if used > 0 {
@@ -1154,6 +1346,12 @@ impl Project {
         }
         let code = format!("code{}{}", form.name, f.def.name).to_lowercase();
         self.db.batch(&format!("DROP TABLE IF EXISTS {};", q(&code)))?;
+        if f.def.kind == FieldType::Grid {
+            self.db.batch(&format!("DROP TABLE IF EXISTS {};", q(&grid_table(form, f.page_id, &f.def.name))))?;
+            if self.db.has_table("metaGridColumns")? {
+                self.db.exec("DELETE FROM metaGridColumns WHERE FieldId = ?1", &vals![field_id])?;
+            }
+        }
         self.db.exec("DELETE FROM metaFields WHERE FieldId = ?1", &vals![field_id])?;
         tx.commit()?;
         self.ensure_rules()?;
@@ -1212,6 +1410,11 @@ impl Project {
         for p in &form.pages {
             self.db.exec(&format!("DELETE FROM {} WHERE GlobalRecordId = ?1", q(&form.page_table(p.page_id))), &vals![global_id])?;
         }
+        for g in form.fields.iter().filter(|f| f.def.kind == FieldType::Grid) {
+            if let Some(t) = self.db.table(&grid_table(form, g.page_id, &g.def.name))? {
+                self.db.exec(&format!("DELETE FROM {} WHERE FKEY = ?1", q(&t)), &vals![global_id])?;
+            }
+        }
         let n = self.db.exec(&format!("DELETE FROM {} WHERE GlobalRecordId = ?1", q(&form.name)), &vals![global_id])?;
         if n == 0 {
             return Err(DataError::Format(format!("no record {global_id} in {}", form.name)));
@@ -1232,6 +1435,12 @@ impl Project {
     /// How many records have a value in a field.
     pub fn values_in(&self, form: &Form, field_id: i64) -> Result<usize, DataError> {
         let f = form.fields.iter().find(|f| f.field_id == field_id).ok_or_else(|| DataError::Format(format!("no field {field_id}")))?;
+        if f.def.kind == FieldType::Grid {
+            return Ok(match self.db.table(&grid_table(form, f.page_id, &f.def.name))? {
+                Some(t) => self.db.value(&format!("SELECT COUNT(DISTINCT FKEY) FROM {}", q(&t)), &[])?.int().unwrap_or(0) as usize,
+                None => 0,
+            });
+        }
         if !f.def.kind.has_data() {
             return Ok(0);
         }
@@ -1246,6 +1455,11 @@ impl Project {
         if f.def.kind.has_data() {
             self.db.exec(&format!("UPDATE {} SET {} = NULL", q(&form.page_table(f.page_id)), q(&f.def.name)), &[])?;
         }
+        if f.def.kind == FieldType::Grid {
+            if let Some(t) = self.db.table(&grid_table(form, f.page_id, &f.def.name))? {
+                self.db.exec(&format!("DELETE FROM {}", q(&t)), &[])?;
+            }
+        }
         self.delete_field(form, field_id)
     }
 
@@ -1257,6 +1471,9 @@ impl Project {
         for f in &form.fields {
             let code = format!("code{}{}", form.name, f.def.name).to_lowercase();
             self.db.batch(&format!("DROP TABLE IF EXISTS {};", q(&code)))?;
+            if f.def.kind == FieldType::Grid {
+                self.db.batch(&format!("DROP TABLE IF EXISTS {};", q(&grid_table(form, f.page_id, &f.def.name))))?;
+            }
         }
         for p in &form.pages {
             self.db.batch(&format!("DROP TABLE IF EXISTS {};", q(&form.page_table(p.page_id))))?;

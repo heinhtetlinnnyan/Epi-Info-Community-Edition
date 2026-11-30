@@ -36,6 +36,11 @@ fn answer(f: &epi_data::project::FieldDef) -> String {
             format!("<span class=\"line short\"></span>{range}")
         }
         FieldType::Image => "<div class=\"area photo\">photo</div>".into(),
+        FieldType::Grid => {
+            let head: String = f.grid.iter().map(|c| format!("<th>{}</th>", esc(&c.text))).collect();
+            let blank: String = f.grid.iter().map(|_| "<td></td>").collect();
+            format!("<table class=\"grid\"><tr>{head}</tr>{}</table>", format!("<tr>{blank}</tr>").repeat(5))
+        }
         FieldType::Mirror => "<span class=\"line short\"></span> <small>(copy from earlier)</small>".into(),
         FieldType::AutoId => "<small>(made by the computer)</small>".into(),
         FieldType::Related => format!("<small>→ continue on the {} sheet</small>", esc(f.related.as_deref().unwrap_or(""))),
@@ -104,6 +109,7 @@ h1 {{ font-size: 20px; margin: 0; }} h2 {{ font-size: 15px; margin: 18px 0 8px; 
 .label {{ font-weight: bold; font-size: 15px; padding: 8px 0 2px; }}\n\
 fieldset {{ border: 1px solid #333; border-radius: 6px; margin: 10px 0; padding: 4px 12px 8px; }} legend {{ font-weight: bold; padding: 0 6px; }}\n\
 small {{ color: #555; }}\n\
+table.grid {{ border-collapse: collapse; width: 100%; }} table.grid th, table.grid td {{ border: 1px solid #333; padding: 4px 6px; height: 22px; font-size: 12px; text-align: left; }}\n\
 @media print {{ body {{ margin: 0; max-width: none; }} .break {{ break-before: page; }} }}\n\
 </style></head><body>\n<header><h1>{form}</h1><span>Record no. ________ &nbsp; Interviewer ____________ &nbsp; Date ___________</span></header>\n\
 <p><small>Project {project}. Questions marked * must be answered. Tick one box ☐ where there are choices.</small></p>\n{body}</body></html>\n",

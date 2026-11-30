@@ -170,3 +170,24 @@ fn mirror_fields_from_epi_info() {
     }
     assert!(found >= 2);
 }
+
+/// Epi Info's Grid fields (Hansen's disease case form): their columns read
+/// with headings and types.
+#[test]
+fn grid_fields_from_epi_info() {
+    let Some(dir) = std::env::var_os("EPI_SAMPLES").map(std::path::PathBuf::from) else { return };
+    let out = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("hd-grids.db");
+    let _ = std::fs::remove_file(&out);
+    let p = epi_data::project::Project::import_mdb(&dir.join("HansensDisease/HansensDisease.mdb"), &out).unwrap();
+    let mut grids = Vec::new();
+    for name in p.form_names().unwrap() {
+        for f in p.form(&name).unwrap().fields.iter().filter(|x| x.def.kind == epi_data::project::FieldType::Grid) {
+            grids.push((f.def.name.clone(), f.def.grid.clone()));
+        }
+    }
+    assert!(grids.len() >= 6, "{}", grids.len());
+    let (_, med) = grids.iter().find(|(n, _)| n == "Medication_Grid").expect("medication grid");
+    let names: Vec<&str> = med.iter().map(|c| c.name.as_str()).collect();
+    assert!(names.contains(&"Medication_Grid_Medication") && names.contains(&"Medication_Grid_DateStarted"), "{names:?}");
+    assert!(med.iter().any(|c| c.kind == epi_data::project::FieldType::Date), "{med:?}");
+}

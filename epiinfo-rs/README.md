@@ -53,6 +53,7 @@ replaces, and the tests check the Rust results against CDC's own code.
 | Paper look: a question can sit **beside the previous one** (stored as Epi Info stores layout: same top, further right, so forms made in Epi Info keep their side-by-side rows), and **Group** fields (Epi Info's type 21) draw a titled box around the questions ticked for it. **Print blank form** writes the form for paper collection — the same rows and boxes, answer lines, ☐ boxes for choices (coded lists show their codes), ranges, "Only if Ill = Yes" skip notes, each page on its own sheet — and opens it to print | MakeView canvas, Group field, Print | done |
 | **Codes** field (Epi Info's type 18): a code table — pasted from Excel or typed, first line naming this field then the fields to fill — where choosing a row fills those fields (choose a township: its district and code follow; marked "from Township", not typed). Stored as Epi Info stores it (code table + `RelateCondition` column:FieldId), so Epi Info projects' Codes fields work too (checked on CDC's H1N1 form: state → ANSI code) | `DDLFieldOfCodes` | done |
 | **Mirror** field (Epi Info's type 15): shows another field's answer again — the case ID at the top of every page — without storing it (`SourceFieldId`, as Epi Info; checked on CDC's Community Health Assessment). A Mirror's field and a Codes table's fields are checked before anything is saved | Mirror field | done |
+| **Grid** field (Epi Info's type 16): a small table in the form — one row per medicine, contact, visit — with text, number, date, yes/no and list columns, + Row and ✕; each cell checked on save. Columns kept in `metaGridColumns` and rows in their own table (`<form><page><grid>`, `FKEY` = the record), as Epi Info does, so Analysis can READ a grid table and RELATE it; CDC's Hansen's disease grids read as they were made. Rows count as the field's data when it is deleted, and go with a record removed for good | `GridField`, `metaGridColumns` | done |
 | PostgreSQL: a project can live on a PostgreSQL server so several people enter into it at once, each on their own computer. `epi_data::db` runs the same statements on SQLite or PostgreSQL (placeholders, column types, auto-numbering, case-insensitive names and table listings handled there); project storage and the form reader use it, so Enter, the Form Designer, Analysis `READ {postgresql://user@server/survey}:Cases` and the Dashboard all work on either. New records get their numbers one at a time under a table lock (tested: 4 people saving 25 records each at once, 100 records, numbers 1–100). Enter has a **Shared project on a server** panel (server, port, database, user, password); the password is kept only in memory and never shown or saved; programs can use `PGPASSWORD`. Tests run on both: `EPI_PG=postgresql:/// cargo test` | `Epi.Data.PostgreSQL` | done (TLS for servers across the internet later) |
 | Maps: through [RustGIS](https://github.com/opengeos/RustGIS) (egui, Apache-2.0) instead of the discontinued ESRI WPF client | `Epi.Windows.Mapping` | planned |
 
@@ -75,6 +76,10 @@ MAP POINTS with a street map (CDC's John Snow sample: cholera deaths, Soho 1854)
 A map card (CDC's Maryland sample: uninsured share by county):
 
 ![Dashboard map](docs/dashboard-map.png)
+
+A Grid field (one row per medicine):
+
+![Grid](docs/enter-grid.png)
 
 A form laid out like paper — Name beside Case ID, a box around the person's details:
 

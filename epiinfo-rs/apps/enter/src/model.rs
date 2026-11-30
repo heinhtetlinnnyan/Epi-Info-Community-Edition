@@ -62,11 +62,60 @@ pub fn blank(form: &Form) -> Buffer {
 /// Load a record into a buffer.
 pub fn load(project: &Project, form: &Form, global_id: &str) -> Result<Buffer, DataError> {
     let vals = project.load(form, global_id)?;
-    Ok(form
-        .fields
+    form.fields
         .iter()
-        .map(|f| vals.iter().find(|(n, _)| *n == f.def.name).map(|(_, v)| to_text(&f.def, v)).unwrap_or_default())
-        .collect())
+        .map(|f| {
+            if f.def.kind == FieldType::Grid {
+                return project.grid_rows(form, &f.def.name, global_id).map(|r| grid_text(&r));
+            }
+            Ok(vals.iter().find(|(n, _)| *n == f.def.name).map(|(_, v)| to_text(&f.def, v)).unwrap_or_default())
+        })
+        .collect()
+}
+
+/// A grid's rows as its buffer text: rows on lines, cells split by tabs.
+pub fn grid_text(rows: &[Vec<String>]) -> String {
+    rows.iter().map(|r| r.iter().map(|c| c.replace(['\t', '\n'], " ")).collect::<Vec<_>>().join("\t")).collect::<Vec<_>>().join("\n")
+}
+
+/// A grid buffer back into rows of `n` cells.
+pub fn grid_rows(text: &str, n: usize) -> Vec<Vec<String>> {
+    if text.is_empty() {
+        return Vec::new();
+    }
+    text.split('\n')
+        .map(|l| {
+            let mut r: Vec<String> = l.split('\t').map(str::to_string).collect();
+            r.resize(n, String::new());
+            r
+        })
+        .collect()
+}
+
+/// What is wrong in a grid's cells, if anything.
+pub fn grid_problem(def: &epi_data::project::FieldDef, text: &str) -> Option<String> {
+    for (r, row) in grid_rows(text, def.grid.len()).iter().enumerate() {
+        if row.iter().all(|c| c.trim().is_empty()) {
+            continue;
+        }
+        for (c, cell) in def.grid.iter().zip(row) {
+            let t = cell.trim();
+            if t.is_empty() {
+                continue;
+            }
+            let ok = match c.kind {
+                FieldType::Number => t.parse::<f64>().is_ok(),
+                FieldType::Date => epi_data::Date::parse(t).is_some(),
+                FieldType::YesNo => matches!(t.to_lowercase().as_str(), "yes" | "no" | "y" | "n" | "1" | "0"),
+                FieldType::LegalValues => c.choices.is_empty() || c.choices.iter().any(|x| x == t),
+                _ => true,
+            };
+            if !ok {
+                return Some(format!("row {}, {}: \"{t}\" is not right", r + 1, c.text));
+            }
+        }
+    }
+    None
 }
 
 /// Turn the buffer into values, checking each field. Errors are per field
@@ -386,6 +435,7 @@ impl Entry {
                 }
             };
             let gid = self.project.save(&self.form, None, &vals)?;
+            self.save_grids(&gid)?;
             if let Some(p) = &self.parent {
                 self.project.set_parent(&self.form, &gid, p)?;
             }
@@ -415,6 +465,23 @@ impl Entry {
             }
         }
         done
+    }
+
+    /// The grids' rows for this record (blank rows left out).
+    fn save_grids(&mut self, gid: &str) -> Result<(), DataError> {
+        let grids: Vec<(String, Vec<Vec<String>>)> = self
+            .form
+            .fields
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.def.kind == FieldType::Grid)
+            .map(|(i, f)| (f.def.name.clone(), grid_rows(&self.buf[i], f.def.grid.len())))
+            .collect();
+        for (name, rows) in grids {
+            let form = self.form.clone();
+            self.project.save_grid(&form, &name, gid, &rows)?;
+        }
+        Ok(())
     }
 
     /// Refresh the record counts shown on related-form buttons, and the
@@ -525,7 +592,23 @@ impl Entry {
     pub fn checked_values(&mut self) -> Result<Vec<(String, FieldValue)>, Vec<(usize, String)>> {
         self.calculate();
         let shown = self.shown();
-        let vals = values_shown(&self.form, &self.buf, &shown)?;
+        // grids: every cell of the right kind
+        let grid_errs: Vec<(usize, String)> = self
+            .form
+            .fields
+            .iter()
+            .enumerate()
+            .filter(|(i, f)| f.def.kind == FieldType::Grid && shown.get(*i).copied().unwrap_or(true))
+            .filter_map(|(i, f)| grid_problem(&f.def, &self.buf[i]).map(|m| (i, m)))
+            .collect();
+        let vals = match values_shown(&self.form, &self.buf, &shown) {
+            Ok(v) if grid_errs.is_empty() => v,
+            Ok(_) => return Err(grid_errs),
+            Err(mut e) => {
+                e.extend(grid_errs);
+                return Err(e);
+            }
+        };
         let mut cleared = self.buf.clone();
         for (i, s) in shown.iter().enumerate() {
             if !s {
@@ -599,6 +682,7 @@ impl Entry {
         };
         let new = gid.is_none();
         let gid = self.project.save(&self.form, gid.as_deref(), &vals)?;
+        self.save_grids(&gid)?;
         if let (true, Some(p)) = (new, &self.parent) {
             self.project.set_parent(&self.form, &gid, p)?;
         }
@@ -980,6 +1064,50 @@ mod tests {
         assert!(e.save().unwrap());
         let d = epi_data::open(&e.project.path, Some("Outbreak")).unwrap();
         assert!(d.column("MirrorCase").is_none() && d.column("CaseID").is_some());
+    }
+
+    #[test]
+    fn grid_rows_are_kept_with_their_record() {
+        let mut e = demo("grid.db");
+        let page = e.form.pages[1].page_id;
+        let mut g = FieldDef::new("Meds", "Medicines", FieldType::Grid);
+        g.grid = crate::design::parse_grid_columns("Medicine\nDose (mg): number\nStarted: date\nSide effects: yes/no\nFrequency: list: daily, weekly").unwrap();
+        e.project.add_field("Outbreak", page, &g).unwrap();
+        e.reload().unwrap();
+        let cols: Vec<&str> = e.form.field("Meds").unwrap().def.grid.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(cols, ["Medicine", "DoseMg", "Started", "SideEffects", "Frequency"]);
+        e.go(Position::New).unwrap();
+        set(&mut e, "CaseID", "G1");
+        let rows = vec![
+            vec!["Paracetamol".into(), "500".into(), "2026-11-20".into(), "No".into(), "daily".into()],
+            vec!["ORS".into(), "".into(), "".into(), "".into(), "".into()],
+            vec!["".into(); 5],
+        ];
+        set(&mut e, "Meds", &grid_text(&rows));
+        assert!(e.save().unwrap());
+        let gid = e.current_id().unwrap();
+        // back from the database: the blank row is gone
+        let back = e.project.grid_rows(&e.form, "Meds", &gid).unwrap();
+        assert_eq!(back.len(), 2);
+        assert_eq!(back[0], ["Paracetamol", "500", "2026-11-20", "No", "daily"]);
+        e.go(Position::New).unwrap();
+        e.go(Position::Record(0)).unwrap();
+        assert_eq!(grid_rows(&get(&e, "Meds"), 5).len(), 2);
+        // a bad cell is explained and nothing is saved
+        set(&mut e, "Meds", &grid_text(&[vec!["X".into(), "lots".into(), "".into(), "".into(), "".into()]]));
+        assert!(!e.save().unwrap());
+        assert!(e.errors.iter().any(|(_, m)| m.contains("Dose (mg)")), "{:?}", e.errors);
+        // Analysis reads the grid's table and relates it to the form
+        let tables = epi_data::sqlite::list_tables(&e.project.path).unwrap();
+        let t = tables.iter().find(|t| t.ends_with("Meds")).unwrap().clone();
+        let d = epi_data::open(&e.project.path, Some(&t)).unwrap();
+        assert_eq!(d.rows(), 2);
+        assert_eq!(d.column("FKEY").unwrap().data.display(0).as_deref(), Some(gid.as_str()));
+        // rows count as the field's data when deleting it
+        let f = e.form.clone();
+        let id = f.field("Meds").unwrap().field_id;
+        assert_eq!(e.project.values_in(&f, id).unwrap(), 1);
+        assert!(e.project.delete_field(&f, id).is_err());
     }
 
     #[test]

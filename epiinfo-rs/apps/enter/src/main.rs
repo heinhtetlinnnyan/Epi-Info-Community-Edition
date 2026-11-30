@@ -6,7 +6,7 @@
 //! next record. Errors show in red under their field and stop the save.
 //! What is entered reads straight into Analysis (READ {file.db}:Form).
 //!
-//!   epi-enter [project.db] [--form NAME] [--design] [--theme light|dark] [--screenshot out.png]
+//!   epi-enter [project.db] [--form NAME] [--page N] [--design] [--theme light|dark] [--screenshot out.png]
 
 use eframe::egui;
 use epi_data::project::{comment_code, FieldType, Project};
@@ -993,7 +993,76 @@ fn field_widget(ui: &mut egui::Ui, key: (&str, usize), d: &epi_data::project::Fi
                 }
             });
         }
+        FieldType::Grid => grid_widget(ui, i, d, text),
         FieldType::Label | FieldType::Related | FieldType::Image | FieldType::Group | FieldType::Mirror => {}
+    }
+}
+
+/// A Grid field: a small table — a row per item, + Row, ✕ to remove.
+fn grid_widget(ui: &mut egui::Ui, key: (&str, usize), d: &epi_data::project::FieldDef, text: &mut String) {
+    let n = d.grid.len();
+    let mut rows = model::grid_rows(text, n);
+    let mut changed = false;
+    let mut remove = None;
+    egui::Frame::group(ui.style()).inner_margin(6.0).show(ui, |ui| {
+        // wide tables scroll sideways rather than squeeze their cells
+        egui::ScrollArea::horizontal().id_salt(("grid-scroll", key.0, key.1)).show(ui, |ui| {
+        egui::Grid::new(("grid", key.0, key.1)).num_columns(n + 1).spacing([8.0, 4.0]).striped(true).show(ui, |ui| {
+            for c in &d.grid {
+                ui.label(egui::RichText::new(&c.text).small().strong());
+            }
+            ui.label("");
+            ui.end_row();
+            for (r, row) in rows.iter_mut().enumerate() {
+                for (c, cell) in d.grid.iter().zip(row.iter_mut()) {
+                    let before = cell.clone();
+                    match c.kind {
+                        FieldType::YesNo => {
+                            ui.horizontal(|ui| {
+                                for v in ["Yes", "No"] {
+                                    if ui.selectable_label(cell.as_str() == v, v).clicked() {
+                                        *cell = if cell.as_str() == v { String::new() } else { v.into() };
+                                    }
+                                }
+                            });
+                        }
+                        FieldType::LegalValues if !c.choices.is_empty() => {
+                            egui::ComboBox::from_id_salt(("gridc", key.0, key.1, r, &c.name)).width(120.0).selected_text(if cell.is_empty() { "…".to_string() } else { cell.clone() }).show_ui(ui, |ui| {
+                                ui.selectable_value(cell, String::new(), "(blank)");
+                                for ch in &c.choices {
+                                    ui.selectable_value(cell, ch.clone(), ch);
+                                }
+                            });
+                        }
+                        k => {
+                            let (w, hint) = match k {
+                                FieldType::Number => (70.0, ""),
+                                FieldType::Date => (100.0, "YYYY-MM-DD"),
+                                _ => (140.0, ""),
+                            };
+                            ui.add_sized([w, 20.0], egui::TextEdit::singleline(cell).hint_text(hint));
+                        }
+                    }
+                    changed |= *cell != before;
+                }
+                if ui.small_button("✕").on_hover_text("Remove this row").clicked() {
+                    remove = Some(r);
+                }
+                ui.end_row();
+            }
+        });
+        });
+        if ui.small_button("+ Row").clicked() {
+            rows.push(vec![String::new(); n]);
+            changed = true;
+        }
+    });
+    if let Some(r) = remove {
+        rows.remove(r);
+        changed = true;
+    }
+    if changed {
+        *text = model::grid_text(&rows);
     }
 }
 
@@ -1188,11 +1257,12 @@ impl eframe::App for App {
 
 fn main() -> eframe::Result {
     let mut args = std::env::args().skip(1);
-    let (mut file, mut form, mut shot, mut theme, mut design) = (None, None, None, None, false);
+    let (mut file, mut form, mut shot, mut theme, mut design, mut page) = (None, None, None, None, false, 1usize);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--form" => form = args.next(),
             "--design" => design = true,
+            "--page" => page = args.next().and_then(|p| p.parse().ok()).unwrap_or(1),
             "--screenshot" => shot = args.next().map(PathBuf::from),
             "--theme" => {
                 theme = match args.next().as_deref() {
@@ -1221,6 +1291,9 @@ fn main() -> eframe::Result {
                 cc.egui_ctx.set_theme(t);
             }
             let mut app = App::new(file, form, shot);
+            if let Some(e) = &mut app.entry {
+                e.page = page.saturating_sub(1).min(e.form.pages.len().saturating_sub(1));
+            }
             if design && app.entry.is_some() {
                 app.mode = Mode::Design;
             }
