@@ -2,7 +2,9 @@
 //! boxes, turned into values and checked on save; moving between records;
 //! a demo project. Tested on its own.
 
-use epi_data::project::{comment_code, parse_entry, validate, FieldDef, FieldType, FieldValue, Form, Project, RecordId};
+use epi_analysis::program::{eval, parse_expr, Expr, Val};
+use epi_data::project::{comment_code, parse_entry, validate, FieldDef, FieldType, FieldValue, Form, Project, RecordId, RuleKind};
+use epi_data::{Column, ColumnData, Dataset};
 use epi_data::DataError;
 use std::path::Path;
 
@@ -47,10 +49,17 @@ pub fn load(project: &Project, form: &Form, global_id: &str) -> Result<Buffer, D
 
 /// Turn the buffer into values, checking each field. Errors are per field
 /// (index into `form.fields`, message).
-pub fn values(form: &Form, buf: &Buffer) -> Result<Vec<(String, FieldValue)>, Vec<(usize, String)>> {
+/// Turn the buffer into values, checking each field (errors per field:
+/// index into `form.fields`, message). Hidden fields are saved empty and
+/// not checked.
+pub fn values_shown(form: &Form, buf: &Buffer, shown: &[bool]) -> Result<Vec<(String, FieldValue)>, Vec<(usize, String)>> {
     let (mut out, mut errs) = (Vec::new(), Vec::new());
     for (i, f) in form.fields.iter().enumerate() {
         if !f.def.kind.has_data() {
+            continue;
+        }
+        if !shown.get(i).copied().unwrap_or(true) {
+            out.push((f.def.name.clone(), FieldValue::Missing));
             continue;
         }
         match parse_entry(f.def.kind, &buf[i]).and_then(|v| validate(&f.def, &v).map(|_| v)) {
@@ -80,22 +89,179 @@ pub struct Entry {
     pub saved: Buffer,
     pub errors: Vec<(usize, String)>,
     pub page: usize,
+    /// The form's rules, ready to evaluate: (field index, kind, expression, message).
+    pub rules: Vec<(usize, RuleKind, Expr, String)>,
+    /// Rules that could not be read (field, problem), to show in Design.
+    pub rule_problems: Vec<(String, String)>,
+    /// The rules' expressions as written (field index, kind, text).
+    rule_texts: Vec<(usize, RuleKind, String)>,
+}
+
+/// One record as a dataset (one row), for evaluating rules. A field whose
+/// text is not (yet) a valid value counts as missing.
+pub fn record_dataset(form: &Form, buf: &Buffer) -> Dataset {
+    let columns = form
+        .fields
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| f.def.kind.has_data())
+        .map(|(i, f)| {
+            let v = parse_entry(f.def.kind, buf.get(i).map(String::as_str).unwrap_or("")).unwrap_or(FieldValue::Missing);
+            let data = match f.def.kind {
+                FieldType::Number | FieldType::Option => ColumnData::Number(vec![match v {
+                    FieldValue::Number(x) => Some(x),
+                    FieldValue::Choice(c) => Some(c as f64),
+                    _ => None,
+                }]),
+                FieldType::YesNo | FieldType::Checkbox => ColumnData::YesNo(vec![if let FieldValue::Bool(b) = v { Some(b) } else { None }]),
+                FieldType::Date => ColumnData::Date(vec![if let FieldValue::Date(d) = v { Some(d) } else { None }]),
+                FieldType::DateTime => ColumnData::DateTime(vec![if let FieldValue::DateTime(d) = v { Some(d) } else { None }]),
+                FieldType::CommentLegal => ColumnData::Text(vec![if let FieldValue::Text(t) = v { Some(comment_code(&t).to_string()) } else { None }]),
+                _ => ColumnData::Text(vec![if let FieldValue::Text(t) = v { Some(t) } else { None }]),
+            };
+            Column::new(f.def.name.clone(), data)
+        })
+        .collect();
+    Dataset { columns }
+}
+
+/// A calculated value as the text its field shows.
+fn val_text(kind: FieldType, v: &Val) -> String {
+    match v {
+        Val::Missing => String::new(),
+        Val::Num(x) if kind == FieldType::Number => {
+            let r = (x * 1e6).round() / 1e6;
+            if r.fract() == 0.0 { format!("{}", r as i64) } else { format!("{r}") }
+        }
+        Val::Num(x) if matches!(kind, FieldType::YesNo | FieldType::Checkbox) => if *x != 0.0 { "Yes" } else { "No" }.into(),
+        Val::Num(x) => format!("{x}"),
+        Val::Bool(b) => if *b { "Yes" } else { "No" }.into(),
+        Val::Text(t) => t.clone(),
+        Val::Date(d) => d.to_string(),
+        Val::DateTime(d) => if kind == FieldType::Date { d.date().to_string() } else { d.to_string() },
+    }
 }
 
 impl Entry {
     pub fn open(project: Project, form_name: &str) -> Result<Entry, DataError> {
         let form = project.form(form_name)?;
         let records = project.records(&form)?;
-        let mut e = Entry { buf: blank(&form), saved: blank(&form), project, form, records, at: Position::New, errors: Vec::new(), page: 0 };
+        let mut e = Entry {
+            buf: blank(&form),
+            saved: blank(&form),
+            project,
+            form,
+            records,
+            at: Position::New,
+            errors: Vec::new(),
+            page: 0,
+            rules: Vec::new(),
+            rule_problems: Vec::new(),
+            rule_texts: Vec::new(),
+        };
+        e.load_rules()?;
+        if e.records.is_empty() {
+            e.apply_defaults();
+        }
         if !e.records.is_empty() {
             e.go(Position::Record(e.records.len() - 1))?;
         }
         Ok(e)
     }
 
+    /// The expression text of field `i`'s rule of `kind` (empty if none).
+    fn project_rule_text(&self, i: usize, kind: RuleKind) -> String {
+        self.rule_texts.iter().find(|(j, k, _)| *j == i && *k == kind).map(|(_, _, t)| t.clone()).unwrap_or_default()
+    }
+
+    fn load_rules(&mut self) -> Result<(), DataError> {
+        self.rules.clear();
+        self.rule_texts.clear();
+        self.rule_problems.clear();
+        for r in self.project.rules(&self.form)? {
+            let Some(i) = self.form.fields.iter().position(|f| f.def.name.eq_ignore_ascii_case(&r.field)) else { continue };
+            self.rule_texts.push((i, r.kind, r.expression.clone()));
+            match parse_expr(&r.expression) {
+                Ok(e) => self.rules.push((i, r.kind, e, r.message)),
+                Err(err) => self.rule_problems.push((r.field, format!("{}: {}", r.expression, err.message))),
+            }
+        }
+        Ok(())
+    }
+
+    /// Which fields show now (the "show only if" rules on what is typed).
+    pub fn shown(&self) -> Vec<bool> {
+        shown_for(&self.form, &self.rules, &self.buf)
+    }
+
+    /// Work out calculated fields from what is typed; true if any changed.
+    pub fn calculate(&mut self) -> bool {
+        let mut changed = false;
+        for (i, k, e, _) in &self.rules {
+            if *k != RuleKind::Calculate {
+                continue;
+            }
+            let d = record_dataset(&self.form, &self.buf);
+            let t = eval(e, &d, 0).map(|v| val_text(self.form.fields[*i].def.kind, &v)).unwrap_or_default();
+            if self.buf[*i] != t {
+                self.buf[*i] = t;
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Fill a new record's defaults (they do not count as typing).
+    fn apply_defaults(&mut self) {
+        let d = record_dataset(&self.form, &self.buf);
+        for (i, k, e, _) in &self.rules {
+            if *k == RuleKind::Default && self.buf[*i].is_empty() {
+                if let Ok(v) = eval(e, &d, 0) {
+                    self.buf[*i] = val_text(self.form.fields[*i].def.kind, &v);
+                }
+            }
+        }
+        self.calculate();
+        self.saved = self.buf.clone();
+    }
+
+    /// The record's values with every rule applied: hidden fields empty,
+    /// calculated fields worked out, and the cross-field checks.
+    pub fn checked_values(&mut self) -> Result<Vec<(String, FieldValue)>, Vec<(usize, String)>> {
+        self.calculate();
+        let shown = self.shown();
+        let vals = values_shown(&self.form, &self.buf, &shown)?;
+        let mut cleared = self.buf.clone();
+        for (i, s) in shown.iter().enumerate() {
+            if !s {
+                cleared[i].clear();
+            }
+        }
+        let d = record_dataset(&self.form, &cleared);
+        // a check waits until every field it mentions has a value
+        let complete = |i: usize| {
+            let r = self.project_rule_text(i, RuleKind::Check);
+            self.form.fields.iter().enumerate().all(|(j, f)| !epi_data::project::mentions(&r, &f.def.name) || !cleared[j].trim().is_empty())
+        };
+        let errs: Vec<(usize, String)> = self
+            .rules
+            .iter()
+            .filter(|(i, k, _, _)| *k == RuleKind::Check && shown[*i] && complete(*i))
+            .filter_map(|(i, _, e, m)| match eval(e, &d, 0) {
+                // not yet decidable (a field is empty): no complaint
+                Ok(Val::Missing) | Err(_) => None,
+                Ok(Val::Bool(true)) => None,
+                Ok(Val::Num(x)) if x != 0.0 => None,
+                _ => Some((*i, if m.is_empty() { "this does not pass its check".to_string() } else { m.clone() })),
+            })
+            .collect();
+        if errs.is_empty() { Ok(vals) } else { Err(errs) }
+    }
+
     /// Re-read the form after its design changed; stays on the same record.
     pub fn reload(&mut self) -> Result<(), DataError> {
         self.form = self.project.form(&self.form.name)?;
+        self.load_rules()?;
         self.records = self.project.records(&self.form)?;
         self.errors.clear();
         self.page = self.page.min(self.form.pages.len().saturating_sub(1));
@@ -124,7 +290,7 @@ impl Entry {
             self.errors.clear();
             return Ok(true);
         }
-        let vals = match values(&self.form, &self.buf) {
+        let vals = match self.checked_values() {
             Ok(v) => v,
             Err(errs) => {
                 self.errors = errs;
@@ -158,6 +324,9 @@ impl Entry {
         };
         self.saved = if to == Position::New { blank(&self.form) } else { self.buf.clone() };
         self.page = 0;
+        if to == Position::New {
+            self.apply_defaults();
+        }
         Ok(true)
     }
 
@@ -200,6 +369,20 @@ impl Entry {
     pub fn current_deleted(&self) -> bool {
         matches!(self.at, Position::Record(i) if self.records[i].deleted)
     }
+}
+
+/// Which fields of a record show, given the rules.
+pub fn shown_for(form: &Form, rules: &[(usize, RuleKind, Expr, String)], buf: &Buffer) -> Vec<bool> {
+    let mut shown = vec![true; form.fields.len()];
+    if rules.iter().any(|r| r.1 == RuleKind::ShowIf) {
+        let d = record_dataset(form, buf);
+        for (i, k, e, _) in rules {
+            if *k == RuleKind::ShowIf {
+                shown[*i] = matches!(eval(e, &d, 0), Ok(Val::Bool(true))) || matches!(eval(e, &d, 0), Ok(Val::Num(x)) if x != 0.0);
+            }
+        }
+    }
+    shown
 }
 
 /// A small outbreak form to try entry with (two pages, every field kind).
@@ -332,5 +515,96 @@ mod tests {
         set(&mut e, "Onset", "2025-06-01"); // before the allowed range
         assert!(!e.save().unwrap());
         assert!(e.errors[0].1.contains("between 2026-01-01 and 2026-12-31"), "{:?}", e.errors);
+    }
+}
+
+#[cfg(test)]
+mod rule_tests {
+    use super::*;
+    use epi_data::project::FieldDef;
+    use std::path::PathBuf;
+
+    /// The demo form with rules: Onset and Fever only for the ill; an
+    /// Interview date starting as today; Onset not after Interview;
+    /// AgeMonths worked out from Age.
+    fn with_rules(name: &str) -> Entry {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp-enter-tests");
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join(name);
+        let _ = std::fs::remove_file(&p);
+        create_demo(&p).unwrap();
+        let mut pr = Project::open(&p).unwrap();
+        let f = pr.form("Outbreak").unwrap();
+        let page2 = f.pages[1].page_id;
+        pr.add_field("Outbreak", page2, &FieldDef::new("Interview", "Interview date", FieldType::Date)).unwrap();
+        pr.add_field("Outbreak", f.pages[0].page_id, &FieldDef::new("AgeMonths", "Age in months", FieldType::Number)).unwrap();
+        let f = pr.form("Outbreak").unwrap();
+        pr.set_rule(&f, "Onset", RuleKind::ShowIf, Some(("Ill = (+)", ""))).unwrap();
+        pr.set_rule(&f, "Fever", RuleKind::ShowIf, Some(("Ill = (+)", ""))).unwrap();
+        pr.set_rule(&f, "Interview", RuleKind::Default, Some(("SYSTEMDATE", ""))).unwrap();
+        pr.set_rule(&f, "Onset", RuleKind::Check, Some(("Onset <= Interview", "Onset cannot be after the interview"))).unwrap();
+        pr.set_rule(&f, "AgeMonths", RuleKind::Calculate, Some(("Age * 12", ""))).unwrap();
+        Entry::open(pr, "Outbreak").unwrap()
+    }
+
+    fn idx(e: &Entry, n: &str) -> usize {
+        e.form.fields.iter().position(|f| f.def.name == n).unwrap()
+    }
+
+    #[test]
+    fn skip_default_check_calculate() {
+        let mut e = with_rules("rules.db");
+        assert!(e.rule_problems.is_empty(), "{:?}", e.rule_problems);
+        // a new record: the interview date starts as today, and that alone is no change
+        let today = epi_data::DateTime { seconds: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64 }.date().to_string();
+        assert_eq!(e.buf[idx(&e, "Interview")], today);
+        assert!(!e.changed());
+        // not ill: Onset and Fever hidden
+        let (ill, onset, fever) = (idx(&e, "Ill"), idx(&e, "Onset"), idx(&e, "Fever"));
+        let k = idx(&e, "CaseID");
+        e.buf[k] = "A1".into();
+        e.buf[ill] = "No".into();
+        e.buf[onset] = "2026-11-01".into(); // typed before answering Ill
+        assert!(!e.shown()[onset] && !e.shown()[fever]);
+        // calculated
+        let k = idx(&e, "Age");
+        e.buf[k] = "30".into();
+        e.calculate();
+        assert_eq!(e.buf[idx(&e, "AgeMonths")], "360");
+        assert!(e.save().unwrap());
+        let g = e.records.last().unwrap().global_id.clone();
+        let stored = e.project.load(&e.form, &g).unwrap();
+        // the hidden Onset was cleared; AgeMonths stored
+        assert!(stored.contains(&("Onset".to_string(), FieldValue::Missing)));
+        assert!(stored.contains(&("AgeMonths".to_string(), FieldValue::Number(360.0))));
+        // ill: Onset shows, and must not be after the interview
+        e.buf[ill] = "Yes".into();
+        assert!(e.shown()[onset]);
+        e.buf[onset] = "2026-12-30".into();
+        let k = idx(&e, "Interview");
+        e.buf[k] = "2026-12-01".into();
+        assert!(!e.save().unwrap());
+        assert_eq!(e.errors, vec![(onset, "Onset cannot be after the interview".to_string())]);
+        e.buf[onset] = "2026-11-28".into();
+        assert!(e.save().unwrap());
+        // an empty Onset cannot be checked yet: no complaint
+        e.buf[onset].clear();
+        assert!(e.save().unwrap(), "{:?}", e.errors);
+    }
+
+    #[test]
+    fn builder_writes_conditions() {
+        let e = with_rules("builder.db");
+        use crate::design::condition_text as c;
+        assert_eq!(c(&e.form, "Ill", "=", "Yes").as_deref(), Some("Ill = (+)"));
+        assert_eq!(c(&e.form, "Sex", "=", "2- Female").as_deref(), Some("Sex = \"2\""));
+        assert_eq!(c(&e.form, "Age", ">=", "12").as_deref(), Some("Age >= 12"));
+        assert_eq!(c(&e.form, "Outcome", "<>", "Died").as_deref(), Some("Outcome <> 2"));
+        assert_eq!(c(&e.form, "Village", "=", "Loikaw").as_deref(), Some("Village = \"Loikaw\""));
+        assert!(c(&e.form, "Age", ">=", "twelve").is_none());
+        // each parses
+        for t in ["Ill = (+)", "Sex = \"2\" AND Age >= 12", "Outcome <> 2"] {
+            epi_analysis::program::parse_expr(t).unwrap();
+        }
     }
 }

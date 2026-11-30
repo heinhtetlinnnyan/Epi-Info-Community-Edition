@@ -6,7 +6,7 @@
 
 use crate::model::Entry;
 use eframe::egui;
-use epi_data::project::{FieldDef, FieldType};
+use epi_data::project::{comment_code, FieldDef, FieldType, Form, RuleKind};
 
 /// The field being edited, as typed.
 #[derive(Debug, Clone)]
@@ -23,6 +23,34 @@ pub struct Draft {
     pub max_length: String,
     /// One choice per line.
     pub choices: String,
+    /// Rules, as expressions (empty = none).
+    pub show_if: String,
+    pub calculate: String,
+    pub check: String,
+    pub check_message: String,
+    pub default: String,
+    /// The "show only if" builder's rows (field, comparison, value).
+    pub conditions: Vec<(String, &'static str, String)>,
+}
+
+/// The comparisons the builder offers: (label, operator).
+const OPS: [(&str, &str); 6] = [("is", "="), ("is not", "<>"), ("more than", ">"), ("at least", ">="), ("less than", "<"), ("at most", "<=")];
+
+/// One builder row as an expression, e.g. Ill = (+), Sex = "2", Age >= 12.
+pub fn condition_text(form: &Form, field: &str, op: &str, value: &str) -> Option<String> {
+    let f = form.field(field)?;
+    let v = value.trim();
+    if v.is_empty() {
+        return None;
+    }
+    let lit = match f.def.kind {
+        FieldType::YesNo | FieldType::Checkbox => if v == "Yes" { "(+)".into() } else { "(-)".into() },
+        FieldType::Number => v.parse::<f64>().ok()?.to_string(),
+        FieldType::Option => f.def.choices.iter().position(|c| c == v)?.to_string(),
+        FieldType::CommentLegal => format!("\"{}\"", comment_code(v)),
+        _ => format!("\"{}\"", v.replace('"', "")),
+    };
+    Some(format!("{} {op} {lit}", f.def.name))
 }
 
 impl Draft {
@@ -38,7 +66,61 @@ impl Draft {
             upper: String::new(),
             max_length: String::new(),
             choices: String::new(),
+            show_if: String::new(),
+            calculate: String::new(),
+            check: String::new(),
+            check_message: String::new(),
+            default: String::new(),
+            conditions: Vec::new(),
         }
+    }
+
+    /// Load the field's rules from the project's list.
+    pub fn with_rules(mut self, rules: &[epi_data::project::Rule]) -> Draft {
+        for r in rules.iter().filter(|r| r.field.eq_ignore_ascii_case(&self.name)) {
+            match r.kind {
+                RuleKind::ShowIf => self.show_if = r.expression.clone(),
+                RuleKind::Calculate => self.calculate = r.expression.clone(),
+                RuleKind::Check => {
+                    self.check = r.expression.clone();
+                    self.check_message = r.message.clone();
+                }
+                RuleKind::Default => self.default = r.expression.clone(),
+            }
+        }
+        self
+    }
+
+    /// The rules as (kind, expression, message); empty expressions remove.
+    pub fn rules(&self) -> Vec<(RuleKind, String, String)> {
+        vec![
+            (RuleKind::ShowIf, self.show_if.trim().to_string(), String::new()),
+            (RuleKind::Calculate, self.calculate.trim().to_string(), String::new()),
+            (RuleKind::Check, self.check.trim().to_string(), self.check_message.trim().to_string()),
+            (RuleKind::Default, self.default.trim().to_string(), String::new()),
+        ]
+    }
+
+    /// A problem with the rules as typed (each must be a valid expression).
+    pub fn rules_problem(&self) -> Option<String> {
+        for (k, e, m) in self.rules() {
+            if e.is_empty() {
+                continue;
+            }
+            if let Err(err) = epi_analysis::program::parse_expr(&e) {
+                let what = match k {
+                    RuleKind::ShowIf => "Show only if",
+                    RuleKind::Calculate => "Calculated as",
+                    RuleKind::Check => "Check",
+                    RuleKind::Default => "Starts as",
+                };
+                return Some(format!("{what}: {}", err.message));
+            }
+            if k == RuleKind::Check && m.is_empty() {
+                return Some("Check: write the message to show when it fails".into());
+            }
+        }
+        None
     }
 
     pub fn of(field_id: i64, d: &FieldDef) -> Draft {
@@ -53,6 +135,7 @@ impl Draft {
             upper: d.upper.clone().unwrap_or_default(),
             max_length: d.max_length.map(|m| m.to_string()).unwrap_or_default(),
             choices: d.choices.join("\n"),
+            ..Draft::new_field()
         }
     }
 
@@ -232,7 +315,8 @@ pub fn outline(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer) {
                 .selectable_label(selected, egui::RichText::new(format!("{}  ·  {}", f.def.name, short(f.def.kind))))
                 .on_hover_text(f.def.kind.label());
             if r.clicked() {
-                d.draft = Draft::of(f.field_id, &f.def);
+                let rules = e.project.rules(&form).unwrap_or_default();
+                d.draft = Draft::of(f.field_id, &f.def).with_rules(&rules);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 for (up, sym) in [(false, "↓"), (true, "↑")] {
@@ -323,8 +407,15 @@ pub fn editor(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer) {
             _ => {}
         }
     });
+    if d.draft.kind.has_data() {
+        ui.add_space(8.0);
+        egui::CollapsingHeader::new(egui::RichText::new("Rules (optional)").strong()).default_open(true).show(ui, |ui| rules_ui(ui, &form, &mut d.draft));
+    }
     ui.add_space(8.0);
-    let def = d.draft.def();
+    let def = d.draft.def().and_then(|f| match d.draft.rules_problem() {
+        Some(p) => Err(p),
+        None => Ok(f),
+    });
     if let Err(m) = &def {
         ui.label(egui::RichText::new(format!("To finish: {m}")).weak());
     }
@@ -333,7 +424,7 @@ pub fn editor(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer) {
         if new {
             if ui.add_enabled(def.is_ok() && page_id.is_some(), egui::Button::new("Add to page")).clicked() {
                 let def = def.clone().expect("checked");
-                d.message = match e.project.add_field(&form.name, page_id.expect("checked"), &def) {
+                d.message = match e.project.add_field(&form.name, page_id.expect("checked"), &def).and_then(|f| save_rules(e, &f.def.name, &d.draft).map(|_| f)) {
                     Ok(f) => {
                         d.draft = Draft::new_field();
                         format!("{} added", f.def.name)
@@ -345,7 +436,8 @@ pub fn editor(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer) {
         } else {
             let id = d.draft.field_id.expect("existing field");
             if ui.add_enabled(def.is_ok(), egui::Button::new("Save changes")).clicked() {
-                d.message = match e.project.update_field(&form, id, def.as_ref().expect("checked")) {
+                let def = def.clone().expect("checked");
+                d.message = match e.project.update_field(&form, id, &def).and_then(|_| save_rules(e, &def.name, &d.draft)) {
                     Ok(()) => "Saved".into(),
                     Err(err) => err.to_string(),
                 };
@@ -393,6 +485,97 @@ pub fn editor(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer) {
                 Ok(f) => format!("Form {} made; pick it at the top", f.name),
                 Err(err) => err.to_string(),
             };
+        }
+    });
+}
+
+/// Store the draft's rules for the field `name` (the form re-read first).
+fn save_rules(e: &mut Entry, name: &str, draft: &Draft) -> Result<(), epi_data::DataError> {
+    let form = e.project.form(&e.form.name)?;
+    for (k, ex, m) in draft.rules() {
+        let rule = (!ex.is_empty()).then_some((ex.as_str(), m.as_str()));
+        e.project.set_rule(&form, name, k, rule)?;
+    }
+    Ok(())
+}
+
+/// The Rules section: show only if (with a builder), calculated as, check,
+/// starts as.
+fn rules_ui(ui: &mut egui::Ui, form: &Form, d: &mut Draft) {
+    let others: Vec<&epi_data::project::StoredField> = form.fields.iter().filter(|f| f.def.kind.has_data() && f.def.name != d.name && f.def.kind != FieldType::Date && f.def.kind != FieldType::DateTime).collect();
+    ui.label(egui::RichText::new("Show only if").strong());
+    ui.label(egui::RichText::new("hidden (and skipped) when this is not true; leave empty to always show").small().weak());
+    let mut rebuild = false;
+    let mut remove = None;
+    for (k, (field, op, value)) in d.conditions.iter_mut().enumerate() {
+        ui.horizontal(|ui| {
+            if k > 0 {
+                ui.label("and");
+            }
+            egui::ComboBox::from_id_salt(("c-field", k)).width(120.0).selected_text(if field.is_empty() { "field…" } else { field.as_str() }).show_ui(ui, |ui| {
+                for f in &others {
+                    if ui.selectable_value(field, f.def.name.clone(), &f.def.name).changed() {
+                        value.clear();
+                        rebuild = true;
+                    }
+                }
+            });
+            let kind = form.field(field).map(|f| f.def.kind);
+            let numeric = kind == Some(FieldType::Number);
+            egui::ComboBox::from_id_salt(("c-op", k)).width(80.0).selected_text(OPS.iter().find(|o| o.1 == *op).map_or("is", |o| o.0)).show_ui(ui, |ui| {
+                for (label, o) in OPS.iter().filter(|o| numeric || o.1 == "=" || o.1 == "<>") {
+                    rebuild |= ui.selectable_value(op, *o, *label).changed();
+                }
+            });
+            let choices: Vec<String> = match form.field(field).map(|f| (&f.def.kind, &f.def.choices)) {
+                Some((FieldType::YesNo | FieldType::Checkbox, _)) => vec!["Yes".into(), "No".into()],
+                Some((FieldType::Option | FieldType::LegalValues | FieldType::CommentLegal, c)) => c.clone(),
+                _ => Vec::new(),
+            };
+            if choices.is_empty() {
+                rebuild |= ui.add(egui::TextEdit::singleline(value).desired_width(90.0)).changed();
+            } else {
+                egui::ComboBox::from_id_salt(("c-val", k)).width(130.0).selected_text(if value.is_empty() { "value…" } else { value.as_str() }).show_ui(ui, |ui| {
+                    for c in &choices {
+                        rebuild |= ui.selectable_value(value, c.clone(), c).changed();
+                    }
+                });
+            }
+            if ui.small_button("✕").clicked() {
+                remove = Some(k);
+            }
+        });
+    }
+    if let Some(k) = remove {
+        d.conditions.remove(k);
+        rebuild = true;
+    }
+    if ui.small_button("+ condition").clicked() {
+        d.conditions.push((String::new(), "=", String::new()));
+    }
+    if rebuild {
+        d.show_if = d.conditions.iter().filter_map(|(f, o, v)| condition_text(form, f, o, v)).collect::<Vec<_>>().join(" AND ");
+    }
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new("Condition").small());
+        ui.add(egui::TextEdit::singleline(&mut d.show_if).hint_text("e.g. Ill = (+)").desired_width(300.0).font(egui::TextStyle::Monospace));
+    });
+    ui.add_space(8.0);
+    ui.label(egui::RichText::new("Calculated as").strong());
+    ui.horizontal(|ui| {
+        ui.add(egui::TextEdit::singleline(&mut d.calculate).hint_text("e.g. YEARS(DOB, SYSTEMDATE)").desired_width(300.0).font(egui::TextStyle::Monospace));
+    });
+    ui.label(egui::RichText::new("worked out from other fields, not typed: YEARS(a, b), DAYS(a, b), Weight / (Height * Height) …").small().weak());
+    ui.add_space(8.0);
+    ui.label(egui::RichText::new("Check").strong());
+    ui.add(egui::TextEdit::singleline(&mut d.check).hint_text("must be true, e.g. Onset <= Interview").desired_width(300.0).font(egui::TextStyle::Monospace));
+    ui.add(egui::TextEdit::singleline(&mut d.check_message).hint_text("message when it is not, e.g. Onset cannot be after the interview").desired_width(300.0));
+    ui.add_space(8.0);
+    ui.label(egui::RichText::new("Starts as").strong());
+    ui.horizontal(|ui| {
+        ui.add(egui::TextEdit::singleline(&mut d.default).hint_text("a number, \"text\" in quotes, (+) for Yes").desired_width(220.0).font(egui::TextStyle::Monospace));
+        if matches!(d.kind, FieldType::Date | FieldType::DateTime) && ui.small_button("Today").clicked() {
+            d.default = "SYSTEMDATE".into();
         }
     });
 }

@@ -659,6 +659,11 @@ fn order_key(c: &ColumnData, a: usize, b: usize) -> std::cmp::Ordering {
     }
 }
 
+/// Whether a condition holds for record `i` (a missing result counts as no).
+pub fn holds(e: &Expr, d: &Dataset, i: usize) -> Result<bool, String> {
+    eval(e, d, i).map(|v| truthy(&v))
+}
+
 fn truthy(v: &Val) -> bool {
     match v {
         Val::Bool(b) => *b,
@@ -713,10 +718,13 @@ pub fn eval(e: &Expr, d: &Dataset, i: usize) -> Result<Val, String> {
         Expr::Missing => Val::Missing,
         Expr::Yes => Val::Bool(true),
         Expr::No => Val::Bool(false),
-        Expr::Var(name) => {
-            let c = d.column(name).ok_or_else(|| format!("there is no variable called \"{name}\""))?;
-            value_of(&c.data, i)
-        }
+        Expr::Var(name) => match d.column(name) {
+            Some(c) => value_of(&c.data, i),
+            // Epi Info writes these without brackets
+            None if name.eq_ignore_ascii_case("SYSTEMDATE") => call("SYSTEMDATE", &[])?,
+            None if name.eq_ignore_ascii_case("SYSTEMTIME") => call("SYSTEMTIME", &[])?,
+            None => return Err(format!("there is no variable called \"{name}\"")),
+        },
         Expr::Neg(x) => match eval(x, d, i)? {
             Val::Missing => Val::Missing,
             v => Val::Num(-num(&v).ok_or_else(|| format!("cannot negate {}", show(&v)))?),
@@ -800,7 +808,7 @@ fn binary(op: BinOp, a: Val, b: Val) -> Result<Val, String> {
 /// Epi Info functions.
 fn call(f: &str, a: &[Val]) -> Result<Val, String> {
     let argc = |n: usize| if a.len() == n { Ok(()) } else { Err(format!("{f}() takes {n} value{}", if n == 1 { "" } else { "s" })) };
-    if a.iter().any(|v| matches!(v, Val::Missing)) && f != "SYSTEMDATE" {
+    if a.iter().any(|v| matches!(v, Val::Missing)) && f != "SYSTEMDATE" && f != "SYSTEMTIME" {
         return Ok(Val::Missing);
     }
     let n = |v: &Val| num(v).ok_or_else(|| format!("{f}(): {} is not a number", show(v)));
@@ -882,6 +890,13 @@ fn call(f: &str, a: &[Val]) -> Result<Val, String> {
                 .map(|d| d.as_secs() as i64)
                 .unwrap_or(0);
             Val::Date(Date { days: secs.div_euclid(86_400) as i32 })
+        }
+        "SYSTEMTIME" => {
+            let secs = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            Val::DateTime(DateTime { seconds: secs })
         }
         other => return Err(format!("{other}() is not a function this version knows")),
     })

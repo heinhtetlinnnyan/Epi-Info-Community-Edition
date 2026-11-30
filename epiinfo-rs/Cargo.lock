@@ -1101,6 +1101,7 @@ name = "enter"
 version = "0.1.0"
 dependencies = [
  "eframe",
+ "epi-analysis",
  "epi-data",
  "epi-ui",
  "image",

@@ -220,3 +220,23 @@ fn write_command() {
     let db = epi_data::open(&out.join("trial.db"), Some("Placebo")).unwrap();
     assert_eq!((db.rows(), db.columns.len()), (21, 2));
 }
+
+/// One condition on one record (check code's show-if rules).
+#[test]
+fn conditions_on_a_record() {
+    use epi_analysis::program::{holds, parse_expr};
+    use epi_data::{Column, ColumnData, Dataset};
+    let d = Dataset {
+        columns: vec![
+            Column::new("Ill", ColumnData::YesNo(vec![Some(true), Some(false), None])),
+            Column::new("Age", ColumnData::Number(vec![Some(30.0), Some(8.0), None])),
+            Column::new("Sex", ColumnData::Text(vec![Some("2".into()), Some("1".into()), None])),
+        ],
+    };
+    let c = parse_expr("Ill = (+) AND Sex = \"2\" AND Age >= 12").unwrap();
+    assert_eq!((0..3).map(|i| holds(&c, &d, i).unwrap()).collect::<Vec<_>>(), [true, false, false]);
+    let c = parse_expr("Ill = (-) OR Age < 10").unwrap();
+    assert_eq!((0..3).map(|i| holds(&c, &d, i).unwrap()).collect::<Vec<_>>(), [false, true, false]);
+    assert!(parse_expr("Age >= ").is_err());
+    assert!(parse_expr("Age >= 1 2").is_err());
+}

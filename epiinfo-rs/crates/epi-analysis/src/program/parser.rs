@@ -142,6 +142,19 @@ pub fn parse(src: &str) -> Result<Vec<Located>, ParseError> {
     Ok(stmts)
 }
 
+/// Parse a single condition or value, e.g. `Ill = (+) AND Age >= 12`
+/// (check code's show-if rules use this).
+pub fn parse_expr(src: &str) -> Result<Expr, ParseError> {
+    let toks = lex(src)?;
+    let mut p = Parser { toks, pos: 0 };
+    let e = p.expr()?;
+    p.skip_newlines();
+    if let Some(t) = p.peek() {
+        return Err(p.err_at(t.line, format!("unexpected {} after the condition", describe(&t.tok))));
+    }
+    Ok(e)
+}
+
 fn describe(t: &Tok) -> String {
     match t {
         Tok::Ident(s) => format!("\"{s}\""),

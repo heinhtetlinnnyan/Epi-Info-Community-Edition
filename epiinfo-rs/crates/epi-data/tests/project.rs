@@ -217,3 +217,29 @@ fn permanent_removal() {
     let g = p.add_form("Cases").unwrap(); // the name is free again
     assert_eq!(g.fields.len(), 0);
 }
+
+/// "Show only if" rules: stored, written as Epi Info check code, kept in
+/// step when fields are renamed or deleted.
+#[test]
+fn show_if_rules() {
+    use epi_data::project::{mentions, rename_in};
+    assert!(mentions("Ill = (+) AND Age >= 12", "age"));
+    assert!(!mentions("Village = \"Agee\"", "Age"));
+    assert_eq!(rename_in("Age >= 12 AND Note = \"Age\"", "Age", "Years"), "Years >= 12 AND Note = \"Age\"");
+    let path = tmp("showif.db");
+    let (mut p, f) = outbreak(&path);
+    p.set_show_if(&f, "Onset", Some("Ill = (+)")).unwrap();
+    p.set_show_if(&f, "Food", Some("Ill = (+) AND Age >= 5")).unwrap();
+    assert_eq!(p.show_if_rules(&f).unwrap(), [("Onset".to_string(), "Ill = (+)".to_string()), ("Food".to_string(), "Ill = (+) AND Age >= 5".to_string())]);
+    // rename Age (no records yet): the rule follows
+    let mut age = f.field("Age").unwrap().def.clone();
+    age.name = "Years".into();
+    p.update_field(&f, f.field("Age").unwrap().field_id, &age).unwrap();
+    let f = p.form("Cases").unwrap();
+    assert_eq!(p.show_if_rules(&f).unwrap()[1].1, "Ill = (+) AND Years >= 5");
+    // deleting a field drops its rule; removing a rule
+    p.delete_field(&f, f.field("Food").unwrap().field_id).unwrap();
+    let f = p.form("Cases").unwrap();
+    p.set_show_if(&f, "Onset", None).unwrap();
+    assert!(p.show_if_rules(&f).unwrap().is_empty());
+}

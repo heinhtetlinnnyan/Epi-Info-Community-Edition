@@ -248,6 +248,86 @@ pub fn check_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// What a check-code rule does to its field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum RuleKind {
+    /// Show the field only while the expression holds.
+    ShowIf = 0,
+    /// The field's value is the expression (worked out, not typed).
+    Calculate = 1,
+    /// The expression must hold when the record is saved, else the message.
+    Check = 2,
+    /// A new record starts with the expression's value.
+    Default = 3,
+}
+
+impl RuleKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            RuleKind::ShowIf => "show_if",
+            RuleKind::Calculate => "calculate",
+            RuleKind::Check => "check",
+            RuleKind::Default => "default",
+        }
+    }
+    pub fn from_name(s: &str) -> Option<RuleKind> {
+        Some(match s {
+            "show_if" => RuleKind::ShowIf,
+            "calculate" => RuleKind::Calculate,
+            "check" => RuleKind::Check,
+            "default" => RuleKind::Default,
+            _ => return None,
+        })
+    }
+}
+
+/// A check-code rule on a field.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Rule {
+    pub field: String,
+    pub kind: RuleKind,
+    /// In Epi Info's expression language: `Ill = (+)`, `YEARS(DOB, Interview)`.
+    pub expression: String,
+    /// For checks: what to tell the person entering.
+    pub message: String,
+}
+
+/// Whether `condition` mentions the field `name` (a whole word).
+pub fn mentions(condition: &str, name: &str) -> bool {
+    let mut word = String::new();
+    for ch in condition.chars().chain(std::iter::once(' ')) {
+        if ch.is_alphanumeric() || ch == '_' {
+            word.push(ch);
+        } else {
+            if word.eq_ignore_ascii_case(name) {
+                return true;
+            }
+            word.clear();
+        }
+    }
+    false
+}
+
+/// `condition` with the whole word `from` replaced by `to` (outside quotes).
+pub fn rename_in(condition: &str, from: &str, to: &str) -> String {
+    let (mut out, mut word, mut quoted) = (String::new(), String::new(), false);
+    for ch in condition.chars().chain(std::iter::once('\0')) {
+        if !quoted && (ch.is_alphanumeric() || ch == '_') {
+            word.push(ch);
+            continue;
+        }
+        out.push_str(if word.eq_ignore_ascii_case(from) { to } else { &word });
+        word.clear();
+        if ch == '"' {
+            quoted = !quoted;
+        }
+        if ch != '\0' {
+            out.push(ch);
+        }
+    }
+    out
+}
+
 /// The code of a comment-legal entry: "1- Male" → "1" (what Epi Info stores).
 pub fn comment_code(entry: &str) -> &str {
     entry.split_once('-').map_or(entry, |(c, _)| c).trim()
@@ -740,6 +820,22 @@ impl Project {
         )
         .map_err(sql)?;
         tx.commit().map_err(sql)?;
+        if renamed {
+            for r in self.rules(form)? {
+                let f2 = if r.field.eq_ignore_ascii_case(&old.def.name) { def.name.clone() } else { r.field.clone() };
+                let e2 = rename_in(&r.expression, &old.def.name, &def.name);
+                if f2 != r.field || e2 != r.expression {
+                    self.conn
+                        .execute("DELETE FROM metaRules WHERE ViewId = ?1 AND FieldName = ?2 AND Kind = ?3", params![form.view_id, r.field, r.kind.name()])
+                        .map_err(sql)?;
+                    self.conn
+                        .execute("INSERT OR REPLACE INTO metaRules VALUES (?1, ?2, ?3, ?4, ?5)", params![form.view_id, f2, r.kind.name(), e2, r.message])
+                        .map_err(sql)?;
+                }
+            }
+            let fresh = self.form(&form.name)?;
+            self.write_check_code(&fresh)?;
+        }
         Ok(())
     }
 
@@ -764,6 +860,10 @@ impl Project {
         tx.execute_batch(&format!("DROP TABLE IF EXISTS {};", q(&code))).map_err(sql)?;
         tx.execute("DELETE FROM metaFields WHERE FieldId = ?1", [field_id]).map_err(sql)?;
         tx.commit().map_err(sql)?;
+        self.ensure_rules()?;
+        self.conn.execute("DELETE FROM metaRules WHERE ViewId = ?1 AND FieldName = ?2", params![form.view_id, f.def.name]).map_err(sql)?;
+        let fresh = self.form(&form.name)?;
+        self.write_check_code(&fresh)?;
         Ok(())
     }
 
@@ -874,7 +974,112 @@ impl Project {
         tx.execute("DELETE FROM metaFields WHERE ViewId = ?1", [form.view_id]).map_err(sql)?;
         tx.execute("DELETE FROM metaPages WHERE ViewId = ?1", [form.view_id]).map_err(sql)?;
         tx.execute("DELETE FROM metaViews WHERE ViewId = ?1", [form.view_id]).map_err(sql)?;
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS metaRules (ViewId INTEGER NOT NULL, FieldName TEXT NOT NULL COLLATE NOCASE, Kind TEXT NOT NULL,
+               Expression TEXT NOT NULL, Message TEXT, PRIMARY KEY (ViewId, FieldName, Kind));",
+        )
+        .map_err(sql)?;
+        tx.execute("DELETE FROM metaRules WHERE ViewId = ?1", [form.view_id]).map_err(sql)?;
         tx.commit().map_err(sql)?;
+        Ok(())
+    }
+
+
+    fn ensure_rules(&self) -> Result<(), DataError> {
+        self.conn
+            .execute_batch(
+                "CREATE TABLE IF NOT EXISTS metaRules (ViewId INTEGER NOT NULL, FieldName TEXT NOT NULL COLLATE NOCASE, Kind TEXT NOT NULL,
+                   Expression TEXT NOT NULL, Message TEXT, PRIMARY KEY (ViewId, FieldName, Kind));",
+            )
+            .map_err(sql)
+    }
+
+    /// The form's check-code rules, in field order.
+    pub fn rules(&self, form: &Form) -> Result<Vec<Rule>, DataError> {
+        self.ensure_rules()?;
+        let mut st = self.conn.prepare("SELECT FieldName, Kind, Expression, IFNULL(Message, '') FROM metaRules WHERE ViewId = ?1").map_err(sql)?;
+        let mut v: Vec<Rule> = st
+            .query_map([form.view_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))
+            .map_err(sql)?
+            .filter_map(Result::ok)
+            .filter_map(|(field, kind, expression, message)| RuleKind::from_name(&kind).map(|kind| Rule { field, kind, expression, message }))
+            .collect();
+        v.sort_by_key(|r| (form.fields.iter().position(|x| x.def.name.eq_ignore_ascii_case(&r.field)).unwrap_or(usize::MAX), r.kind as u8));
+        Ok(v)
+    }
+
+    /// Set (or, with None, remove) one rule of a field, and rewrite the
+    /// form's Epi Info check code to match.
+    pub fn set_rule(&mut self, form: &Form, field: &str, kind: RuleKind, rule: Option<(&str, &str)>) -> Result<(), DataError> {
+        self.ensure_rules()?;
+        if form.field(field).is_none() {
+            return Err(DataError::Format(format!("no field called \"{field}\" in {}", form.name)));
+        }
+        match rule.filter(|(e, _)| !e.trim().is_empty()) {
+            Some((e, m)) => self
+                .conn
+                .execute(
+                    "INSERT OR REPLACE INTO metaRules (ViewId, FieldName, Kind, Expression, Message) VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![form.view_id, field, kind.name(), e.trim(), m.trim()],
+                )
+                .map_err(sql)?,
+            None => self
+                .conn
+                .execute("DELETE FROM metaRules WHERE ViewId = ?1 AND FieldName = ?2 AND Kind = ?3", params![form.view_id, field, kind.name()])
+                .map_err(sql)?,
+        };
+        self.write_check_code(form)
+    }
+
+    /// The form's "show only if" rules: (field, condition), in field order.
+    pub fn show_if_rules(&self, form: &Form) -> Result<Vec<(String, String)>, DataError> {
+        Ok(self.rules(form)?.into_iter().filter(|r| r.kind == RuleKind::ShowIf).map(|r| (r.field, r.expression)).collect())
+    }
+
+    /// Set (or remove) a field's "show only if" condition.
+    pub fn set_show_if(&mut self, form: &Form, field: &str, condition: Option<&str>) -> Result<(), DataError> {
+        self.set_rule(form, field, RuleKind::ShowIf, condition.map(|c| (c, "")))
+    }
+
+    /// Epi Info check code for the rules: defaults before a new record;
+    /// after each field others depend on, show/hide and calculate them;
+    /// checks after their own field.
+    fn write_check_code(&self, form: &Form) -> Result<(), DataError> {
+        let rules = self.rules(form)?;
+        let mut code = String::new();
+        let defaults: Vec<&Rule> = rules.iter().filter(|r| r.kind == RuleKind::Default).collect();
+        if !defaults.is_empty() {
+            code.push_str("Record\n    Before\n");
+            for r in defaults {
+                code.push_str(&format!("        ASSIGN {} = {}\n", r.field, r.expression));
+            }
+            code.push_str("    End-Before\nEnd-Record\n");
+        }
+        for trigger in &form.fields {
+            let name = &trigger.def.name;
+            let mut body = String::new();
+            for r in rules.iter().filter(|r| matches!(r.kind, RuleKind::ShowIf | RuleKind::Calculate) && mentions(&r.expression, name)) {
+                match r.kind {
+                    RuleKind::ShowIf => body.push_str(&format!(
+                        "        IF {} THEN\n            UNHIDE {}\n        ELSE\n            HIDE {}\n        END-IF\n",
+                        r.expression, r.field, r.field
+                    )),
+                    _ => body.push_str(&format!("        ASSIGN {} = {}\n", r.field, r.expression)),
+                }
+            }
+            for r in rules.iter().filter(|r| r.kind == RuleKind::Check && r.field.eq_ignore_ascii_case(name)) {
+                body.push_str(&format!(
+                    "        IF NOT ({}) THEN\n            DIALOG \"{}\"\n            GOTO {}\n        END-IF\n",
+                    r.expression,
+                    r.message.replace('"', "'"),
+                    r.field
+                ));
+            }
+            if !body.is_empty() {
+                code.push_str(&format!("Field {name}\n    After\n{body}    End-After\nEnd-Field\n"));
+            }
+        }
+        self.conn.execute("UPDATE metaViews SET CheckCode = ?1 WHERE ViewId = ?2", params![code, form.view_id]).map_err(sql)?;
         Ok(())
     }
 

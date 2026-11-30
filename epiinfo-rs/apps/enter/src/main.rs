@@ -346,7 +346,10 @@ impl App {
         let page_id = e.form.pages.get(e.page).map(|p| p.page_id);
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             ui.set_max_width(760.0);
-            fields_grid(ui, "fields", &e.form, page_id, &mut e.buf, &e.errors);
+            e.calculate();
+            let shown = e.shown();
+            let calc = calculated(&e.form, &e.rules);
+            fields_grid(ui, "fields", &e.form, page_id, &mut e.buf, &e.errors, &shown, &calc);
         });
     }
 
@@ -445,7 +448,9 @@ impl App {
             ui.label(egui::RichText::new("Preview").strong());
             ui.label(egui::RichText::new("as it looks in Enter; typing here saves nothing").small().weak());
             ui.separator();
-            fields_grid(ui, "preview", &e.form, page_id, &mut d.preview, &[]);
+            let shown = model::shown_for(&e.form, &e.rules, &d.preview);
+            let calc = calculated(&e.form, &e.rules);
+            fields_grid(ui, "preview", &e.form, page_id, &mut d.preview, &[], &shown, &calc);
         };
         // preview beside the editor when there is room, else below it
         if ui.available_width() >= 1000.0 {
@@ -468,11 +473,33 @@ impl App {
     }
 }
 
+/// Which fields are worked out by a rule (not typed).
+fn calculated(form: &epi_data::project::Form, rules: &[(usize, epi_data::project::RuleKind, epi_analysis::program::Expr, String)]) -> Vec<bool> {
+    let mut c = vec![false; form.fields.len()];
+    for (i, k, _, _) in rules {
+        if *k == epi_data::project::RuleKind::Calculate {
+            c[*i] = true;
+        }
+    }
+    c
+}
+
 /// The fields of one page as Enter shows them: prompt, input, error.
-fn fields_grid(ui: &mut egui::Ui, id: &str, form: &epi_data::project::Form, page_id: Option<i64>, buf: &mut [String], errors: &[(usize, String)]) {
+/// Fields hidden by a rule are left out; calculated ones cannot be typed in.
+#[allow(clippy::too_many_arguments)]
+fn fields_grid(
+    ui: &mut egui::Ui,
+    id: &str,
+    form: &epi_data::project::Form,
+    page_id: Option<i64>,
+    buf: &mut [String],
+    errors: &[(usize, String)],
+    shown: &[bool],
+    calc: &[bool],
+) {
     egui::Grid::new(id).num_columns(2).spacing([18.0, 10.0]).min_col_width(150.0).show(ui, |ui| {
         for (i, f) in form.fields.iter().enumerate() {
-            if Some(f.page_id) != page_id {
+            if Some(f.page_id) != page_id || !shown.get(i).copied().unwrap_or(true) {
                 continue;
             }
             let d = &f.def;
@@ -491,8 +518,12 @@ fn fields_grid(ui: &mut egui::Ui, id: &str, form: &epi_data::project::Form, page
                 ui.end_row();
                 continue;
             };
+            let is_calc = calc.get(i).copied().unwrap_or(false);
             ui.vertical(|ui| {
-                ui.add_enabled_ui(!d.read_only, |ui| field_widget(ui, (id, i), d, text));
+                ui.add_enabled_ui(!d.read_only && !is_calc, |ui| field_widget(ui, (id, i), d, text));
+                if is_calc {
+                    ui.label(egui::RichText::new("calculated").small().weak());
+                }
                 if let Some(m) = error {
                     ui.label(egui::RichText::new(m).small().color(ui.visuals().error_fg_color));
                 }
@@ -722,7 +753,7 @@ mod tests {
         for len in [0, 2, form.fields.len()] {
             let mut buf = vec![String::new(); len];
             let mut out = ctx.run_ui(Default::default(), |ui| {
-                egui::CentralPanel::default().show(ui, |ui| fields_grid(ui, "t", &form, page, &mut buf, &[]));
+                egui::CentralPanel::default().show(ui, |ui| fields_grid(ui, "t", &form, page, &mut buf, &[], &[], &[]));
             });
             out.textures_delta.clear(); // headless: nothing uploads the fonts
 
