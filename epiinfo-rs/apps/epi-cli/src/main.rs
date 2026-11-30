@@ -24,6 +24,7 @@ const USAGE: &str = "usage: epi tables <a> <b> <c> <d> [--conf 0.95]
              (an epidemic curve by default; prints the counts and writes the SVG)
        epi write <file> [--form NAME] [--replace|--append] OUT.csv|OUT.db:TABLE [VARIABLE...]
              (save or convert data; all variables when none are named)
+       epi import <old.mdb> <new.db>   (an Epi Info 7 project, ready for entry in Enter)
        epi regress <file> [--form NAME] [--conf 0.95] OUTCOME TERM...   (linear)
              terms: AGE, (AGEGROUP) for a number as categories, VANILLA*SEX
 
@@ -58,6 +59,25 @@ fn main() -> ExitCode {
         Some("coxph") => cox_cmd(&args[1..]),
         Some("graph") => graph_cmd(&args[1..]),
         Some("write") => write_cmd(&args[1..]),
+        Some("import") => match &args[1..] {
+            [from, to] => {
+                let here = std::env::current_dir().unwrap_or_default();
+                match epi_data::project::Project::import_mdb(&epi_data::resolve(&here, from), &epi_data::resolve(&here, to)) {
+                    Ok(p) => {
+                        println!("  imported into {}: forms {}", to, p.form_names().unwrap_or_default().join(", "));
+                        ExitCode::SUCCESS
+                    }
+                    Err(e) => {
+                        eprintln!("{e}");
+                        ExitCode::from(1)
+                    }
+                }
+            }
+            _ => {
+                eprintln!("usage: epi import <old.mdb> <new.db>");
+                ExitCode::from(2)
+            }
+        },
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)

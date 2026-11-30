@@ -205,6 +205,11 @@ fn sql(e: rusqlite::Error) -> DataError {
     DataError::Format(e.to_string())
 }
 
+/// A name as an SQL string literal.
+fn lit(name: &str) -> String {
+    format!("'{}'", name.replace('\'', "''"))
+}
+
 fn q(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
@@ -454,6 +459,47 @@ impl Project {
         Ok(Project { path: path.to_path_buf(), conn })
     }
 
+    /// Import an Epi Info 7 Access project (.mdb) as a new SQLite project at
+    /// `dest`, with its forms, fields and records, ready for entry. (Reading
+    /// .mdb needs mdbtools.)
+    pub fn import_mdb(mdb: &Path, dest: &Path) -> Result<Project, DataError> {
+        if dest.exists() {
+            return Err(DataError::Format(format!("\"{}\" already exists", dest.display())));
+        }
+        let m = crate::mdb::MdbProject::open(mdb)?;
+        if let Some(dir) = dest.parent().filter(|d| !d.as_os_str().is_empty()) {
+            std::fs::create_dir_all(dir).map_err(|e| DataError::Format(e.to_string()))?;
+        }
+        std::fs::copy(m.sqlite_file(), dest).map_err(|e| DataError::Format(e.to_string()))?;
+        let p = Project::open(dest).inspect_err(|_| {
+            let _ = std::fs::remove_file(dest);
+        })?;
+        p.upgrade()?;
+        Ok(p)
+    }
+
+    /// Bring an older project up to what entry needs: every form's base
+    /// table gets the save-time columns.
+    fn upgrade(&self) -> Result<(), DataError> {
+        for f in self.form_names()? {
+            let has = |c: &str| -> Result<bool, DataError> {
+                self.conn
+                    .prepare(&format!("SELECT 1 FROM pragma_table_info({}) WHERE name = ?1 COLLATE NOCASE", lit(&f)))
+                    .and_then(|mut st| st.exists([c]))
+                    .map_err(sql)
+            };
+            if !has("GlobalRecordId")? {
+                continue; // a form nobody has entered into: no data table yet
+            }
+            for c in ["FKEY", "FirstSaveLogonName", "FirstSaveTime", "LastSaveLogonName", "LastSaveTime"] {
+                if !has(c)? {
+                    self.conn.execute_batch(&format!("ALTER TABLE {} ADD COLUMN {} TEXT;", q(&f), q(c))).map_err(sql)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Open an existing project.
     pub fn open(path: &Path) -> Result<Project, DataError> {
         if !path.exists() {
@@ -468,7 +514,9 @@ impl Project {
         if !has {
             return Err(DataError::Format(format!("\"{}\" is not an Epi Info project (no forms)", path.display())));
         }
-        Ok(Project { path: path.to_path_buf(), conn })
+        let p = Project { path: path.to_path_buf(), conn };
+        p.upgrade()?;
+        Ok(p)
     }
 
     pub fn form_names(&self) -> Result<Vec<String>, DataError> {
@@ -667,7 +715,8 @@ impl Project {
                 let (who, when) = (logon(), now_text());
                 tx.execute(
                     &format!(
-                        "INSERT INTO {} (RECSTATUS, GlobalRecordId, FirstSaveLogonName, FirstSaveTime, LastSaveLogonName, LastSaveTime) VALUES (1, ?1, ?2, ?3, ?2, ?3)",
+                        "INSERT INTO {0} (UniqueKey, RECSTATUS, GlobalRecordId, FirstSaveLogonName, FirstSaveTime, LastSaveLogonName, LastSaveTime)
+                         VALUES ((SELECT IFNULL(MAX(UniqueKey), 0) + 1 FROM {0}), 1, ?1, ?2, ?3, ?2, ?3)",
                         q(&form.name)
                     ),
                     params![g, who, when],
@@ -726,7 +775,10 @@ impl Project {
                 (FieldType::Number, Some(V::Integer(i))) => FieldValue::Number(i as f64),
                 (FieldType::Checkbox | FieldType::YesNo, Some(V::Integer(i))) => FieldValue::Bool(i != 0),
                 (FieldType::Option, Some(V::Integer(i))) => FieldValue::Choice(i),
-                (FieldType::Date, Some(V::Text(t))) => Date::parse(&t).map_or(FieldValue::Text(t), FieldValue::Date),
+                (FieldType::Date, Some(V::Text(t))) => match Date::parse(&t).or_else(|| DateTime::parse(&t).map(|d| d.date())) {
+                    Some(d) => FieldValue::Date(d),
+                    None => FieldValue::Text(t),
+                },
                 (FieldType::DateTime, Some(V::Text(t))) => DateTime::parse(&t).map_or(FieldValue::Text(t), FieldValue::DateTime),
                 (_, Some(V::Text(t))) => FieldValue::Text(t),
                 (_, Some(V::Real(x))) => FieldValue::Number(x),

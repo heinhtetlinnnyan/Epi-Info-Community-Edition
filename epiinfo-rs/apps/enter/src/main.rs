@@ -36,6 +36,9 @@ struct App {
     confirm: Option<Confirm>,
     /// For a project with no forms: the new form's name.
     first_form: String,
+    /// Import: the old project (.mdb) and its problem, if any.
+    import_from: String,
+    import_error: Option<String>,
     shot: Option<Screenshot>,
 }
 
@@ -79,6 +82,8 @@ impl App {
             designer: Designer::default(),
             confirm: None,
             first_form: "Cases".into(),
+            import_from: String::new(),
+            import_error: None,
             shot: shot.map(|path| Screenshot { path, frames: 0, requested: false, done: Arc::new(AtomicBool::new(false)) }),
         };
         if file.is_some() {
@@ -382,6 +387,19 @@ impl App {
         }
         ui.label("Type a project file at the top and press Open, press Demo project to try one, or start a new project:");
         ui.add_space(12.0);
+        ui.add_space(18.0);
+        ui.label(egui::RichText::new("Import an Epi Info project").strong());
+        ui.label(egui::RichText::new("an Epi Info 7 Access project (.mdb): its forms, fields and records, ready to enter into").small().weak());
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.import_from).hint_text("~/Documents/old/Sample.mdb").desired_width(300.0));
+            if ui.button("Import").clicked() {
+                self.import_project();
+            }
+        });
+        if let Some(e) = &self.import_error {
+            ui.label(egui::RichText::new(e).color(ui.visuals().error_fg_color));
+        }
+        ui.add_space(18.0);
         match design::new_project_panel(ui, &mut self.designer) {
             Action::NewProject(path, form) => self.create_project(&path, &form),
             Action::Open(path) => {
@@ -389,6 +407,28 @@ impl App {
                 self.open_project(None);
             }
             Action::None => {}
+        }
+    }
+
+    /// Import the .mdb named in the box into ~/Documents/EpiInfo/<name>.db
+    /// (a free name) and open it.
+    fn import_project(&mut self) {
+        self.import_error = None;
+        let here = std::env::current_dir().unwrap_or_default();
+        let from = epi_data::resolve(&here, &self.import_from);
+        let stem = from.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "imported".into());
+        let dest = (1..1000)
+            .map(|n| if n == 1 { format!("~/Documents/EpiInfo/{stem}.db") } else { format!("~/Documents/EpiInfo/{stem}{n}.db") })
+            .map(|p| epi_data::resolve(&here, &p))
+            .find(|p| !p.exists())
+            .unwrap_or_else(|| epi_data::resolve(&here, "~/Documents/EpiInfo/imported.db"));
+        match Project::import_mdb(&from, &dest) {
+            Ok(_) => {
+                self.path = dest.display().to_string();
+                self.open_project(None);
+                self.status = format!("Imported {} into {}", from.display(), dest.display());
+            }
+            Err(e) => self.import_error = Some(format!("Could not import: {e}")),
         }
     }
 

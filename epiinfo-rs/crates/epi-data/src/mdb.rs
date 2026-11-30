@@ -40,6 +40,11 @@ fn run(cmd: &str, args: &[&std::ffi::OsStr]) -> Result<String, DataError> {
 }
 
 impl MdbProject {
+    /// The SQLite copy of the Access file (all tables, same layout).
+    pub fn sqlite_file(&self) -> &Path {
+        &self.sqlite_path
+    }
+
     /// Convert `path` (an .mdb file) into a temporary SQLite database.
     pub fn open(path: &Path) -> Result<MdbProject, DataError> {
         if !path.is_file() {

@@ -101,3 +101,32 @@ fn sample_workbooks() {
     assert_eq!(a, b);
     assert!(a.rows() > 0);
 }
+
+/// Import CDC's Sample.mdb for entry: Oswego's 75 records, edit one, add
+/// one, and Analysis reads 76 with the change.
+#[test]
+fn import_mdb_project_for_entry() {
+    let Some(dir) = std::env::var_os("EPI_SAMPLES").map(std::path::PathBuf::from) else { return };
+    if !epi_data::mdb::mdbtools_available() {
+        return;
+    }
+    use epi_data::project::{FieldValue, Project};
+    let dest = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("imported-sample.db");
+    let _ = std::fs::remove_file(&dest);
+    let mut p = Project::import_mdb(&dir.join("Sample/Sample.mdb"), &dest).unwrap();
+    assert!(p.form_names().unwrap().iter().any(|f| f == "Oswego"));
+    let f = p.form("Oswego").unwrap();
+    let recs = p.records(&f).unwrap();
+    assert_eq!(recs.iter().filter(|r| !r.deleted).count(), 75);
+    // the first record's values load (dates stored with a time included)
+    let first = p.load(&f, &recs[0].global_id).unwrap();
+    assert!(first.iter().any(|(n, v)| n == "AGE" && matches!(v, FieldValue::Number(_))));
+    // edit and add
+    p.save(&f, Some(&recs[0].global_id), &[("AGE".into(), FieldValue::Number(99.0))]).unwrap();
+    p.save(&f, None, &[("AGE".into(), FieldValue::Number(5.0)), ("ILL".into(), FieldValue::Bool(true))]).unwrap();
+    let d = epi_data::open(&dest, Some("Oswego")).unwrap();
+    assert_eq!(d.rows(), 76);
+    assert!(matches!(&d.column("AGE").unwrap().data, epi_data::ColumnData::Number(v) if v.contains(&Some(99.0)) && v.contains(&Some(5.0))));
+    // importing over an existing file is refused
+    assert!(Project::import_mdb(&dir.join("Sample/Sample.mdb"), &dest).is_err());
+}
