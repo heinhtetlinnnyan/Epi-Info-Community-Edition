@@ -35,7 +35,7 @@ Form Designer  →  Enter  →  project (.db file, or a shared PostgreSQL server
 ```
 
 Everything runs on the person's own computer, offline. Nothing needs
-installing: on Windows the programs run from a folder or a USB stick.
+installing: on Windows the programs run from a folder or a USB stick as before.
 
 Principles we kept to throughout:
 
