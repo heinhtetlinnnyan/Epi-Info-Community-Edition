@@ -263,8 +263,13 @@ impl App {
         ui.label(egui::RichText::new("No form open").heading());
         ui.label("Type a project file at the top and press Open, press Demo project to try one, or start a new project:");
         ui.add_space(12.0);
-        if let Action::NewProject(path, form) = design::new_project_panel(ui, &mut self.designer) {
-            self.create_project(&path, &form);
+        match design::new_project_panel(ui, &mut self.designer) {
+            Action::NewProject(path, form) => self.create_project(&path, &form),
+            Action::Open(path) => {
+                self.path = path;
+                self.open_project(None);
+            }
+            Action::None => {}
         }
     }
 
@@ -273,16 +278,32 @@ impl App {
         if p.extension().is_none() {
             p.set_extension("db");
         }
+        let form = form.trim();
+        self.designer.create_error = None;
+        self.designer.existing = None;
+        // check everything first, so a failed Create leaves no half-made file
+        if let Err(e) = epi_data::project::check_name(form) {
+            self.designer.create_error = Some(format!("Form name: {e}"));
+            return;
+        }
+        if p.exists() {
+            self.designer.create_error = Some(format!("{} already exists.", p.display()));
+            self.designer.existing = Some(p.display().to_string());
+            return;
+        }
         let name = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Project".into());
-        let made = Project::create(&p, &name).and_then(|mut pr| pr.add_form(form.trim()).map(|_| pr));
+        let made = Project::create(&p, &name).and_then(|mut pr| pr.add_form(form).map(|_| pr));
         match made {
             Ok(_) => {
                 self.path = p.display().to_string();
-                self.open_project(Some(form.trim()));
+                self.open_project(Some(form));
                 self.mode = Mode::Design;
-                self.designer = Designer { message: format!("Project made: {}. Add fields to {}.", p.display(), form.trim()), ..Designer::default() };
+                self.designer = Designer { message: format!("Project made: {}. Add fields to {form}.", p.display()), ..Designer::default() };
             }
-            Err(e) => self.status = format!("Could not make the project: {e}"),
+            Err(e) => {
+                let _ = std::fs::remove_file(&p);
+                self.designer.create_error = Some(format!("Could not make the project: {e}"));
+            }
         }
     }
 
@@ -545,6 +566,26 @@ mod tests {
     /// The crash of 2026-11-30: a field added while drawing (the preview
     /// below the editor) left fewer values than fields. Drawing such a page
     /// must not panic; the new field simply waits for the next frame.
+    /// Create refuses an existing file and a bad form name, says so by the
+    /// button, and never leaves a half-made file behind.
+    #[test]
+    fn create_explains_and_leaves_nothing_half_made() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp-enter-tests");
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("made.db");
+        let _ = std::fs::remove_file(&p);
+        let mut app = App::new(None, None, None);
+        app.create_project(&p.display().to_string(), "bad name");
+        assert!(app.designer.create_error.as_deref().unwrap().contains("Form name"));
+        assert!(!p.exists());
+        app.create_project(&p.display().to_string(), "Cases");
+        assert!(p.exists() && app.entry.is_some() && app.mode == Mode::Design);
+        let mut again = App::new(None, None, None);
+        again.create_project(&p.display().to_string(), "Cases");
+        assert!(again.designer.create_error.as_deref().unwrap().contains("already exists"));
+        assert_eq!(again.designer.existing.as_deref(), Some(p.display().to_string().as_str()));
+    }
+
     #[test]
     fn fewer_values_than_fields_does_not_crash() {
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp-enter-tests");

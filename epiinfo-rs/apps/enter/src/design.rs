@@ -113,8 +113,21 @@ pub struct Designer {
     pub new_project: String,
     pub new_project_form: String,
     pub message: String,
+    /// Why the last Create failed, shown under the button.
+    pub create_error: Option<String>,
+    /// A project file that already exists at the name typed (offer to open it).
+    pub existing: Option<String>,
     /// What the preview holds (not saved anywhere).
     pub preview: Vec<String>,
+}
+
+/// The first project name not taken yet: survey.db, survey2.db, ...
+pub fn free_project_name() -> String {
+    let here = std::env::current_dir().unwrap_or_default();
+    (1..1000)
+        .map(|n| if n == 1 { "~/Documents/EpiInfo/survey.db".to_string() } else { format!("~/Documents/EpiInfo/survey{n}.db") })
+        .find(|p| !epi_data::resolve(&here, p).exists())
+        .unwrap_or_else(|| "~/Documents/EpiInfo/new.db".into())
 }
 
 impl Default for Designer {
@@ -124,9 +137,11 @@ impl Default for Designer {
             page: 0,
             page_name: String::new(),
             new_form: String::new(),
-            new_project: "~/Documents/EpiInfo/survey.db".into(),
+            new_project: free_project_name(),
             new_project_form: "Cases".into(),
             message: String::new(),
+            create_error: None,
+            existing: None,
             preview: Vec::new(),
         }
     }
@@ -137,6 +152,8 @@ pub enum Action {
     None,
     /// Make a project (path, first form) and open it.
     NewProject(String, String),
+    /// Open a project that already exists.
+    Open(String),
 }
 
 /// The left column: pages and their fields.
@@ -371,6 +388,21 @@ pub fn new_project_panel(ui: &mut egui::Ui, d: &mut Designer) -> Action {
     });
     if ui.button("Create").clicked() {
         act = Action::NewProject(d.new_project.clone(), d.new_project_form.clone());
+    }
+    if let Some(e) = &d.create_error {
+        ui.label(egui::RichText::new(e).color(ui.visuals().error_fg_color));
+    }
+    if let Some(p) = d.existing.clone() {
+        ui.horizontal(|ui| {
+            if ui.button("Open it").clicked() {
+                act = Action::Open(p.clone());
+            }
+            if ui.button("Use a new name").clicked() {
+                d.new_project = free_project_name();
+                d.existing = None;
+                d.create_error = None;
+            }
+        });
     }
     act
 }
