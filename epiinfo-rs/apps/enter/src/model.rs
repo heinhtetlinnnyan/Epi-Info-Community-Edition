@@ -102,6 +102,71 @@ pub struct Entry {
     pub child_counts: Vec<usize>,
 }
 
+/// GPS locations: pairs of number fields (latitude, longitude) such as
+/// Latitude/Longitude or HomeLat/HomeLong, by field index.
+pub fn gps_pairs(form: &Form) -> Vec<(usize, usize)> {
+    fn stem(name: &str, ends: &[&str]) -> Option<String> {
+        let l = name.to_lowercase();
+        ends.iter().find_map(|e| l.strip_suffix(e).map(str::to_string))
+    }
+    let mut out = Vec::new();
+    for (i, f) in form.fields.iter().enumerate() {
+        if f.def.kind != FieldType::Number {
+            continue;
+        }
+        let Some(s) = stem(&f.def.name, &["latitude", "lat"]) else { continue };
+        let long = form.fields.iter().position(|g| g.def.kind == FieldType::Number && stem(&g.def.name, &["longitude", "long", "lon", "lng"]).as_deref() == Some(s.as_str()));
+        if let Some(j) = long {
+            out.push((i, j));
+        }
+    }
+    out
+}
+
+/// A location pasted as one piece: "16.68, 97.21", "16.68N 97.21E", a map
+/// link (".../@16.68,97.21,15z", "?q=16.68,97.21", "geo:16.68,97.21").
+/// None unless it holds a latitude and a longitude in range.
+pub fn parse_location(text: &str) -> Option<(f64, f64)> {
+    let t = text.trim();
+    let t = if let Some(i) = t.find('@') { &t[i + 1..] } else { t };
+    let t = ["q=", "query=", "ll=", "geo:", "mlat="].iter().find_map(|k| t.find(k).map(|i| &t[i + k.len()..])).unwrap_or(t);
+    let t = t.replace("&mlon=", ",");
+    // numbers, each with an optional hemisphere letter after it
+    let mut nums: Vec<f64> = Vec::new();
+    let chars: Vec<char> = t.chars().collect();
+    let mut i = 0;
+    while i < chars.len() && nums.len() < 2 {
+        let c = chars[i];
+        if c.is_ascii_digit() || ((c == '-' || c == '+') && chars.get(i + 1).is_some_and(|d| d.is_ascii_digit())) {
+            let start = i;
+            i += 1;
+            while i < chars.len() && (chars[i].is_ascii_digit() || chars[i] == '.') {
+                i += 1;
+            }
+            let mut v: f64 = chars[start..i].iter().collect::<String>().parse().ok()?;
+            let mut j = i;
+            while j < chars.len() && chars[j] == ' ' {
+                j += 1;
+            }
+            match chars.get(j).map(|c| c.to_ascii_uppercase()) {
+                Some('S') | Some('W') => {
+                    v = -v.abs();
+                    i = j + 1;
+                }
+                Some('N') | Some('E') => i = j + 1,
+                _ => {}
+            }
+            nums.push(v);
+        } else {
+            i += 1;
+        }
+    }
+    match nums[..] {
+        [lat, long] if (-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&long) => Some((lat, long)),
+        _ => None,
+    }
+}
+
 /// A form's records; with a parent, only those linked to it.
 fn fetch(project: &Project, form: &Form, parent: Option<&str>) -> Result<Vec<RecordId>, DataError> {
     let mut r = project.records(form)?;
@@ -230,6 +295,27 @@ impl Entry {
             self.saved = self.buf.clone();
         }
         Ok(self.current_id())
+    }
+
+    /// A whole location typed or pasted into a latitude box goes into both
+    /// boxes of its pair. True if something was split.
+    pub fn split_locations(&mut self) -> bool {
+        let mut done = false;
+        for (lat, long) in gps_pairs(&self.form) {
+            let Some(t) = self.buf.get(lat) else { continue };
+            // one number alone is just a latitude
+            if t.trim().parse::<f64>().is_ok() {
+                continue;
+            }
+            if let Some((a, b)) = parse_location(t) {
+                self.buf[lat] = format!("{a}");
+                if let Some(x) = self.buf.get_mut(long) {
+                    *x = format!("{b}");
+                }
+                done = true;
+            }
+        }
+        done
     }
 
     /// Refresh the record counts shown on related-form buttons.
@@ -598,6 +684,40 @@ mod tests {
         set(&mut e, "Onset", "2025-06-01"); // before the allowed range
         assert!(!e.save().unwrap());
         assert!(e.errors[0].1.contains("between 2026-01-01 and 2026-12-31"), "{:?}", e.errors);
+    }
+
+    #[test]
+    fn locations_are_read_and_split() {
+        for (t, want) in [
+            ("16.6741, 97.2096", Some((16.6741, 97.2096))),
+            ("16.6741 97.2096", Some((16.6741, 97.2096))),
+            ("19.4326 N, 99.1332 W", Some((19.4326, -99.1332))),
+            ("-33.86,151.21", Some((-33.86, 151.21))),
+            ("https://www.google.com/maps/@16.6741,97.2096,15z", Some((16.6741, 97.2096))),
+            ("https://maps.google.com/?q=16.6741,97.2096", Some((16.6741, 97.2096))),
+            ("geo:16.6741,97.2096", Some((16.6741, 97.2096))),
+            ("https://www.openstreetmap.org/?mlat=16.6741&mlon=97.2096#map=16/16.6741/97.2096", Some((16.6741, 97.2096))),
+            ("97.2, 16.6", None), // latitude out of range
+            ("16.67", None),
+            ("", None),
+        ] {
+            assert_eq!(parse_location(t), want, "{t}");
+        }
+        let mut e = demo("gps.db");
+        let page = e.form.pages[0].page_id;
+        for (n, lo, hi) in [("HomeLat", "-90", "90"), ("HomeLong", "-180", "180")] {
+            let mut d = FieldDef::new(n, n, FieldType::Number);
+            (d.lower, d.upper) = (Some(lo.into()), Some(hi.into()));
+            e.project.add_field("Outbreak", page, &d).unwrap();
+        }
+        e.reload().unwrap();
+        assert_eq!(gps_pairs(&e.form).len(), 1);
+        set(&mut e, "HomeLat", "16.6741, 97.2096");
+        assert!(e.split_locations());
+        assert_eq!((get(&e, "HomeLat"), get(&e, "HomeLong")), ("16.6741".into(), "97.2096".into()));
+        // a plain latitude is left alone
+        set(&mut e, "HomeLat", "16.5");
+        assert!(!e.split_locations());
     }
 
     #[test]

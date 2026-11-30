@@ -427,6 +427,7 @@ impl App {
         let page_id = e.form.pages.get(e.page).map(|p| p.page_id);
         let clicked = egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             ui.set_max_width(760.0);
+            e.split_locations();
             e.calculate();
             let shown = e.shown();
             let calc = calculated(&e.form, &e.rules);
@@ -618,6 +619,7 @@ fn fields_grid(
     counts: &[usize],
 ) -> Option<usize> {
     let mut clicked = None;
+    let gps = model::gps_pairs(form);
     egui::Grid::new(id).num_columns(2).spacing([18.0, 10.0]).min_col_width(150.0).show(ui, |ui| {
         for (i, f) in form.fields.iter().enumerate() {
             if Some(f.page_id) != page_id || !shown.get(i).copied().unwrap_or(true) {
@@ -645,6 +647,8 @@ fn fields_grid(
             let prompt = if d.required { format!("{prompt} *") } else { prompt };
             ui.label(prompt).on_hover_text(format!("{} ({})", d.name, d.kind.label()));
             let error = errors.iter().find(|(k, _)| *k == i).map(|(_, m)| m.clone());
+            // a longitude: its latitude, for the map link
+            let lat_text = gps.iter().find(|(_, l)| *l == i).and_then(|(la, _)| buf.get(*la).cloned());
             // a field added this very frame has no value slot yet: it shows next frame
             let Some(text) = buf.get_mut(i) else {
                 ui.end_row();
@@ -655,6 +659,17 @@ fn fields_grid(
                 ui.add_enabled_ui(!d.read_only && !is_calc, |ui| field_widget(ui, (id, i), d, text));
                 if is_calc {
                     ui.label(egui::RichText::new("calculated").small().weak());
+                }
+                if gps.iter().any(|(lat, _)| *lat == i) && text.trim().is_empty() {
+                    ui.label(egui::RichText::new("or paste a whole location (16.6741, 97.2096 or a map link) to fill both").small().weak());
+                }
+                if let Some(lat) = &lat_text {
+                    let (a, b) = (lat.trim().parse::<f64>(), text.trim().parse::<f64>());
+                    if let (Ok(a), Ok(b)) = (a, b) {
+                        if (-90.0..=90.0).contains(&a) && (-180.0..=180.0).contains(&b) {
+                            ui.hyperlink_to(egui::RichText::new("Show on map").small(), format!("https://www.openstreetmap.org/?mlat={a}&mlon={b}#map=16/{a}/{b}"));
+                        }
+                    }
                 }
                 if let Some(m) = error {
                     ui.label(egui::RichText::new(m).small().color(ui.visuals().error_fg_color));

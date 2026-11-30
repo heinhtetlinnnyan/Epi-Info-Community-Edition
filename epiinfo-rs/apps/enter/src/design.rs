@@ -344,10 +344,38 @@ pub fn outline(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer) {
         });
     }
     ui.add_space(6.0);
-    if ui.button("+ Add field").clicked() {
-        d.draft = Draft::new_field();
-        d.message = "New field: fill it in, then press Add to page".into();
+    ui.horizontal(|ui| {
+        if ui.button("+ Add field").clicked() {
+            d.draft = Draft::new_field();
+            d.message = "New field: fill it in, then press Add to page".into();
+        }
+        if ui.button("+ GPS location").on_hover_text("Two number fields, Latitude (−90 to 90) and Longitude (−180 to 180); in Enter a pasted location or map link fills both").clicked() {
+            d.message = match form.pages.get(d.page) {
+                Some(p) => add_gps(e, &form, p.page_id).unwrap_or_else(|err| err.to_string()),
+                None => "Add a page first".into(),
+            };
+            let _ = e.reload();
+        }
+    });
+}
+
+/// Add a Latitude/Longitude pair (Latitude2/Longitude2… if taken).
+fn add_gps(e: &mut Entry, form: &Form, page_id: i64) -> Result<String, epi_data::DataError> {
+    let taken = |n: &str| form.fields.iter().any(|f| f.def.name.eq_ignore_ascii_case(n));
+    let k = (1..).find(|k| {
+        let s = if *k == 1 { String::new() } else { k.to_string() };
+        !taken(&format!("Latitude{s}")) && !taken(&format!("Longitude{s}"))
+    });
+    let s = match k {
+        Some(1) | None => String::new(),
+        Some(k) => k.to_string(),
+    };
+    for (name, prompt, lo, hi) in [("Latitude", "Latitude (−90 to 90)", "-90", "90"), ("Longitude", "Longitude (−180 to 180)", "-180", "180")] {
+        let mut d = epi_data::project::FieldDef::new(&format!("{name}{s}"), prompt, FieldType::Number);
+        (d.lower, d.upper) = (Some(lo.into()), Some(hi.into()));
+        e.project.add_field(&form.name, page_id, &d)?;
     }
+    Ok(format!("Latitude{s} and Longitude{s} added"))
 }
 
 /// A related-form field naming a form that does not exist yet: make it.
