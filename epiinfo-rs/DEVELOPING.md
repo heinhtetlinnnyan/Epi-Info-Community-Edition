@@ -1,5 +1,12 @@
 # Epi Info Community Edition — Rust Rebuild: developer guide
 
+> **Independent project — not CDC.** This is an independent rebuild. It is not
+> made, endorsed, reviewed or supported by the U.S. Centers for Disease Control
+> and Prevention (CDC). CDC has no connection with it and no responsibility for
+> it; please do not contact CDC about it. Epi Info™ is a trademark of CDC, used
+> here only to say where this work comes from. CDC's official Epi Info is at
+> <https://www.cdc.gov/epiinfo>.
+
 This is the guide for anyone who wants to work on this code: why it exists,
 how it is put together, how it was built, how results are checked, and how
 to add to it.
@@ -300,5 +307,8 @@ the method in "How to add or port something" applies directly.
 
 ## Licence
 
-Apache-2.0, as Epi Info. The bundled fonts are under the SIL Open Font
-License (`crates/epi-ui/assets/fonts`).
+Apache-2.0, as Epi Info 7 ([LICENSE](LICENSE)). [NOTICE](NOTICE) says where the
+work comes from and that it is independent of CDC. The fonts are under the SIL
+Open Font License (`crates/epi-ui/assets/fonts`); the outside Rust libraries'
+licences go into each download as `THIRD-PARTY-LICENSES.txt`
+(`packaging/third_party.py`).

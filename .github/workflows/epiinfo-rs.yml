@@ -65,6 +65,10 @@ jobs:
           mkdir -p dist/EpiInfo
           for p in epi-enter epi-analysis epi-dashboard epi-statcalc epi; do cp "target/release/$p.exe" dist/EpiInfo/; done
           cp packaging/windows/portable.txt packaging/windows/README.txt dist/EpiInfo/
+          OUT=dist/EpiInfo
+          # licence, notice (independent of CDC), libraries' licences, fonts
+          (python3 packaging/third_party.py || python packaging/third_party.py) > "$OUT/THIRD-PARTY-LICENSES.txt"
+          cp LICENSE NOTICE crates/epi-ui/assets/fonts/OFL-*.txt "$OUT/"
           mkdir -p dist/EpiInfo/Data
           cd dist && 7z a -tzip "EpiInfo-${VERSION}-windows-portable.zip" EpiInfo > /dev/null
 
@@ -79,6 +83,10 @@ jobs:
           done
           sh packaging/macos/make-apps.sh dist/universal "dist/Epi Info" "$VERSION"
           cp packaging/macos/README.txt "dist/Epi Info/"
+          OUT="dist/Epi Info"
+          # licence, notice (independent of CDC), libraries' licences, fonts
+          (python3 packaging/third_party.py || python packaging/third_party.py) > "$OUT/THIRD-PARTY-LICENSES.txt"
+          cp LICENSE NOTICE crates/epi-ui/assets/fonts/OFL-*.txt "$OUT/"
           cd dist && ditto -c -k --keepParent "Epi Info" "EpiInfo-${VERSION}-macos.zip"
 
       - name: build (Linux)
@@ -87,7 +95,11 @@ jobs:
           cargo build --release --workspace --bins
           mkdir -p "dist/epiinfo-${VERSION}"
           for p in epi-enter epi-analysis epi-dashboard epi-statcalc epi; do cp "target/release/$p" "dist/epiinfo-${VERSION}/"; done
-          cp packaging/linux/*.desktop packaging/linux/install.sh "dist/epiinfo-${VERSION}/"
+          cp packaging/linux/*.desktop packaging/linux/install.sh packaging/linux/README.txt "dist/epiinfo-${VERSION}/"
+          OUT="dist/epiinfo-${VERSION}"
+          # licence, notice (independent of CDC), libraries' licences, fonts
+          (python3 packaging/third_party.py || python packaging/third_party.py) > "$OUT/THIRD-PARTY-LICENSES.txt"
+          cp LICENSE NOTICE crates/epi-ui/assets/fonts/OFL-*.txt "$OUT/"
           cd dist && tar czf "EpiInfo-${VERSION}-linux-x86_64.tar.gz" "epiinfo-${VERSION}"
 
       - uses: actions/upload-artifact@v4
@@ -111,4 +123,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --title "Epi Info (Rust) $GITHUB_REF_NAME" \
-            --notes "Windows: unzip EpiInfo-*-windows-portable.zip anywhere (USB too) and run; nothing to install, no admin rights. macOS: unzip, drag the apps to Applications, right-click → Open the first time. Linux: untar and run ./install.sh (no root)."
+            --notes "Independent project, not CDC: not made, endorsed or supported by the U.S. Centers for Disease Control and Prevention; Epi Info is CDC's trademark, used only to say where this work comes from (see NOTICE). Windows: unzip EpiInfo-*-windows-portable.zip anywhere (USB too) and run; nothing to install, no admin rights. macOS: unzip, drag the apps to Applications, right-click → Open the first time. Linux: untar and run ./install.sh (no root)."

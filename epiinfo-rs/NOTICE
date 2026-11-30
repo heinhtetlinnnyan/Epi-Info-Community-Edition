@@ -1,0 +1,36 @@
+Epi Info Community Edition — Rust Rebuild
+Copyright 2026 the Epi Info Community Edition — Rust Rebuild contributors
+
+INDEPENDENT PROJECT — NOT CDC
+
+This is an independent rebuild. It is not made, endorsed, reviewed or
+supported by the U.S. Centers for Disease Control and Prevention (CDC).
+CDC has no connection with it and no responsibility for it; please do not
+contact CDC about it. Epi Info™ is a trademark of CDC, used here only to say
+where this work comes from. CDC's official Epi Info is at
+https://www.cdc.gov/epiinfo.
+
+ORIGIN AND CHANGES
+
+This work is based on Epi Info 7 Community Edition by CDC
+(https://github.com/Epi-Info/Epi-Info-Community-Edition), released under the
+Apache License, Version 2.0. The Rust code in this folder (epiinfo-rs/) is a
+new implementation written for this project, following the behaviour of the
+original C# and VB.NET code, which is kept unchanged elsewhere in this
+repository as the reference. The repository's top-level README.md was
+changed to introduce this rebuild.
+
+This rebuild is also released under the Apache License, Version 2.0 (see
+LICENSE). It comes with no warranty of any kind: check results that matter
+before relying on them.
+
+OTHER MATERIAL
+
+- Fonts: Lato and Poppins, under the SIL Open Font License 1.1
+  (crates/epi-ui/assets/fonts/OFL-*.txt).
+- Street maps, when chosen: tiles from OpenStreetMap, data © OpenStreetMap
+  contributors, under the Open Database License; the credit is shown on
+  every such map.
+- The programs include open-source Rust libraries under permissive licences
+  (MIT, Apache-2.0, BSD, Zlib, ISC and similar); their notices are in
+  THIRD-PARTY-LICENSES.txt in each download.

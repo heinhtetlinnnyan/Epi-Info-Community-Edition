@@ -1,5 +1,12 @@
 # Epi Info Community Edition — Rust Rebuild
 
+> **Independent project — not CDC.** This is an independent rebuild. It is not
+> made, endorsed, reviewed or supported by the U.S. Centers for Disease Control
+> and Prevention (CDC). CDC has no connection with it and no responsibility for
+> it; please do not contact CDC about it. Epi Info™ is a trademark of CDC, used
+> here only to say where this work comes from. CDC's official Epi Info is at
+> <https://www.cdc.gov/epiinfo>.
+
 **This fork rebuilds CDC's Epi Info 7 in Rust** so it runs on Windows (as a
 portable app: no install, no admin rights, runs from a USB stick), macOS and
 Linux, offline — one local chain from the entry form to analysis and the

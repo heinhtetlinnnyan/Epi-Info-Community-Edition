@@ -1,5 +1,12 @@
 # Epi Info Community Edition — Rust Rebuild
 
+> **Independent project — not CDC.** This is an independent rebuild. It is not
+> made, endorsed, reviewed or supported by the U.S. Centers for Disease Control
+> and Prevention (CDC). CDC has no connection with it and no responsibility for
+> it; please do not contact CDC about it. Epi Info™ is a trademark of CDC, used
+> here only to say where this work comes from. CDC's official Epi Info is at
+> <https://www.cdc.gov/epiinfo>.
+
 A rebuild of [CDC Epi Info 7](https://github.com/Epi-Info/Epi-Info-Community-Edition)
 in Rust, so it runs natively on Linux, macOS and Windows. Epi Info 7 is .NET
 Framework / WinForms / WPF and runs only on Windows.
@@ -242,4 +249,8 @@ So CDC is the tight check, and R the independent one.
 
 ## License
 
-Apache-2.0, as the original.
+Apache-2.0, as Epi Info 7 ([LICENSE](LICENSE)). [NOTICE](NOTICE) says where the
+work comes from and that it is independent of CDC. The fonts are under the SIL
+Open Font License (`crates/epi-ui/assets/fonts`); the outside Rust libraries'
+licences go into each download as `THIRD-PARTY-LICENSES.txt`
+(`packaging/third_party.py`).

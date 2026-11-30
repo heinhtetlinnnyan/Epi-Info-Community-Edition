@@ -1,0 +1,22 @@
+Epi Info Community Edition — Rust Rebuild (Linux)
+
+INDEPENDENT PROJECT — NOT CDC. This is an independent rebuild. It is not
+made, endorsed, reviewed or supported by the U.S. Centers for Disease Control
+and Prevention (CDC). CDC has no connection with it and no responsibility for
+it; please do not contact CDC about it. Epi Info(TM) is a trademark of CDC,
+used here only to say where this work comes from. CDC's official Epi Info:
+https://www.cdc.gov/epiinfo
+
+Run ./install.sh to install for yourself (no root): the programs go to
+~/.local/bin and the apps appear in your applications menu. Or run the
+programs straight from this folder:
+
+  epi-enter      Make forms and enter data (Form Designer included)
+  epi-analysis   Analysis
+  epi-dashboard  Dashboard
+  epi-statcalc   StatCalc calculators
+  epi            The same analyses from the command line
+
+Your work is kept in ~/Documents/EpiInfo. Old Epi Info 7 projects (.mdb)
+open directly. Licence: Apache-2.0 (LICENSE); see NOTICE and
+THIRD-PARTY-LICENSES.txt.

@@ -1,6 +1,13 @@
 Epi Info Community Edition — Rust Rebuild (portable, Windows)
 ================================================
 
+INDEPENDENT PROJECT — NOT CDC. This is an independent rebuild. It is not
+made, endorsed, reviewed or supported by the U.S. Centers for Disease Control
+and Prevention (CDC). CDC has no connection with it and no responsibility for
+it; please do not contact CDC about it. Epi Info(TM) is a trademark of CDC,
+used here only to say where this work comes from. CDC's official Epi Info:
+https://www.cdc.gov/epiinfo
+
 Nothing to install. Unzip this folder anywhere (a USB stick, Desktop, a
 shared drive) and double-click a program:
 
