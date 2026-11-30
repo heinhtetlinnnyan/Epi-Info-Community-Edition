@@ -11,9 +11,6 @@ fn close(got: f64, want: f64, what: &str) {
 
 fn sample(form: &str) -> Option<epi_data::Dataset> {
     let dir = PathBuf::from(std::env::var_os("EPI_SAMPLES")?);
-    if !epi_data::mdb::mdbtools_available() {
-        return None;
-    }
     Some(epi_data::open(&dir.join("Sample/Sample.mdb"), Some(form)).unwrap())
 }
 

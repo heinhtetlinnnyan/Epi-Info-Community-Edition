@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Epi Info Enter
+Comment=Make forms and enter data
+Exec=epi-enter %f
+Terminal=false
+Categories=Science;Education;MedicalSoftware;

@@ -1,0 +1,114 @@
+# Epi Info rebuilt in Rust (epiinfo-rs/): test, then build the downloads.
+#   Windows: a portable zip (unzip and run, no install, no admin rights)
+#   macOS:   .app bundles (Apple chips and Intel in one build)
+#   Linux:   programs + menu entries + a per-user install script
+# Every push to rust-rebuild keeps the builds as workflow artifacts; a tag
+# v* (e.g. v0.1.0) also publishes them as a Release of this fork.
+name: epiinfo-rs
+
+on:
+  push:
+    branches: [rust-rebuild]
+    tags: ["v*"]
+    paths: ["epiinfo-rs/**", ".github/workflows/epiinfo-rs.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    working-directory: epiinfo-rs
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: epiinfo-rs }
+      - run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libgl1-mesa-dev
+      - run: cargo test --workspace --quiet
+
+  build:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, kind: windows }
+          - { os: macos-14, kind: macos }
+          - { os: ubuntu-22.04, kind: linux }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.kind == 'macos' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: epiinfo-rs, key: "${{ matrix.kind }}" }
+      - if: matrix.kind == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libgl1-mesa-dev
+      - name: version
+        shell: bash
+        run: echo "VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)" >> "$GITHUB_ENV"
+
+      - name: build (Windows)
+        if: matrix.kind == 'windows'
+        shell: bash
+        run: |
+          cargo build --release --workspace --bins
+          mkdir -p dist/EpiInfo
+          for p in epi-enter epi-analysis epi-dashboard epi-statcalc epi; do cp "target/release/$p.exe" dist/EpiInfo/; done
+          cp packaging/windows/portable.txt packaging/windows/README.txt dist/EpiInfo/
+          mkdir -p dist/EpiInfo/Data
+          cd dist && 7z a -tzip "EpiInfo-${VERSION}-windows-portable.zip" EpiInfo > /dev/null
+
+      - name: build (macOS)
+        if: matrix.kind == 'macos'
+        run: |
+          cargo build --release --workspace --bins --target aarch64-apple-darwin
+          cargo build --release --workspace --bins --target x86_64-apple-darwin
+          mkdir -p dist/universal
+          for p in epi-enter epi-analysis epi-dashboard epi-statcalc epi; do
+            lipo -create -output "dist/universal/$p" "target/aarch64-apple-darwin/release/$p" "target/x86_64-apple-darwin/release/$p"
+          done
+          sh packaging/macos/make-apps.sh dist/universal "dist/Epi Info" "$VERSION"
+          cp packaging/macos/README.txt "dist/Epi Info/"
+          cd dist && ditto -c -k --keepParent "Epi Info" "EpiInfo-${VERSION}-macos.zip"
+
+      - name: build (Linux)
+        if: matrix.kind == 'linux'
+        run: |
+          cargo build --release --workspace --bins
+          mkdir -p "dist/epiinfo-${VERSION}"
+          for p in epi-enter epi-analysis epi-dashboard epi-statcalc epi; do cp "target/release/$p" "dist/epiinfo-${VERSION}/"; done
+          cp packaging/linux/*.desktop packaging/linux/install.sh "dist/epiinfo-${VERSION}/"
+          cd dist && tar czf "EpiInfo-${VERSION}-linux-x86_64.tar.gz" "epiinfo-${VERSION}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EpiInfo-${{ matrix.kind }}
+          path: |
+            epiinfo-rs/dist/*.zip
+            epiinfo-rs/dist/*.tar.gz
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: out, merge-multiple: true }
+      - name: publish
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --title "Epi Info (Rust) $GITHUB_REF_NAME" \
+            --notes "Windows: unzip EpiInfo-*-windows-portable.zip anywhere (USB too) and run; nothing to install, no admin rights. macOS: unzip, drag the apps to Applications, right-click → Open the first time. Linux: untar and run ./install.sh (no root)."

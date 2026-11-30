@@ -1,0 +1,8 @@
+This file makes Epi Info (Rust) portable.
+
+While it is here, beside the programs, everything they write goes into the
+Data folder next to them: projects, output, templates, map tiles and window
+settings. Nothing is written anywhere else on the computer, and nothing
+needs installing — run it from a USB stick or any folder, without admin rights.
+
+Delete this file to make the programs use your Documents\EpiInfo folder instead.

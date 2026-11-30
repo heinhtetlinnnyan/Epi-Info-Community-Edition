@@ -30,3 +30,9 @@ eframe = "0.37"
 egui_extras = { version = "0.37", default-features = false }
 rfd = "0.15"
 image = { version = "0.25", default-features = false, features = ["png"] }
+
+# The programs people download: small and fast.
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true

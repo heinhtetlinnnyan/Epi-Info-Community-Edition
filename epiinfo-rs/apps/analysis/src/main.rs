@@ -1,3 +1,5 @@
+// a window program on Windows: no console window beside it
+#![cfg_attr(windows, windows_subsystem = "windows")]
 //! Epi Info Analysis, rebuilt in Rust with egui.
 //!
 //! The window of Epi Info's "Classic Analysis": a command list on the left
@@ -958,6 +960,8 @@ impl eframe::App for App {
 }
 
 fn main() -> eframe::Result {
+    // portable (portable.txt beside the program): everything in Data/
+    let portable = epi_ui::portable::setup();
     let mut args = std::env::args().skip(1);
     let (mut file, mut run, mut shot, mut theme, mut dialog, mut save_output) = (None, false, None, None, None, false);
     while let Some(a) = args.next() {
@@ -982,6 +986,7 @@ fn main() -> eframe::Result {
             .with_inner_size([1280.0, 860.0])
             .with_min_inner_size([900.0, 600.0]),
         persist_window: shot.is_none(),
+        persistence_path: epi_ui::portable::settings(&portable, "analysis"),
         ..Default::default()
     };
     eframe::run_native(

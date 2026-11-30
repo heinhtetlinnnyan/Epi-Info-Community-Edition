@@ -1,3 +1,5 @@
+// a window program on Windows: no console window beside it
+#![cfg_attr(windows, windows_subsystem = "windows")]
 //! StatCalc — Epi Info's calculator for summary data, rebuilt with egui.
 //!
 //! Replaces `StatCalc/` (WinForms + WPF menu). The menu lists the same eight
@@ -199,6 +201,8 @@ impl eframe::App for StatCalcApp {
 }
 
 fn main() -> eframe::Result {
+    // portable (portable.txt beside the program): everything in Data/
+    let portable = epi_ui::portable::setup();
     let mut args = std::env::args().skip(1);
     let mut shot = None;
     let mut start = None;
@@ -236,6 +240,7 @@ fn main() -> eframe::Result {
             .with_min_inner_size([820.0, 580.0]),
         // Screenshot runs use the default size and leave the saved one alone.
         persist_window: shot.is_none(),
+        persistence_path: epi_ui::portable::settings(&portable, "statcalc"),
         ..Default::default()
     };
     eframe::run_native(

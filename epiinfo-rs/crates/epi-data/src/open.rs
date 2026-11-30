@@ -88,13 +88,29 @@ pub fn resolve(base: &Path, written: &str) -> std::path::PathBuf {
         s = rest.to_string();
     }
     let s = s.replace('\\', "/");
-    let expanded = match (s.strip_prefix('~'), std::env::var_os("HOME")) {
-        (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with('/') => {
-            std::path::PathBuf::from(home).join(rest.trim_start_matches('/'))
+    // the portable app keeps Epi Info's folder beside itself
+    if let Some(docs) = std::env::var_os("EPIINFO_DOCS") {
+        if let Some(rest) = s.strip_prefix("~/Documents/EpiInfo").filter(|r| r.is_empty() || r.starts_with('/')) {
+            return std::path::PathBuf::from(docs).join(rest.trim_start_matches('/'));
         }
+    }
+    let expanded = match (s.strip_prefix('~'), home()) {
+        (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with('/') => home.join(rest.trim_start_matches('/')),
         _ => std::path::PathBuf::from(&s),
     };
     if expanded.is_absolute() { expanded } else { base.join(expanded) }
+}
+
+/// The home folder: the portable app's (EPIINFO_HOME), else HOME (Linux,
+/// macOS) or USERPROFILE (Windows).
+pub fn home() -> Option<std::path::PathBuf> {
+    ["EPIINFO_HOME", "HOME", "USERPROFILE"].iter().find_map(|v| std::env::var_os(v).filter(|x| !x.is_empty())).map(std::path::PathBuf::from)
+}
+
+/// Where temporary files go: the portable app's own folder (EPIINFO_TEMP),
+/// else the system's.
+pub fn temp_dir() -> std::path::PathBuf {
+    std::env::var_os("EPIINFO_TEMP").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir)
 }
 
 /// What a file offers to READ: its Epi Info forms, then raw tables (projects),

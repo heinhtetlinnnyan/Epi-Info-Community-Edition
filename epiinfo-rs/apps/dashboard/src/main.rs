@@ -1,3 +1,5 @@
+// a window program on Windows: no console window beside it
+#![cfg_attr(windows, windows_subsystem = "windows")]
 //! Dashboard: one data source, a filter, and cards (frequency, table,
 //! means, chart, line list), each an Analysis command. Refresh re-reads
 //! the data, so a dashboard follows data entry as it happens.
@@ -622,6 +624,8 @@ impl eframe::App for App {
 }
 
 fn main() -> eframe::Result {
+    // portable (portable.txt beside the program): everything in Data/
+    let portable = epi_ui::portable::setup();
     let mut args = std::env::args().skip(1);
     let (mut file, mut shot, mut theme) = (None, None, None);
     while let Some(a) = args.next() {
@@ -640,6 +644,7 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_title("Dashboard — Epi Info (Rust)").with_inner_size([1280.0, 860.0]).with_min_inner_size([700.0, 500.0]),
         persist_window: shot.is_none(),
+        persistence_path: epi_ui::portable::settings(&portable, "dashboard"),
         ..Default::default()
     };
     eframe::run_native(

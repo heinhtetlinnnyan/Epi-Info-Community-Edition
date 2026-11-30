@@ -1,3 +1,5 @@
+// a window program on Windows: no console window beside it
+#![cfg_attr(windows, windows_subsystem = "windows")]
 //! Epi Info Enter, rebuilt in Rust with egui: simple, fast data entry.
 //!
 //! Open a project (.db), pick a form, type. One clean column per page;
@@ -1256,6 +1258,8 @@ impl eframe::App for App {
 }
 
 fn main() -> eframe::Result {
+    // portable (portable.txt beside the program): everything in Data/
+    let portable = epi_ui::portable::setup();
     let mut args = std::env::args().skip(1);
     let (mut file, mut form, mut shot, mut theme, mut design, mut page) = (None, None, None, None, false, 1usize);
     while let Some(a) = args.next() {
@@ -1280,6 +1284,7 @@ fn main() -> eframe::Result {
             .with_inner_size([1240.0, 800.0])
             .with_min_inner_size([700.0, 500.0]),
         persist_window: shot.is_none(),
+        persistence_path: epi_ui::portable::settings(&portable, "enter"),
         ..Default::default()
     };
     eframe::run_native(

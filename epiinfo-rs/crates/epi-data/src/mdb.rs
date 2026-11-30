@@ -133,7 +133,7 @@ impl MdbProject {
             return Err(DataError::Format(format!("{} is not a file", path.display())));
         }
         static N: AtomicU64 = AtomicU64::new(0);
-        let sqlite_path = std::env::temp_dir().join(format!(
+        let sqlite_path = crate::temp_dir().join(format!(
             "epi-mdb-{}-{}.db",
             std::process::id(),
             N.fetch_add(1, Ordering::Relaxed)

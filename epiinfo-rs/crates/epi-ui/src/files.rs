@@ -110,8 +110,14 @@ pub fn file_name(file: &str, default: &str) -> String {
 }
 
 fn resolve(base: &Path, p: &str) -> PathBuf {
+    // the portable app keeps Epi Info's folder beside itself
+    if let Some(docs) = std::env::var_os("EPIINFO_DOCS") {
+        if let Some(rest) = p.strip_prefix("~/Documents/EpiInfo").filter(|r| r.is_empty() || r.starts_with(['/', '\\'])) {
+            return PathBuf::from(docs).join(rest.trim_start_matches(['/', '\\']));
+        }
+    }
     if let Some(rest) = p.strip_prefix('~') {
-        if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
+        if let Some(home) = ["EPIINFO_HOME", "HOME", "USERPROFILE"].iter().find_map(|v| std::env::var_os(v).filter(|x| !x.is_empty())) {
             return PathBuf::from(home).join(rest.trim_start_matches(['/', '\\']));
         }
     }
