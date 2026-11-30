@@ -14,9 +14,7 @@ to add to it.
 ## Why: the philosophy
 
 CDC's Epi Info 7 is an excellent public-health tool, but it is a .NET
-Framework / WinForms / WPF program. It runs only on Windows, needs
-installing (often impossible on office computers without administrator
-rights), and its code is hard to change.
+Framework / WinForms / WPF program and its code is hard to change.
 
 The idea here is simple: **move Epi Info from old Windows .NET to Rust, so
 that further improvement becomes possible.** Not a new tool with new habits:
