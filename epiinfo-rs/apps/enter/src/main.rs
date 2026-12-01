@@ -35,6 +35,7 @@ enum Mode {
 
 struct App {
     path: String,
+    open_path: String,
     forms: Vec<String>,
     entry: Option<Entry>,
     status: String,
@@ -173,6 +174,7 @@ const DEMO: &str = "~/Documents/EpiInfo/demo.db";
 impl App {
     fn new(file: Option<String>, form: Option<String>, shot: Option<PathBuf>) -> App {
         let mut app = App {
+            open_path: String::new(),
             path: file.clone().unwrap_or_default(),
             forms: Vec::new(),
             entry: None,
@@ -217,6 +219,10 @@ impl App {
             self.status = "Finish or discard the field being edited first.".into();
             return;
         }
+        if !self.save_current() {
+            self.path.clone_from(&self.open_path);
+            return;
+        }
         self.find = None;
         // an Epi Info 7 Access project is brought in once, by Import
         if !epi_data::db::is_url(&self.path) && self.path.trim().to_ascii_lowercase().ends_with(".mdb") {
@@ -225,7 +231,6 @@ impl App {
             self.status = "This is an Epi Info 7 project (.mdb). Press Import to bring its forms and records in, once; then open the copy.".into();
             return;
         }
-        self.save_current();
         self.trail.clear();
         self.pending = None;
         if !epi_data::db::is_url(&self.path) {
@@ -257,6 +262,7 @@ impl App {
     fn open_form_in(&mut self, p: Project, form: &str) {
         match Entry::open(p, form) {
             Ok(e) => {
+                self.open_path.clone_from(&self.path);
                 self.status = format!("{}: {} records", e.form.name, e.records.len());
                 self.entry = Some(e);
             }
@@ -302,8 +308,7 @@ impl App {
 
     /// Back from a related form to the record that opened it.
     fn go_back(&mut self) {
-        self.save_current();
-        if self.entry.as_ref().is_some_and(|e| !e.errors.is_empty()) {
+        if !self.save_current() {
             return;
         }
         let (Some(b), Some(e)) = (self.trail.pop(), self.entry.take()) else { return };
@@ -326,14 +331,16 @@ impl App {
         }
     }
 
-    fn save_current(&mut self) {
+    fn save_current(&mut self) -> bool {
         if let Some(e) = &mut self.entry {
             match e.save() {
-                Ok(true) => {}
+                Ok(true) => return true,
                 Ok(false) => self.status = "Not saved: fix the fields marked in red.".into(),
                 Err(err) => self.status = format!("Could not save: {err}"),
             }
+            return false;
         }
+        true
     }
 
     /// Run a move/save and report.
@@ -480,12 +487,11 @@ impl App {
                 ui.selectable_value(&mut to, Mode::Enter, "Enter data");
                 ui.selectable_value(&mut to, Mode::Design, "Design form");
                 // design → entry: the field being edited is saved first
-                if to != before && (before != Mode::Design || self.leave_design()) {
+                if to != before && self.leave_design() && self.save_current() {
                     self.mode = to;
                 }
                 if self.mode != before {
                     // entering → design: keep what was typed; design → entry: pick up changes
-                    self.save_current();
                     if let Some(e) = &mut self.entry {
                         let _ = e.reload();
                     }
@@ -583,7 +589,9 @@ impl App {
     /// Open this form in the Dashboard (with `extra`: --map, --list).
     /// The record being typed is saved first, so it shows there too.
     fn open_in(&mut self, what: &str, extra: &[&str]) {
-        self.save_current();
+        if !self.save_current() {
+            return;
+        }
         let Some(e) = &self.entry else { return };
         let mut args: Vec<String> = extra.iter().map(|a| a.to_string()).collect();
         args.extend(["--form".to_string(), e.form.name.clone()]);
@@ -611,7 +619,7 @@ impl App {
             Some(e) => {
                 if self.kept.as_ref() != Some(&e.buf) {
                     recovery::keep(&recovery::Pending {
-                        project: self.path.clone(),
+                        project: self.open_path.clone(),
                         form: e.form.name.clone(),
                         record: match e.at {
                             Position::Record(i) => e.records.get(i).map(|r| r.global_id.clone()),
@@ -632,6 +640,9 @@ impl App {
 
     /// Put last time's unsaved record back on the screen, not saved yet.
     fn restore(&mut self) {
+        if !self.leave_design() || !self.save_current() {
+            return;
+        }
         let Some(p) = self.offer.take() else { return };
         self.mode = Mode::Enter;
         self.path = p.project.clone();
@@ -806,7 +817,9 @@ impl App {
     /// The form with this record (or every record) as a page to print, as
     /// Epi Info's Print. The record being typed is saved first.
     fn print(&mut self, all: bool) {
-        self.save_current();
+        if !self.save_current() {
+            return;
+        }
         let Some(e) = &self.entry else { return };
         let rules = e.project.rules(&e.form).unwrap_or_default();
         let project = std::path::Path::new(&self.path).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "project".into());
@@ -837,8 +850,7 @@ impl App {
 
     /// Open or close Find. Opening saves the record being typed first.
     fn toggle_find(&mut self) {
-        if self.find.take().is_none() && self.entry.is_some() {
-            self.save_current();
+        if self.find.take().is_none() && self.entry.is_some() && self.save_current() {
             self.find = Some(find::FindView { focus: true, ..Default::default() });
         }
     }
@@ -1524,10 +1536,14 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         // closing: save the field being designed, as moving on does; if it
         // cannot be saved, ask before losing it
-        if ctx.input(|i| i.viewport().close_requested()) && self.confirm.is_none() && !self.leave_design() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            let why = self.designer.message.trim_start_matches("Not saved yet: ").split(". Finish it").next().unwrap_or_default().to_string();
-            self.confirm = Some(Confirm::Unsaved(why));
+        if ctx.input(|i| i.viewport().close_requested()) {
+            if self.confirm.is_some() || !self.save_current() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            } else if !self.leave_design() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                let why = self.designer.message.trim_start_matches("Not saved yet: ").split(". Finish it").next().unwrap_or_default().to_string();
+                self.confirm = Some(Confirm::Unsaved(why));
+            }
         }
         self.screenshot_step(&ctx);
         if let Some((tag, p)) = self.files.take() {
@@ -1746,6 +1762,27 @@ fn main() -> eframe::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalid_record_survives_form_switch_and_find() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp-enter-tests");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("failed-switch.db");
+        let _ = std::fs::remove_file(&path);
+        model::create_demo(&path).unwrap();
+        let mut app = App::new(Some(path.display().to_string()), Some("Outbreak".into()), None);
+        let entry = app.entry.as_mut().unwrap();
+        let name = entry.form.fields.iter().position(|f| f.def.name == "Name").unwrap();
+        entry.buf[name] = "unsaved name".into(); // CaseID is required
+        app.path = "another.mdb".into();
+        app.open_project(None);
+        app.toggle_find();
+        assert!(app.find.is_none());
+        assert_eq!(app.path, path.display().to_string());
+        let entry = app.entry.as_ref().unwrap();
+        assert_eq!(entry.buf[name], "unsaved name");
+        assert!(!entry.errors.is_empty());
+    }
 
     /// Last time's unsaved typing comes back on the right record, not yet
     /// saved; if that record was removed meanwhile, as a new record.
