@@ -299,9 +299,17 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label("New variable");
                     changed |= ui.add(egui::TextEdit::singleline(&mut r.name).hint_text("e.g. AgeGroup").desired_width(130.0)).lost_focus();
-                    ui.label("from");
-                    let own: Vec<String> = vars.iter().filter(|v| !v.eq_ignore_ascii_case(&r.name)).cloned().collect();
-                    changed |= pick(ui, (k, "recode-src"), &mut r.source, &own, false);
+                    for h in model::How::ALL {
+                        if ui.selectable_label(r.how == h, h.label()).clicked() && r.how != h {
+                            r.how = h;
+                            changed = true;
+                        }
+                    }
+                    if r.how == model::How::Ranges {
+                        ui.label("from");
+                        let own: Vec<String> = vars.iter().filter(|v| !v.eq_ignore_ascii_case(&r.name)).cloned().collect();
+                        changed |= pick(ui, (k, "recode-src"), &mut r.source, &own, false);
+                    }
                     changed |= ui.checkbox(&mut r.numeric, "holds numbers").changed();
                     if ui.small_button("Delete").clicked() {
                         remove = Some(k);
@@ -311,8 +319,46 @@ impl App {
                 if let Some(p) = problem {
                     ui.label(egui::RichText::new(p).small().color(ui.visuals().warn_fg_color));
                 }
+                if r.how == model::How::Expression {
+                    ui.horizontal(|ui| {
+                        ui.label("=");
+                        changed |= ui.add(egui::TextEdit::singleline(&mut r.expr).hint_text("AGE, AGE * 12, YEARS(DOB, VISITDATE), FIRST & \" \" & LAST").desired_width(420.0)).lost_focus();
+                    });
+                    ui.separator();
+                    continue;
+                }
+                if r.how == model::How::Conditional {
+                    let mut drop_row = None;
+                    egui::Grid::new(("cond-rows", k)).num_columns(3).spacing([8.0, 4.0]).min_col_width(140.0).show(ui, |ui| {
+                        ui.label(egui::RichText::new("When (the first that holds)").weak());
+                        ui.label(egui::RichText::new("Value").weak());
+                        ui.label("");
+                        ui.end_row();
+                        for (j, (c, _, v)) in r.rows.iter_mut().enumerate() {
+                            changed |= ui.add(egui::TextEdit::singleline(c).hint_text("e.g. AGE < 5 AND ILL = (+)").desired_width(260.0)).lost_focus();
+                            changed |= ui.add(egui::TextEdit::singleline(v).desired_width(140.0)).lost_focus();
+                            if ui.small_button("✕").clicked() {
+                                drop_row = Some(j);
+                            }
+                            ui.end_row();
+                        }
+                    });
+                    if let Some(j) = drop_row {
+                        r.rows.remove(j);
+                        changed = true;
+                    }
+                    ui.horizontal(|ui| {
+                        if ui.small_button("+ Condition").clicked() {
+                            r.rows.push(Default::default());
+                        }
+                        ui.label("Otherwise");
+                        changed |= ui.add(egui::TextEdit::singleline(&mut r.otherwise).hint_text("(left empty)").desired_width(140.0)).lost_focus();
+                    });
+                    ui.separator();
+                    continue;
+                }
                 let mut drop_row = None;
-                egui::Grid::new(("recode-rows", k)).num_columns(4).spacing([8.0, 4.0]).show(ui, |ui| {
+                egui::Grid::new(("recode-rows", k)).num_columns(4).spacing([8.0, 4.0]).min_col_width(90.0).show(ui, |ui| {
                     ui.label(egui::RichText::new("From").weak());
                     ui.label(egui::RichText::new("To (not included)").weak());
                     ui.label(egui::RichText::new("New value").weak());

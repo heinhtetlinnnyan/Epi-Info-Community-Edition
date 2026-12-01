@@ -200,19 +200,72 @@ fn terms_text(terms: &[epi_analysis::TermSpec]) -> String {
     terms.iter().map(|t| t.vars.iter().map(|(v, cat)| if *cat { format!("({v})") } else { v.clone() }).collect::<Vec<_>>().join("*")).collect::<Vec<_>>().join(" ")
 }
 
-/// A variable recoded from another, as Epi Info's "With Recoded Value":
-/// each row gives a value for a range (From up to, not including, To;
-/// LOVALUE and HIVALUE for no limit) or for one value (To empty); records
-/// matching no row get `otherwise` (when the source has a value).
+/// A new variable, as Epi Info's Defined Variables gadget makes them
+/// (user guide ch. 8, "Creating a New Variable"):
+///
+/// - [`How::Ranges`], "With Recoded Value": each row gives a value for a
+///   range of `source` (From up to, not including, To; LOVALUE and HIVALUE
+///   for no limit) or for one value (To empty); records matching no row get
+///   `otherwise` (when the source has a value).
+/// - [`How::Expression`], "Simple Assignment" and "Assigned Expression":
+///   `expr`, e.g. `AGE` or `YEARS(DOB, VISITDATE)`.
+/// - [`How::Conditional`], "Conditional Assignment": each row is (a
+///   condition, unused, a value); the first that holds wins; `otherwise`
+///   for the rest.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Recode {
+    pub how: How,
     pub name: String,
     pub source: String,
-    /// (from, to, value).
+    /// (from, to, value), or (condition, "", value).
     pub rows: Vec<(String, String, String)>,
     pub otherwise: String,
+    /// How::Expression: the formula.
+    pub expr: String,
     /// The new variable holds numbers (else text).
     pub numeric: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum How {
+    #[default]
+    Ranges,
+    Expression,
+    Conditional,
+}
+
+impl How {
+    pub const ALL: [How; 3] = [How::Ranges, How::Expression, How::Conditional];
+    pub fn label(self) -> &'static str {
+        match self {
+            How::Ranges => "Recoded values",
+            How::Expression => "Expression",
+            How::Conditional => "Conditions",
+        }
+    }
+    fn key(self) -> &'static str {
+        match self {
+            How::Ranges => "ranges",
+            How::Expression => "expression",
+            How::Conditional => "conditional",
+        }
+    }
+}
+
+/// Words of the Analysis language, not to be used as a variable's name.
+const RESERVED: &[&str] = &[
+    "AND", "OR", "NOT", "XOR", "MOD", "LIKE", "IF", "THEN", "ELSE", "END", "END-IF", "ASSIGN", "LET", "DEFINE", "SELECT", "READ", "RELATE", "MERGE", "WRITE", "RECODE",
+    "FREQ", "TABLES", "MEANS", "LOGISTIC", "REGRESS", "KMSURVIVAL", "COXPH", "MATCH", "GRAPH", "MAP", "LIST", "SORT", "TYPEOUT", "SET", "DIALOG", "DELETE", "UNDELETE",
+    "QUIT", "SUMMARIZE", "DISPLAY", "HIDE", "UNHIDE", "UNDEFINE", "HEADER", "ROUTEOUT", "CLOSEOUT", "CANCEL", "SYSTEMDATE", "SYSTEMTIME",
+];
+
+/// A plain variable name (no spaces, not empty).
+fn parse_expr_name(n: &str) -> Result<(), ()> {
+    if !n.is_empty() && n.chars().all(|c| c.is_alphanumeric() || c == '_') {
+        Ok(())
+    } else {
+        Err(())
+    }
 }
 
 /// The line above a card's own SELECT in a saved dashboard.
@@ -227,6 +280,43 @@ impl Recode {
         let ok_name = |n: &str| n.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
         if !ok_name(self.name.trim()) {
             return Some("give the new variable a name (letters, digits, _)".into());
+        }
+        if RESERVED.iter().any(|w| w.eq_ignore_ascii_case(self.name.trim())) || parse(&format!("DEFINE {} NUMERIC", self.name.trim())).is_err() {
+            return Some(format!("\"{}\" is a word of the Analysis language; choose another name", self.name.trim()));
+        }
+        let expr_ok = |e: &str, what: &str| epi_analysis::program::parse_expr(e).err().map(|err| format!("{what} {e}: {}", err.message));
+        match self.how {
+            How::Expression => {
+                if self.expr.trim().is_empty() {
+                    return Some("type the expression, e.g. AGE * 12 or YEARS(DOB, VISITDATE)".into());
+                }
+                return expr_ok(self.expr.trim(), "the expression");
+            }
+            How::Conditional => {
+                let rows: Vec<_> = self.rows.iter().filter(|r| !(r.0.trim().is_empty() && r.2.trim().is_empty())).collect();
+                if rows.is_empty() {
+                    return Some("add at least one condition".into());
+                }
+                for (c, _, v) in rows {
+                    if c.trim().is_empty() {
+                        return Some("each row needs a condition, e.g. AGE < 5".into());
+                    }
+                    if let Some(p) = expr_ok(c.trim(), "the condition") {
+                        return Some(p);
+                    }
+                    if self.numeric && v.trim().parse::<f64>().is_err() {
+                        return Some(format!("\"{v}\" is not a number (the new variable holds numbers)"));
+                    }
+                }
+                if self.numeric && !self.otherwise.trim().is_empty() && self.otherwise.trim().parse::<f64>().is_err() {
+                    return Some(format!("\"{}\" is not a number", self.otherwise.trim()));
+                }
+                return None;
+            }
+            How::Ranges => {}
+        }
+        if parse_expr_name(self.source.trim()).is_err() {
+            return Some("choose the variable to recode".into());
         }
         if self.source.trim().is_empty() {
             return Some("choose the variable to recode".into());
@@ -277,6 +367,25 @@ impl Recode {
         let (name, src) = (self.name.trim(), self.source.trim());
         let mut o = format!("{RECODE_MARK}{}\n", self.to_json());
         o.push_str(&format!("DEFINE {name} {}\n", if self.numeric { "NUMERIC" } else { "TEXTINPUT" }));
+        match self.how {
+            How::Expression => {
+                o.push_str(&format!("ASSIGN {name} = {}\n", self.expr.trim()));
+                return o;
+            }
+            How::Conditional => {
+                // the first condition that holds wins: later ones only fill
+                // what is still empty
+                for (k, (c, _, v)) in self.rows.iter().filter(|r| !r.0.trim().is_empty()).enumerate() {
+                    let cond = if k == 0 { format!("({})", c.trim()) } else { format!("{name} = (.) AND ({})", c.trim()) };
+                    o.push_str(&format!("IF {cond} THEN\n  ASSIGN {name} = {}\nEND\n", self.literal(v)));
+                }
+                if !self.otherwise.trim().is_empty() {
+                    o.push_str(&format!("IF {name} = (.) THEN\n  ASSIGN {name} = {}\nEND\n", self.literal(&self.otherwise)));
+                }
+                return o;
+            }
+            How::Ranges => {}
+        }
         for (f, t, v) in self.rows.iter().filter(|r| !r.0.trim().is_empty()) {
             let (lo, hi) = (f.trim().eq_ignore_ascii_case("LOVALUE"), t.trim().eq_ignore_ascii_case("HIVALUE"));
             let cond = match (t.trim().is_empty(), lo, hi) {
@@ -295,13 +404,14 @@ impl Recode {
     }
 
     fn to_json(&self) -> String {
-        serde_json::json!({ "name": self.name.trim(), "source": self.source.trim(), "numeric": self.numeric, "otherwise": self.otherwise, "rows": self.rows.iter().map(|(f, t, v)| [f, t, v]).collect::<Vec<_>>() }).to_string()
+        serde_json::json!({ "how": self.how.key(), "name": self.name.trim(), "source": self.source.trim(), "expr": self.expr.trim(), "numeric": self.numeric, "otherwise": self.otherwise, "rows": self.rows.iter().map(|(f, t, v)| [f, t, v]).collect::<Vec<_>>() }).to_string()
     }
 
     fn from_json(t: &str) -> Option<Recode> {
         let v: serde_json::Value = serde_json::from_str(t).ok()?;
         let rows = v["rows"].as_array()?.iter().filter_map(|r| Some((r[0].as_str()?.to_string(), r[1].as_str()?.to_string(), r[2].as_str()?.to_string()))).collect();
-        Some(Recode { name: v["name"].as_str()?.into(), source: v["source"].as_str()?.into(), rows, otherwise: v["otherwise"].as_str().unwrap_or("").into(), numeric: v["numeric"].as_bool().unwrap_or(false) })
+        let how = How::ALL.into_iter().find(|h| Some(h.key()) == v["how"].as_str()).unwrap_or_default();
+        Some(Recode { how, name: v["name"].as_str()?.into(), source: v["source"].as_str().unwrap_or("").into(), rows, otherwise: v["otherwise"].as_str().unwrap_or("").into(), expr: v["expr"].as_str().unwrap_or("").into(), numeric: v["numeric"].as_bool().unwrap_or(false) })
     }
 
     /// Epi Info's "Fill ranges": rows from `start` to `end` in steps,
@@ -365,7 +475,11 @@ impl Dashboard {
         p.push_str(&self.read_line());
         p.push('\n');
         for r in &self.recodes {
-            p.push_str(&r.statements());
+            match r.problem() {
+                // kept as settings only: the file stays readable
+                Some(why) => p.push_str(&format!("{RECODE_MARK}{}\n* (not run yet: {})\n", r.to_json(), why.replace('\n', " "))),
+                None => p.push_str(&r.statements()),
+            }
         }
         let canvas = self.filter.trim();
         if !canvas.is_empty() {
@@ -589,7 +703,7 @@ mod recode_tests {
         let mut age = Recode { name: "AgeGroup".into(), source: "AGE".into(), ..Default::default() };
         age.fill_ranges(0.0, 20.0, 10.0).unwrap();
         assert_eq!(age.rows, [("0".into(), "10".into(), "0-9".into()), ("10".into(), "20".into(), "10-19".into()), ("20".into(), "HIVALUE".into(), "20+".into())]);
-        let place = Recode { name: "Town".into(), source: "VILLAGE".into(), rows: vec![("Loikaw".into(), String::new(), "town".into())], otherwise: "rural".into(), numeric: false };
+        let place = Recode { name: "Town".into(), source: "VILLAGE".into(), rows: vec![("Loikaw".into(), String::new(), "town".into())], otherwise: "rural".into(), numeric: false, ..Default::default() };
         let mut freq = Card { a: "AgeGroup".into(), ..Card::new(Kind::Frequency) };
         freq.filter = "ILL = (+)".into();
         let d = Dashboard {
@@ -629,6 +743,41 @@ mod recode_tests {
         let r = bad.run(&dir()).unwrap();
         assert!(r.recode_errors[0].is_some() && r.recode_errors[1].is_none());
         assert_eq!(Recode { name: "1x".into(), ..Default::default() }.problem().unwrap(), "give the new variable a name (letters, digits, _)");
+    }
+
+    /// Expression and Conditional variables, saved and read back; an
+    /// unfinished one keeps the file readable.
+    #[test]
+    fn expressions_and_conditions() {
+        let months = Recode { how: How::Expression, name: "AgeMonths".into(), expr: "AGE * 12".into(), numeric: true, ..Default::default() };
+        let band = Recode {
+            how: How::Conditional,
+            name: "Band".into(),
+            rows: vec![("AGE < 18".into(), String::new(), "child".into()), ("VILLAGE = \"Loikaw\"".into(), String::new(), "town adult".into())],
+            otherwise: "other".into(),
+            ..Default::default()
+        };
+        let unfinished = Recode { how: How::Expression, name: "X".into(), expr: "AGE *".into(), ..Default::default() };
+        let d = Dashboard {
+            source: "cases.csv".into(),
+            recodes: vec![months, band, unfinished],
+            cards: vec![Card { a: "Band".into(), ..Card::new(Kind::Frequency) }, Card { a: "AgeMonths".into(), ..Card::new(Kind::Means) }],
+            ..Default::default()
+        };
+        let r = d.run(&dir()).unwrap();
+        assert!(r.recode_errors[0].is_none() && r.recode_errors[1].is_none() && r.recode_errors[2].is_some());
+        // Ko Aung 8 and Mg Tun 19? only Ko Aung is under 18; the first rule wins
+        let t = &r.cards[0].text;
+        assert!(t.contains("child               1") && t.contains("town adult          3"), "{t}");
+        assert!(!t.contains("other"), "{t}");
+        assert!(r.cards[1].text.contains("366"), "{}", r.cards[1].text); // mean months: (34+8+61+19)*12/4
+        let p = d.to_program();
+        assert!(p.contains("ASSIGN AgeMonths = AGE * 12"), "{p}");
+        assert!(p.contains("* (not run yet:"), "{p}");
+        let back = Dashboard::from_program(&p).unwrap();
+        assert_eq!(back.recodes, d.recodes);
+        // a name that is a command word is refused
+        assert!(Recode { how: How::Expression, name: "SELECT".into(), expr: "1".into(), ..Default::default() }.problem().unwrap().contains("word"));
     }
 
     #[test]

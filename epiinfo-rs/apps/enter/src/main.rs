@@ -543,6 +543,16 @@ impl App {
             if ui.add_enabled(local, egui::Button::new("Line list")).on_hover_text(format!("All records in a table, in the Dashboard{why}")).clicked() {
                 self.open_in("Line list", &["--list"]);
             }
+            ui.menu_button("Print", |ui| {
+                if ui.button("This record").clicked() {
+                    self.print(false);
+                    ui.close();
+                }
+                if ui.button("All records").clicked() {
+                    self.print(true);
+                    ui.close();
+                }
+            });
             if ui.button("New").on_hover_text("New record (Ctrl+N)").clicked() {
                 self.act("New record", |e| e.go(Position::New));
             }
@@ -791,6 +801,38 @@ impl App {
         if ok {
             self.cc_dialogs.remove(0);
         }
+    }
+
+    /// The form with this record (or every record) as a page to print, as
+    /// Epi Info's Print. The record being typed is saved first.
+    fn print(&mut self, all: bool) {
+        self.save_current();
+        let Some(e) = &self.entry else { return };
+        let rules = e.project.rules(&e.form).unwrap_or_default();
+        let project = std::path::Path::new(&self.path).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "project".into());
+        let mut recs: Vec<(String, Vec<String>)> = Vec::new();
+        if all {
+            for (k, r) in e.records.iter().enumerate().filter(|(_, r)| !r.deleted) {
+                if let Ok(v) = model::load(&e.project, &e.form, &r.global_id) {
+                    recs.push((format!("Record {}", k + 1), v));
+                }
+            }
+        } else {
+            recs.push((e.position_text(), e.buf.clone()));
+        }
+        if recs.is_empty() {
+            self.status = "No records to print.".into();
+            return;
+        }
+        let which = if all { "all".to_string() } else { e.current_id().map(|g| g.chars().take(8).collect()).unwrap_or_else(|| "new".into()) };
+        let out = epi_data::resolve(&std::env::current_dir().unwrap_or_default(), &format!("~/Documents/EpiInfo/{}-{}-{which}.html", project, e.form.name));
+        if let Some(dir) = out.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        self.status = match std::fs::write(&out, printform::html_records(&project, &e.form, &rules, &recs)) {
+            Ok(()) => format!("{} (print it from the browser)", epi_ui::files::open_with_desktop(&out)),
+            Err(err) => format!("Could not save the page to print: {err}"),
+        };
     }
 
     /// Open or close Find. Opening saves the record being typed first.
