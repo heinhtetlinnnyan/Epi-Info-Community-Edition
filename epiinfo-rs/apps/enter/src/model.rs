@@ -690,7 +690,7 @@ impl Entry {
         let out = &mut self.cc_out;
         out.dialogs.extend(fx.dialogs);
         out.problems.extend(fx.problems);
-        if fx.goto.is_some() {
+        if fx.goto.is_some() && !matches!(scope, crate::checkcode::Scope::Record) {
             out.goto = fx.goto;
         }
         out.new_record |= fx.new_record;
@@ -841,13 +841,14 @@ impl Entry {
         // stand only if the save does: a failed save (fields in red, or a
         // write error) puts the values back, so a retry runs it once again,
         // not twice over (a counter goes up by one)
-        let before = (self.buf.clone(), self.cc_vars.clone());
+        let before = (self.buf.clone(), self.cc_vars.clone(), self.cc_disabled.clone(),
+            self.cc_hidden.clone(), self.cc_high.clone(), self.cc_out.clone(), self.codes_seen.clone());
         self.cc_run(&crate::checkcode::Scope::Record, crate::checkcode::When::After);
         let vals = match self.checked_values() {
             Ok(v) => v,
             Err(errs) => {
                 self.errors = errs;
-                (self.buf, self.cc_vars) = before;
+                (self.buf, self.cc_vars, self.cc_disabled, self.cc_hidden, self.cc_high, self.cc_out, self.codes_seen) = before;
                 return Ok(false);
             }
         };
@@ -859,7 +860,7 @@ impl Entry {
         let (gid, records) = match self.project.save_with_details(&self.form, gid.as_deref(), &vals, &grids, self.parent.as_deref()) {
             Ok(r) => r,
             Err(err) => {
-                (self.buf, self.cc_vars) = before;
+                (self.buf, self.cc_vars, self.cc_disabled, self.cc_hidden, self.cc_high, self.cc_out, self.codes_seen) = before;
                 return Err(err);
             }
         };
@@ -1113,14 +1114,17 @@ mod tests {
     #[test]
     fn record_after_counts_once_across_a_failed_save() {
         let mut e = demo("after-retry.db");
-        e.cc = crate::checkcode::parse("Record\n\tAfter\n\t\tASSIGN Age = Age + 1\n\tEnd-After\nEnd-Record", "Outbreak");
+        e.cc = crate::checkcode::parse("Record\n\tAfter\n\t\tASSIGN Age = Age + 1\n\t\tDIALOG \"saved\"\n\t\tHIDE Name\n\tEnd-After\nEnd-Record", "Outbreak");
         e.go(Position::New).unwrap();
         set(&mut e, "Age", "10");
         // CaseID is required: this save fails
         assert!(!e.save().unwrap());
         assert_eq!(get(&e, "Age"), "10", "the failed save left Age as typed");
+        assert!(e.cc_out.dialogs.is_empty());
+        assert!(!e.cc_hidden.iter().any(|x| *x));
         set(&mut e, "CaseID", "A1");
         assert!(e.save().unwrap());
+        assert_eq!(e.cc_out.dialogs.len(), 1);
         assert_eq!(get(&e, "Age"), "11", "one increment, not two");
     }
 

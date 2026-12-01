@@ -55,7 +55,7 @@ struct App {
     cc_focus: Option<usize>,
     /// The form whose Form Before last ran.
     cc_form_seen: Option<u64>,
-    cc_last: Vec<String>,
+    cc_choice: Option<usize>,
     cc_dialogs: Vec<(String, String)>,
     /// A GOTO waiting until the message before it is acknowledged.
     cc_goto: Option<String>,
@@ -197,7 +197,7 @@ impl App {
             cc_key: None,
             cc_focus: None,
             cc_form_seen: None,
-            cc_last: Vec::new(),
+            cc_choice: None,
             cc_dialogs: Vec::new(),
             cc_goto: None,
             cc_wait: None,
@@ -285,6 +285,9 @@ impl App {
 
     /// A related-form button: save this record, open the linked records.
     fn open_related(&mut self, field: usize) {
+        if !self.cc_flush() {
+            return;
+        }
         let Some(e) = &mut self.entry else { return };
         let Some(f) = e.form.fields.get(field) else { return };
         let (target, title) = (f.def.related.clone().unwrap_or_default(), if f.def.prompt.is_empty() { f.def.name.clone() } else { f.def.prompt.clone() });
@@ -345,6 +348,9 @@ impl App {
     }
 
     fn save_current(&mut self) -> bool {
+        if !self.cc_flush() {
+            return false;
+        }
         if let Some(e) = &mut self.entry {
             match e.save() {
                 Ok(true) => return true,
@@ -750,6 +756,8 @@ impl App {
         let focused = ctx.memory(|m| m.focused());
         let now = focused.and_then(|f| (0..n).find(|&i| fid(i) == f));
         if record_changed {
+            self.cc_focus = None;
+            self.cc_wait = None;
             e.cc_reset();
             if form_changed {
                 e.cc_run(&Scope::Form, When::Before);
@@ -775,16 +783,10 @@ impl App {
                 e.cc_run(&Scope::Field(e.form.fields[a].def.name.clone()), When::After);
             }
             // a box, option or list chosen
-            if self.cc_last.len() == n {
-                // only what a person chose: not what a rule or a Codes
-                // field filled in
-                let worked_out = calculated(&e.form, &e.rules);
-                let chosen: Vec<usize> = (0..n).filter(|&i| click_kind(e.form.fields[i].def.kind) && !worked_out[i] && e.buf[i] != self.cc_last[i]).collect();
-                for i in chosen {
-                    let name = e.form.fields[i].def.name.clone();
-                    e.cc_run(&Scope::Field(name.clone()), When::Click);
-                    e.cc_run(&Scope::Field(name), When::After);
-                }
+            if let Some(i) = self.cc_choice.take().filter(|&i| i < n) {
+                let field = Scope::Field(e.form.fields[i].def.name.clone());
+                e.cc_run(&field, When::Click);
+                e.cc_run(&field, When::After);
             }
             if let Some(b) = now.filter(|&b| Some(b) != self.cc_focus) {
                 e.cc_run(&Scope::Field(e.form.fields[b].def.name.clone()), When::Before);
@@ -827,11 +829,11 @@ impl App {
                 e.cc_run(&Scope::Page(page_name(e, e.page)), When::After);
                 e.page = pg;
                 e.cc_run(&Scope::Page(page_name(e, pg)), When::Before);
-                let more = std::mem::take(&mut e.cc_out);
-                if !more.dialogs.is_empty() {
+                if !e.cc_out.dialogs.is_empty() {
                     self.cc_dialog_frame = ctx.cumulative_frame_nr();
                 }
-                self.cc_dialogs.extend(more.dialogs);
+                self.cc_dialogs.append(&mut e.cc_out.dialogs);
+                ctx.request_repaint();
             }
             if let Some(i) = field {
                 ctx.memory_mut(|m| m.request_focus(fid(i)));
@@ -839,9 +841,17 @@ impl App {
                 self.cc_wait = Some(i);
             }
         }
-        self.cc_last = e.buf.clone();
+        self.cc_choice = None;
         self.cc_key = Some((e.shown, e.page));
         self.cc_form_seen = Some(e.opened);
+        if !self.cc_dialogs.is_empty() {
+            e.cc_out.new_record |= out.new_record;
+            e.cc_out.save_record |= out.save_record;
+            if out.goto_form.is_some() {
+                e.cc_out.goto_form = out.goto_form;
+            }
+            return;
+        }
         if out.save_record {
             self.act("Saved", Entry::save);
         }
@@ -861,12 +871,16 @@ impl App {
     /// save or a move). false: the block asked to stay (a message or a
     /// GOTO), so the save or move waits.
     fn cc_flush(&mut self) -> bool {
+        if !self.cc_dialogs.is_empty() || self.cc_goto.is_some() {
+            return false;
+        }
+        if self.entry.as_ref().is_some_and(|e| !e.cc_out.dialogs.is_empty() || e.cc_out.goto.is_some()) {
+            return false;
+        }
         let Some(a) = self.cc_focus.take() else { return true };
         let Some(e) = self.entry.as_mut().filter(|e| self.mode == Mode::Enter && !e.cc.blocks.is_empty() && a < e.form.fields.len()) else { return true };
         e.cc_run(&checkcode::Scope::Field(e.form.fields[a].def.name.clone()), checkcode::When::After);
         let stay = !e.cc_out.dialogs.is_empty() || e.cc_out.goto.is_some();
-        // the values it set are already seen: no Click from them
-        self.cc_last = e.buf.clone();
         if stay {
             // shown and acted on by the next frame's events
             self.status = "Check the message, then try again.".into();
@@ -878,12 +892,10 @@ impl App {
     fn cc_dialog_window(&mut self, ctx: &egui::Context) {
         let Some((title, text)) = self.cc_dialogs.first().cloned() else { return };
         let mut ok = false;
-        egui::Window::new(if title.is_empty() { "Message".to_string() } else { title })
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, -40.0])
+        egui::Modal::new(egui::Id::unique("check-code-dialog"))
             .show(ctx, |ui| {
                 ui.set_max_width(420.0);
+                ui.heading(if title.is_empty() { "Message" } else { &title });
                 ui.label(text);
                 ui.add_space(8.0);
                 // the key that brought the message up does not close it
@@ -892,6 +904,8 @@ impl App {
             });
         if ok {
             self.cc_dialogs.remove(0);
+            self.cc_dialog_frame = ctx.cumulative_frame_nr();
+            ctx.request_repaint();
         }
     }
 
@@ -959,15 +973,18 @@ impl App {
         };
         // pages as tabs
         if e.form.pages.len() > 1 {
+            let mut page = e.page;
             ui.horizontal(|ui| {
                 for (i, p) in e.form.pages.iter().enumerate() {
-                    if ui.selectable_label(e.page == i, &p.name).clicked() {
-                        e.page = i;
-                    }
+                    ui.selectable_value(&mut page, i, &p.name);
                 }
             });
+            if page != e.page && self.cc_flush() {
+                self.entry.as_mut().unwrap().page = page;
+            }
             ui.separator();
         }
+        let e = self.entry.as_mut().expect("form is open");
         let page_id = e.form.pages.get(e.page).map(|p| p.page_id);
         let clicked = egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             ui.set_max_width(760.0);
@@ -978,7 +995,11 @@ impl App {
             fields_grid(ui, "fields", &e.form, page_id, &mut e.buf, &e.errors, &shown, &calc, &Extra { counts: &e.child_counts, photos: Some(&e.photos), disabled: &e.cc_disabled, high: &e.cc_high })
         });
         if let Some(i) = clicked.inner {
-            self.open_related(i);
+            if e.form.fields[i].def.kind == FieldType::Related {
+                self.open_related(i);
+            } else {
+                self.cc_choice = Some(i);
+            }
         }
     }
 
@@ -1288,7 +1309,7 @@ fn fields_grid(
 }
 
 /// One field in the grid: its prompt and its input (two cells). True if
-/// a related-form button was pressed.
+/// a related-form button or a choice was pressed.
 #[allow(clippy::too_many_arguments)]
 fn cell(ui: &mut egui::Ui, id: &str, form: &epi_data::project::Form, i: usize, buf: &mut [String], errors: &[(usize, String)], calc: &[bool], extra: &Extra, gps: &[(usize, usize)], narrow: bool) -> bool {
     let d = &form.fields[i].def;
@@ -1328,11 +1349,12 @@ fn cell(ui: &mut egui::Ui, id: &str, form: &epi_data::project::Form, i: usize, b
         return false;
     };
     let is_calc = calc.get(i).copied().unwrap_or(false);
+    let mut choice = false;
     ui.vertical(|ui| {
         if d.kind == FieldType::Image {
             ui.add_enabled_ui(!d.read_only && !off, |ui| photo_widget(ui, (id, i), text, extra.photos.and_then(|p| p.get(&i))));
         } else {
-            ui.add_enabled_ui(!d.read_only && !is_calc && !off, |ui| field_widget(ui, (id, i), d, text, narrow, only.as_deref()));
+            choice = ui.add_enabled_ui(!d.read_only && !is_calc && !off, |ui| field_widget(ui, (id, i), d, text, narrow, only.as_deref())).inner;
         }
         if is_calc {
             let by = model::filled_by(form)[i];
@@ -1357,16 +1379,12 @@ fn cell(ui: &mut egui::Ui, id: &str, form: &epi_data::project::Form, i: usize, b
             ui.label(egui::RichText::new(m).small().color(ui.visuals().error_fg_color));
         }
     });
-    false
-}
-
-/// Fields chosen with a click (Epi Info runs their Click block).
-fn click_kind(k: FieldType) -> bool {
-    matches!(k, FieldType::Checkbox | FieldType::YesNo | FieldType::Option | FieldType::LegalValues | FieldType::CommentLegal | FieldType::Codes)
+    choice
 }
 
 /// The input for one field; edits `text` (see model::Buffer).
-fn field_widget(ui: &mut egui::Ui, key: (&str, usize), d: &epi_data::project::FieldDef, text: &mut String, narrow: bool, only: Option<&[String]>) {
+fn field_widget(ui: &mut egui::Ui, key: (&str, usize), d: &epi_data::project::FieldDef, text: &mut String, narrow: bool, only: Option<&[String]>) -> bool {
+    let mut choice = false;
     let id = egui::Id::unique(("field", key.0, key.1));
     let i = key;
     // side by side: inputs take less room
@@ -1401,6 +1419,7 @@ fn field_widget(ui: &mut egui::Ui, key: (&str, usize), d: &epi_data::project::Fi
             ui.horizontal(|ui| {
                 for v in ["Yes", "No"] {
                     if ui.selectable_label(text == v, v).clicked() {
+                        choice = true;
                         *text = if text == v { String::new() } else { v.into() };
                     }
                 }
@@ -1409,6 +1428,7 @@ fn field_widget(ui: &mut egui::Ui, key: (&str, usize), d: &epi_data::project::Fi
         FieldType::Checkbox => {
             let mut on = text == "Yes";
             if ui.checkbox(&mut on, "").changed() {
+                choice = true;
                 *text = if on { "Yes".into() } else { "No".into() };
             }
         }
@@ -1417,10 +1437,12 @@ fn field_widget(ui: &mut egui::Ui, key: (&str, usize), d: &epi_data::project::Fi
                 for (k, c) in d.choices.iter().enumerate() {
                     let ks = k.to_string();
                     if ui.radio(*text == ks, c).clicked() {
+                        choice = true;
                         *text = ks;
                     }
                 }
                 if !text.is_empty() && ui.small_button("clear").clicked() {
+                    choice = true;
                     text.clear();
                 }
             });
@@ -1428,9 +1450,9 @@ fn field_widget(ui: &mut egui::Ui, key: (&str, usize), d: &epi_data::project::Fi
         FieldType::LegalValues | FieldType::CommentLegal => {
             let shown = if text.is_empty() { "choose…".to_string() } else { text.clone() };
             egui::ComboBox::from_id_salt(("combo", i.0, i.1)).width(240.0).selected_text(shown).show_ui(ui, |ui| {
-                ui.selectable_value(text, String::new(), "(blank)");
+                choice |= ui.selectable_value(text, String::new(), "(blank)").clicked();
                 for c in &d.choices {
-                    ui.selectable_value(text, c.clone(), c).on_hover_text(if d.kind == FieldType::CommentLegal { format!("stored as {}", comment_code(c)) } else { String::new() });
+                    choice |= ui.selectable_value(text, c.clone(), c).on_hover_text(if d.kind == FieldType::CommentLegal { format!("stored as {}", comment_code(c)) } else { String::new() }).clicked();
                 }
             });
         }
@@ -1453,7 +1475,7 @@ fn field_widget(ui: &mut egui::Ui, key: (&str, usize), d: &epi_data::project::Fi
         FieldType::Codes => {
             let shown = if text.is_empty() { "choose…".to_string() } else { text.clone() };
             egui::ComboBox::from_id_salt(("codes", i.0, i.1)).width(w(240.0)).selected_text(shown).show_ui(ui, |ui| {
-                ui.selectable_value(text, String::new(), "(blank)");
+                choice |= ui.selectable_value(text, String::new(), "(blank)").clicked();
                 let head = d.code_table.first().cloned().unwrap_or_default();
                 // each choice once (a state has a row per county), and only
                 // those allowed by the field that narrows it
@@ -1465,13 +1487,14 @@ fn field_widget(ui: &mut egui::Ui, key: (&str, usize), d: &epi_data::project::Fi
                     }
                     // what else this choice fills, as a hint
                     let fills: Vec<String> = head.iter().zip(row).skip(1).map(|(h, c)| format!("{h}: {c}")).collect();
-                    ui.selectable_value(text, v.clone(), &v).on_hover_text(fills.join(", "));
+                    choice |= ui.selectable_value(text, v.clone(), &v).on_hover_text(fills.join(", ")).clicked();
                 }
             });
         }
         FieldType::Grid => grid_widget(ui, i, d, text),
         FieldType::Label | FieldType::Related | FieldType::Image | FieldType::Group | FieldType::Mirror => {}
     }
+    choice
 }
 
 /// A Grid field: a small table — a row per item, + Row, ✕ to remove.
@@ -1617,6 +1640,10 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         // closing: save the field being designed, as moving on does; if it
         // cannot be saved, ask before losing it
+        let message_open = !self.cc_dialogs.is_empty();
+        if message_open {
+            ui.disable();
+        }
         if ctx.input(|i| i.viewport().close_requested()) {
             if self.confirm.is_some() || !self.save_current() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -1681,24 +1708,24 @@ impl eframe::App for App {
                 i.consume_key(egui::Modifiers::COMMAND, egui::Key::F),
             )
         });
-        if find && self.mode == Mode::Enter {
+        if !message_open && find && self.mode == Mode::Enter {
             self.toggle_find();
         }
-        if save {
+        if !message_open && save {
             self.act("Saved", Entry::save);
         }
-        if new {
+        if !message_open && new {
             self.act("New record", |e| e.go(Position::New));
         }
-        if next {
+        if !message_open && next {
             self.act("Next record", Entry::next);
         }
-        if prev {
+        if !message_open && prev {
             self.act("Previous record", Entry::previous);
         }
         // a picture dropped on the window goes into this page's image field
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
-        if let (Some(path), Mode::Enter, Some(e)) = (dropped.first(), self.mode, &mut self.entry) {
+        if let (false, Some(path), Mode::Enter, Some(e)) = (message_open, dropped.first(), self.mode, &mut self.entry) {
             let page_id = e.form.pages.get(e.page).map(|p| p.page_id);
             let shown = e.shown();
             let slots: Vec<usize> = (0..e.form.fields.len())
@@ -1844,6 +1871,50 @@ fn main() -> eframe::Result {
 mod tests {
     use super::*;
 
+    // RunTimeView.NextRecord loads before running Record Before; Assign
+    // marks the view dirty and UnRollRecord saves it on departure.
+    #[test]
+    fn record_before_assignment_on_an_existing_record_is_saved_on_departure() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp-enter-tests");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("before-existing.db");
+        let _ = std::fs::remove_file(&file);
+        model::create_demo(&file).unwrap();
+        let mut app = App::new(Some(file.display().to_string()), Some("Outbreak".into()), None);
+        let e = app.entry.as_mut().unwrap();
+        let id = e.form.fields.iter().position(|f| f.def.name == "CaseID").unwrap();
+        let name = e.form.fields.iter().position(|f| f.def.name == "Name").unwrap();
+        e.buf[id] = "A1".into();
+        assert!(e.save().unwrap());
+        let gid = e.current_id().unwrap();
+        e.cc = checkcode::parse("Record\nBefore\nASSIGN Name = \"visited\"\nEnd-Before\nEnd-Record", "Outbreak");
+        assert!(e.go(Position::Record(0)).unwrap());
+        let ctx = egui::Context::default();
+        ctx.run_ui(Default::default(), |_| app.cc_events(&ctx)).textures_delta.clear();
+        let e = app.entry.as_mut().unwrap();
+        assert!(e.changed());
+        assert!(e.go(Position::New).unwrap());
+        assert_eq!(model::load(&e.project, &e.form, &gid).unwrap()[name], "visited");
+    }
+
+    #[test]
+    fn dialog_needs_a_new_keypress() {
+        let mut app = App::new(None, None, None);
+        let ctx = egui::Context::default();
+        app.cc_dialogs.push((String::new(), "Check this value".into()));
+        for (key, remaining) in [(egui::Key::Enter, 1), (egui::Key::Escape, 0)] {
+            let event = egui::Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+            let input = egui::RawInput { events: vec![event], ..Default::default() };
+            ctx.run_ui(input, |_| {
+                if key == egui::Key::Enter {
+                    app.cc_dialog_frame = ctx.cumulative_frame_nr();
+                }
+                app.cc_dialog_window(&ctx);
+            }).textures_delta.clear();
+            assert_eq!(app.cc_dialogs.len(), remaining);
+        }
+    }
+
     /// A message with GOTO, as CDC's samples write them: the message shows
     /// once; nothing runs while it is open; after OK the cursor is back in
     /// the field and the message does not come back by itself. A GOTO to a
@@ -1882,6 +1953,10 @@ mod tests {
         frame(&mut app, &ctx);
         assert_eq!(app.cc_dialogs.len(), 1);
         assert_eq!(app.cc_goto.as_deref(), Some("Age"));
+        let visit = app.entry.as_ref().unwrap().shown;
+        app.act("New", |e| e.go(Position::New));
+        assert_eq!(app.entry.as_ref().unwrap().shown, visit);
+        assert!(!app.save_current());
         frame(&mut app, &ctx);
         frame(&mut app, &ctx);
         assert_eq!(app.cc_dialogs.len(), 1, "modal: nothing more while it is open");
@@ -1937,7 +2012,8 @@ mod tests {
         let e = app.entry.as_mut().unwrap();
         e.buf[age] = "101".into();
         app.cc_focus = Some(age);
-        app.act("Saved", Entry::save);
+        app.toggle_find();
+        assert!(app.find.is_none());
         let e = app.entry.as_ref().unwrap();
         assert_eq!(model::load(&e.project, &e.form, &e.records[0].global_id).unwrap()[age], "40");
         assert_eq!(e.cc_out.dialogs.len(), 1);

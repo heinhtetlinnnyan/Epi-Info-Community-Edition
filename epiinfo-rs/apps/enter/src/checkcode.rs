@@ -213,6 +213,7 @@ pub fn parse(code: &str, form: &str) -> Program {
     let mut scope: Option<Scope> = None;
     let mut when: Option<When> = None;
     let mut stack: Vec<(Expr, Vec<Stmt>, Vec<Stmt>, bool)> = Vec::new();
+    let mut problem_start = 0;
     let mut body: Vec<Stmt> = Vec::new();
 
     fn push(stack: &mut [(Expr, Vec<Stmt>, Vec<Stmt>, bool)], body: &mut Vec<Stmt>, s: Stmt) {
@@ -243,12 +244,16 @@ pub fn parse(code: &str, form: &str) -> Program {
             // a subroutine: its body runs when CALLed
             "SUB" if when.is_none() => {
                 scope = Some(Scope::Sub(rest.trim().to_string()));
+                problem_start = p.problems.len();
                 when = Some(When::Before);
             }
             "END-SUB" => {
                 while let Some((c, t, e, _)) = stack.pop() {
                     p.problems.push(format!("an IF in {} has no END", describe(&scope)));
                     push(&mut stack, &mut body, Stmt::If { cond: c, then: t, otherwise: e });
+                }
+                if let Some(problem) = p.problems.get(problem_start) {
+                    body = vec![Stmt::Skipped(format!("{} block: {problem}", describe(&scope)))];
                 }
                 if let Some(s) = scope.take() {
                     p.blocks.push(Block { scope: s, when: When::Before, body: std::mem::take(&mut body) });
@@ -257,14 +262,26 @@ pub fn parse(code: &str, form: &str) -> Program {
             }
             "DEFINEVARIABLES" | "END-DEFINEVARIABLES" | "END-DEFINITIONS" | "DEFINITIONS" | "END-VIEW" | "END-FORM" if when.is_none() => {}
             "END-FIELD" | "END-PAGE" | "END-RECORD" => scope = None,
-            "BEFORE" if scope.is_some() && when.is_none() => when = Some(When::Before),
-            "AFTER" if scope.is_some() && when.is_none() => when = Some(When::After),
-            "CLICK" if scope.is_some() && when.is_none() => when = Some(When::Click),
+            "BEFORE" if scope.is_some() && when.is_none() => {
+                problem_start = p.problems.len();
+                when = Some(When::Before);
+            }
+            "AFTER" if scope.is_some() && when.is_none() => {
+                problem_start = p.problems.len();
+                when = Some(When::After);
+            }
+            "CLICK" if scope.is_some() && when.is_none() => {
+                problem_start = p.problems.len();
+                when = Some(When::Click);
+            }
             "END-BEFORE" | "END-AFTER" | "END-CLICK" => {
                 // close any IF left open, as Epi Info's reader forgives
                 while let Some((c, t, e, _)) = stack.pop() {
                     p.problems.push(format!("an IF in {} has no END", describe(&scope)));
                     push(&mut stack, &mut body, Stmt::If { cond: c, then: t, otherwise: e });
+                }
+                if let Some(problem) = p.problems.get(problem_start) {
+                    body = vec![Stmt::Skipped(format!("{} block: {problem}", describe(&scope)))];
                 }
                 if let (Some(s), Some(w)) = (scope.clone(), when) {
                     p.blocks.push(Block { scope: s, when: w, body: std::mem::take(&mut body) });
@@ -403,12 +420,17 @@ fn word_at(s: &str, at: usize, word: &str) -> bool {
 
 /// The first whole-word `word` at or after byte `from`, outside quotes.
 fn find_word(s: &str, word: &str, from: usize) -> Option<usize> {
-    let mut quoted = false;
+    let mut closing = None;
     for (at, c) in s.char_indices() {
-        if c == '"' {
-            quoted = !quoted;
+        if let Some(end) = closing {
+            if c == end { closing = None; }
+            continue;
         }
-        if !quoted && at >= from && word_at(s, at, word) {
+        if matches!(c, '"' | '[') {
+            closing = Some(if c == '[' { ']' } else { '"' });
+            continue;
+        }
+        if at >= from && word_at(s, at, word) {
             return Some(at);
         }
     }
@@ -690,6 +712,15 @@ Field Address
 	End-After
 End-Field
 "#;
+
+    #[test]
+    fn malformed_if_disables_its_block_only() {
+        let p = parse("Field Age\nAfter\nASSIGN A = 10\nIF Age > 1 THEN ASSIGN A = 20\nEnd-After\nEnd-Field\nField B\nAfter\nASSIGN C = 1\nEnd-After\nEnd-Field", "F");
+        assert_eq!(p.problems.len(), 1);
+        assert!(matches!(p.blocks[0].body.as_slice(), [Stmt::Skipped(_)]));
+        assert!(matches!(p.blocks[1].body.as_slice(), [Stmt::Assign { .. }]));
+        assert_eq!(one_per_line(&["ASSIGN [Week End] = 1".into()]), ["ASSIGN [Week End] = 1"]);
+    }
 
     #[test]
     fn reads_and_runs_epi_info_check_code() {
