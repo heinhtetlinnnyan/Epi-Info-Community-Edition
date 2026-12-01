@@ -343,6 +343,31 @@ pub struct RecordId {
     pub fkey: Option<String>,
 }
 
+/// Check code cut into its top-level blocks (Field … End-Field, Record …
+/// End-Record), each trimmed, sorted: two codes with the same blocks in
+/// another order compare equal.
+fn same_blocks(a: &str, b: &str) -> bool {
+    fn blocks(code: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut cur = String::new();
+        for line in code.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            cur.push_str(line);
+            cur.push('\n');
+            let up = line.to_ascii_uppercase();
+            if up == "END-FIELD" || up == "END-RECORD" || up == "END-PAGE" {
+                out.push(std::mem::take(&mut cur));
+            }
+        }
+        if !cur.trim().is_empty() {
+            out.push(cur);
+        }
+        out.sort();
+        out
+    }
+    let (x, y) = (blocks(a), blocks(b));
+    !y.is_empty() && x == y
+}
+
 /// The line above our designer's rules in a form's check code; what is
 /// above it is Epi Info's own code, kept as it was.
 pub const RULES_MARK: &str = "// Rules from the Epi Info Sieben designer (below this line; edit them there)";
@@ -1632,7 +1657,10 @@ impl Project {
         if let Some(at) = stored.find(RULES_MARK) {
             return Ok(stored[..at].trim_end().to_string());
         }
-        if stored.trim().is_empty() || stored.trim() == self.generated_check_code(form)?.trim() {
+        // no mark (made here before the mark, or by Epi Info): ours if it
+        // has exactly the blocks our rules make, in any order (moving a
+        // field reorders them)
+        if stored.trim().is_empty() || same_blocks(&stored, &self.generated_check_code(form)?) {
             return Ok(String::new());
         }
         Ok(stored)
@@ -1644,9 +1672,11 @@ impl Project {
     /// first.
     fn write_check_code(&self, form: &Form, foreign: &str) -> Result<(), DataError> {
         let ours = self.generated_check_code(form)?;
+        // our part always under the mark, so it is never taken for Epi
+        // Info's own code (and never run twice)
         let code = match (foreign.trim().is_empty(), ours.is_empty()) {
-            (true, _) => ours,
-            (false, true) => foreign.to_string(),
+            (_, true) => foreign.to_string(),
+            (true, false) => format!("{RULES_MARK}\n{ours}"),
             (false, false) => format!("{}\n\n{RULES_MARK}\n{ours}", foreign.trim_end()),
         };
         self.db.exec("UPDATE metaViews SET CheckCode = ?1 WHERE ViewId = ?2", &vals![code, form.view_id])?;
