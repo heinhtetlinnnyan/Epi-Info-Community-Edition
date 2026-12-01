@@ -265,7 +265,7 @@ impl Db {
             }
         }
         cfg.connect_timeout(std::time::Duration::from_secs(10));
-        cfg.application_name("Epi Info (Rust)");
+        cfg.application_name("Epi Info Sieben");
         let c = cfg.connect(postgres::NoTls).map_err(|e| DataError::Sql(format!("could not connect to the database: {e}")))?;
         Ok(Db { b: RefCell::new(Backend::Pg(c)) })
     }

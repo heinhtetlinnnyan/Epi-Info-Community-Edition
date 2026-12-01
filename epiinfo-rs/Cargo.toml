@@ -1,12 +1,12 @@
 [workspace]
 resolver = "2"
-members = ["crates/epi-stats", "crates/epi-data", "crates/epi-analysis", "crates/epi-graph", "crates/epi-ui", "apps/epi-cli", "apps/statcalc", "apps/analysis", "apps/enter", "apps/dashboard", "crates/epi-map"]
+members = ["crates/epi-stats", "crates/epi-data", "crates/epi-analysis", "crates/epi-graph", "crates/epi-ui", "apps/epi-cli", "apps/statcalc", "apps/analysis", "apps/enter", "apps/dashboard", "crates/epi-map", "apps/launcher"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 license = "Apache-2.0"
-repository = "https://github.com/jiraiya-hh/epi-info-community-edition-rust-rebuild"
+repository = "https://github.com/jiraiya-hh/epi-info-sieben-rust-rebuild"
 rust-version = "1.85"
 
 [workspace.dependencies]

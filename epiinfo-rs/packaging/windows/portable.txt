@@ -1,4 +1,4 @@
-This file makes Epi Info (Rust) portable.
+This file makes Epi Info Sieben portable.
 
 While it is here, beside the programs, everything they write goes into the
 Data folder next to them: projects, output, templates, map tiles and window

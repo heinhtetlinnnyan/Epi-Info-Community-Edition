@@ -1,14 +1,17 @@
 #!/bin/sh
-# Install Epi Info (Rust) for this user: programs in ~/.local/bin, menu
-# entries in ~/.local/share/applications. No administrator rights needed.
+# Install Epi Info Sieben for this user: programs in ~/.local/bin, one
+# "Epi Info Sieben" entry in the applications menu. No administrator rights needed.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
-mkdir -p "$HOME/.local/bin" "$HOME/.local/share/applications"
-for p in epi-enter epi-analysis epi-dashboard epi-statcalc epi; do
-  install -m 755 "$here/$p" "$HOME/.local/bin/$p"
+bin="$HOME/.local/bin"
+apps="$HOME/.local/share/applications"
+mkdir -p "$bin" "$apps"
+for p in epi-info epi-enter epi-analysis epi-dashboard epi-statcalc epi; do
+  install -m 755 "$here/$p" "$bin/$p"
 done
-for d in "$here"/*.desktop; do
-  install -m 644 "$d" "$HOME/.local/share/applications/"
-done
-echo "Installed. Find Epi Info in your applications menu, or run epi-enter."
-case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) echo "Note: add ~/.local/bin to your PATH to run them from a terminal." ;; esac
+# the full path, so the menu works even when ~/.local/bin is not on the PATH
+sed "s|@BIN@|$bin|" "$here/epi-info.desktop" > "$apps/epi-info.desktop"
+chmod 644 "$apps/epi-info.desktop"
+# version 0.1.0 had one menu entry per program; the start window replaces them
+rm -f "$apps/epi-enter.desktop" "$apps/epi-analysis.desktop" "$apps/epi-dashboard.desktop" "$apps/epi-statcalc.desktop"
+echo "Installed. Open \"Epi Info Sieben\" from your applications menu, or run $bin/epi-info."

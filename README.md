@@ -1,4 +1,4 @@
-# Epi Info Community Edition — Rust Rebuild
+# Epi Info Sieben — Rust Rebuild
 
 > **Independent project — not CDC.** This is an independent rebuild. It is not
 > made, endorsed, reviewed or supported by the U.S. Centers for Disease Control

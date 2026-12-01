@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Epi Info Sieben
+Comment=Forms, data entry, analysis, dashboards, maps and StatCalc
+Exec=@BIN@/epi-info
+Terminal=false
+Categories=Science;Education;MedicalSoftware;

@@ -50,6 +50,10 @@ struct Shot {
 
 impl App {
     fn new(file: Option<String>, shot: Option<PathBuf>) -> App {
+        // a project or data file (from the start window) is the data, not
+        // a saved dashboard
+        let data = file.clone().filter(|f| !f.to_ascii_lowercase().ends_with(".pgm"));
+        let file = if data.is_some() { None } else { file };
         let mut app = App {
             dash: Dashboard::default(),
             file: file.clone().unwrap_or_else(|| DEFAULT_FILE.into()),
@@ -68,6 +72,10 @@ impl App {
         };
         if file.is_some() {
             app.open_file();
+        }
+        if let Some(d) = data {
+            app.dash.source = d;
+            app.open_data();
         }
         app
     }
@@ -143,6 +151,9 @@ impl App {
 
     fn open_data(&mut self) {
         self.parts = epi_data::parts(&self.data_path()).unwrap_or_default();
+        if !self.parts.is_empty() && self.data_path().is_file() {
+            epi_ui::recent::add(&self.data_path());
+        }
         if !self.parts.is_empty() && !self.parts.iter().any(|p| p.eq_ignore_ascii_case(self.dash.form.trim())) {
             self.dash.form = self.parts[0].clone();
         }
@@ -627,9 +638,11 @@ fn main() -> eframe::Result {
     // portable (portable.txt beside the program): everything in Data/
     let portable = epi_ui::portable::setup();
     let mut args = std::env::args().skip(1);
-    let (mut file, mut shot, mut theme) = (None, None, None);
+    let (mut file, mut shot, mut theme, mut map) = (None, None, None, false);
     while let Some(a) = args.next() {
         match a.as_str() {
+            // the start window's Create maps: open with a map card ready
+            "--map" => map = true,
             "--screenshot" => shot = args.next().map(PathBuf::from),
             "--theme" => {
                 theme = match args.next().as_deref() {
@@ -642,7 +655,7 @@ fn main() -> eframe::Result {
         }
     }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title("Dashboard — Epi Info (Rust)").with_inner_size([1280.0, 860.0]).with_min_inner_size([700.0, 500.0]),
+        viewport: egui::ViewportBuilder::default().with_title("Dashboard — Epi Info Sieben").with_inner_size([1280.0, 860.0]).with_min_inner_size([700.0, 500.0]),
         persist_window: shot.is_none(),
         persistence_path: epi_ui::portable::settings(&portable, "dashboard"),
         ..Default::default()
@@ -656,7 +669,12 @@ fn main() -> eframe::Result {
             if let Some(t) = theme {
                 cc.egui_ctx.set_theme(t);
             }
-            Ok(Box::new(App::new(file, shot)))
+            let mut app = App::new(file, shot);
+            if map {
+                app.dash.cards.push(Card::new(Kind::Map));
+                app.editing = Some(app.dash.cards.len() - 1);
+            }
+            Ok(Box::new(app))
         }),
     )
 }

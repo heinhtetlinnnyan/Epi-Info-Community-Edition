@@ -1,7 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Epi Info Analysis
-Comment=Analyse data: frequencies, tables, regression, graphs, maps
-Exec=epi-analysis %f
-Terminal=false
-Categories=Science;Education;MedicalSoftware;

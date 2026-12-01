@@ -1,4 +1,4 @@
-# Epi Info Community Edition — Rust Rebuild
+# Epi Info Sieben — Rust Rebuild
 
 > **Independent project — not CDC.** This is an independent rebuild. It is not
 > made, endorsed, reviewed or supported by the U.S. Centers for Disease Control
@@ -9,7 +9,7 @@
 
 [Epi Info 7](https://github.com/Epi-Info/Epi-Info-Community-Edition) with a new
 engine: Rust instead of Windows .NET. It runs on Windows, macOS and Linux,
-offline.
+offline. ("Sieben" is German for seven.)
 
 Same forms, same files, same commands. Every number is checked against CDC's
 own code, R and CDC's sample projects.
@@ -18,6 +18,11 @@ own code, R and CDC's sample projects.
 - **Work on it:** [DEVELOPING.md](DEVELOPING.md).
 
 ## What's in it
+
+**The start window** (`epi-info`)
+
+- One button for each tool, as in Epi Info 7, and your recent projects:
+  open one straight into Enter, Analysis or the Dashboard.
 
 **Enter and the Form Designer** (`epi-enter`)
 
@@ -100,6 +105,7 @@ Rust 1.95 or newer. On Ubuntu: `sudo apt install rustc-1.97 cargo-1.97`.
 
 ```bash
 cargo test
+cargo run -p launcher
 cargo run -p enter
 cargo run -p analysis -- oswego.pgm --run
 cargo run -p epi-cli -- tables Sample.mdb --form Oswego VANILLA ILL

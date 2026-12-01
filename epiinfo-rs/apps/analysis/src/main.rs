@@ -194,8 +194,25 @@ impl App {
             files: Default::default(),
         };
         if let Some(f) = file {
-            app.path = f.display().to_string();
-            app.open();
+            if is_program(&f) {
+                app.path = f.display().to_string();
+                app.open();
+            } else {
+                // a project or data file (from the start window): read it
+                epi_ui::recent::add(&f);
+                // a project with several forms: start with the first; the
+                // status names the others
+                let parts = epi_data::parts(&f).unwrap_or_default();
+                app.program = match parts.first() {
+                    Some(form) if parts.len() > 1 => format!("READ {{{}}}:{form}\n", f.display()),
+                    _ => format!("READ {{{}}}\n", f.display()),
+                };
+                app.status = if parts.len() > 1 {
+                    format!("Press Run (Ctrl+Enter) to read the data. Other forms here: {}.", parts[1..].join(", "))
+                } else {
+                    "Press Run (Ctrl+Enter) to read the data, then add commands below.".into()
+                };
+            }
         }
         if run {
             app.run();
@@ -959,6 +976,11 @@ impl eframe::App for App {
     }
 }
 
+/// An Analysis program (.pgm or plain text), not data to read.
+fn is_program(f: &std::path::Path) -> bool {
+    !matches!(f.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref(), Some("db" | "sqlite" | "mdb" | "csv" | "xlsx" | "xls" | "xlsm" | "ods"))
+}
+
 fn main() -> eframe::Result {
     // portable (portable.txt beside the program): everything in Data/
     let portable = epi_ui::portable::setup();
@@ -982,7 +1004,7 @@ fn main() -> eframe::Result {
     }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Analysis — Epi Info (Rust)")
+            .with_title("Analysis — Epi Info Sieben")
             .with_inner_size([1280.0, 860.0])
             .with_min_inner_size([900.0, 600.0]),
         persist_window: shot.is_none(),

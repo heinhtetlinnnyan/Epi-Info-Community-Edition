@@ -1,7 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Epi Info StatCalc
-Comment=Statistical calculators
-Exec=epi-statcalc %f
-Terminal=false
-Categories=Science;Education;MedicalSoftware;

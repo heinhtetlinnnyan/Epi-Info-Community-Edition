@@ -1,4 +1,4 @@
-Epi Info Community Edition — Rust Rebuild (Linux)
+Epi Info Sieben — Rust Rebuild (Linux)
 
 INDEPENDENT PROJECT — NOT CDC. This is an independent rebuild. It is not
 made, endorsed, reviewed or supported by the U.S. Centers for Disease Control
@@ -8,8 +8,11 @@ used here only to say where this work comes from. CDC's official Epi Info:
 https://www.cdc.gov/epiinfo
 
 Run ./install.sh to install for yourself (no root): the programs go to
-~/.local/bin and the apps appear in your applications menu. Or run the
-programs straight from this folder:
+~/.local/bin and "Epi Info Sieben" appears in your applications menu. Or run
+./epi-info straight from this folder.
+
+epi-info opens the start window, with a button for each tool and your
+recent projects. Each tool is also a program of its own:
 
   epi-enter      Make forms and enter data (Form Designer included)
   epi-analysis   Analysis

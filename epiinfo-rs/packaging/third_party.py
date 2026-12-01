@@ -43,7 +43,7 @@ for i in sorted(seen, key=lambda x: (pkgs[x]["name"], pkgs[x]["version"])):
 sys.stdout.reconfigure(encoding="utf-8")
 out = sys.stdout
 out.write("THIRD-PARTY LICENCES\n====================\n\n")
-out.write("Epi Info Community Edition — Rust Rebuild is built from these open-source\n")
+out.write("Epi Info Sieben — Rust Rebuild is built from these open-source\n")
 out.write("Rust libraries. Their licences and notices follow.\n\n")
 out.write(f"Libraries ({len(rows)})\n" + "-" * 20 + "\n")
 out.write("\n".join(rows) + "\n\n")

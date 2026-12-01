@@ -1,0 +1,17 @@
+[package]
+name = "launcher"
+description = "Epi Info's start window, rebuilt in Rust with egui: one place to open every tool"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+# egui 0.37 needs Rust 1.95+
+rust-version = "1.95"
+
+[[bin]]
+name = "epi-info"
+path = "src/main.rs"
+
+[dependencies]
+epi-ui.workspace = true
+eframe = { workspace = true, features = ["persistence"] }
+image.workspace = true

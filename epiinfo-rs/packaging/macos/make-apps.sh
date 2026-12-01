@@ -3,7 +3,7 @@
 set -e
 bin=$1; out=$2; version=$3
 mkdir -p "$out"
-for spec in "epi-enter:Epi Info Enter" "epi-analysis:Epi Info Analysis" "epi-dashboard:Epi Info Dashboard" "epi-statcalc:Epi Info StatCalc"; do
+for spec in "epi-info:Epi Info Sieben" "epi-enter:Epi Info Enter" "epi-analysis:Epi Info Analysis" "epi-dashboard:Epi Info Dashboard" "epi-statcalc:Epi Info StatCalc"; do
   exe=${spec%%:*}; name=${spec#*:}
   app="$out/$name.app"
   mkdir -p "$app/Contents/MacOS"

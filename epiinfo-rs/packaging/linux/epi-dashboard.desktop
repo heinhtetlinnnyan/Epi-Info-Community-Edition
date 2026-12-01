@@ -1,7 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Epi Info Dashboard
-Comment=Live frequencies, tables, charts and maps
-Exec=epi-dashboard %f
-Terminal=false
-Categories=Science;Education;MedicalSoftware;

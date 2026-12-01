@@ -193,6 +193,9 @@ impl App {
         }
         match Project::open(&self.resolved()) {
             Ok(p) => {
+                if !epi_data::db::is_url(&self.path) {
+                    epi_ui::recent::add(&self.resolved());
+                }
                 self.forms = p.form_names().unwrap_or_default();
                 let pick = form.map(str::to_string).or_else(|| self.forms.first().cloned());
                 match pick {
@@ -1280,7 +1283,7 @@ fn main() -> eframe::Result {
     }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Enter — Epi Info (Rust)")
+            .with_title("Enter — Epi Info Sieben")
             .with_inner_size([1240.0, 800.0])
             .with_min_inner_size([700.0, 500.0]),
         persist_window: shot.is_none(),

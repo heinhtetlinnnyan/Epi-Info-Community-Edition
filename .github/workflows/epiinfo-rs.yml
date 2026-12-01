@@ -62,15 +62,16 @@ jobs:
         shell: bash
         run: |
           cargo build --release --workspace --bins
-          mkdir -p dist/EpiInfo
-          for p in epi-enter epi-analysis epi-dashboard epi-statcalc epi; do cp "target/release/$p.exe" dist/EpiInfo/; done
-          cp packaging/windows/portable.txt packaging/windows/README.txt dist/EpiInfo/
-          OUT=dist/EpiInfo
+          mkdir -p dist/EpiInfoSieben
+          for p in epi-enter epi-analysis epi-dashboard epi-statcalc epi; do cp "target/release/$p.exe" dist/EpiInfoSieben/; done
+          cp target/release/epi-info.exe dist/EpiInfoSieben/EpiInfoSieben.exe
+          cp packaging/windows/portable.txt packaging/windows/README.txt dist/EpiInfoSieben/
+          OUT=dist/EpiInfoSieben
           # licence, notice (independent of CDC), libraries' licences, fonts
           (python3 packaging/third_party.py || python packaging/third_party.py) > "$OUT/THIRD-PARTY-LICENSES.txt"
           cp LICENSE NOTICE crates/epi-ui/assets/fonts/OFL-*.txt "$OUT/"
-          mkdir -p dist/EpiInfo/Data
-          cd dist && 7z a -tzip "EpiInfo-${VERSION}-windows-portable.zip" EpiInfo > /dev/null
+          mkdir -p dist/EpiInfoSieben/Data
+          cd dist && 7z a -tzip "EpiInfoSieben-${VERSION}-windows-portable.zip" EpiInfoSieben > /dev/null
 
       - name: build (macOS)
         if: matrix.kind == 'macos'
@@ -78,33 +79,33 @@ jobs:
           cargo build --release --workspace --bins --target aarch64-apple-darwin
           cargo build --release --workspace --bins --target x86_64-apple-darwin
           mkdir -p dist/universal
-          for p in epi-enter epi-analysis epi-dashboard epi-statcalc epi; do
+          for p in epi-info epi-enter epi-analysis epi-dashboard epi-statcalc epi; do
             lipo -create -output "dist/universal/$p" "target/aarch64-apple-darwin/release/$p" "target/x86_64-apple-darwin/release/$p"
           done
-          sh packaging/macos/make-apps.sh dist/universal "dist/Epi Info" "$VERSION"
-          cp packaging/macos/README.txt "dist/Epi Info/"
-          OUT="dist/Epi Info"
+          sh packaging/macos/make-apps.sh dist/universal "dist/Epi Info Sieben" "$VERSION"
+          cp packaging/macos/README.txt "dist/Epi Info Sieben/"
+          OUT="dist/Epi Info Sieben"
           # licence, notice (independent of CDC), libraries' licences, fonts
           (python3 packaging/third_party.py || python packaging/third_party.py) > "$OUT/THIRD-PARTY-LICENSES.txt"
           cp LICENSE NOTICE crates/epi-ui/assets/fonts/OFL-*.txt "$OUT/"
-          cd dist && ditto -c -k --keepParent "Epi Info" "EpiInfo-${VERSION}-macos.zip"
+          cd dist && ditto -c -k --keepParent "Epi Info Sieben" "EpiInfoSieben-${VERSION}-macos.zip"
 
       - name: build (Linux)
         if: matrix.kind == 'linux'
         run: |
           cargo build --release --workspace --bins
-          mkdir -p "dist/epiinfo-${VERSION}"
-          for p in epi-enter epi-analysis epi-dashboard epi-statcalc epi; do cp "target/release/$p" "dist/epiinfo-${VERSION}/"; done
-          cp packaging/linux/*.desktop packaging/linux/install.sh packaging/linux/README.txt "dist/epiinfo-${VERSION}/"
-          OUT="dist/epiinfo-${VERSION}"
+          mkdir -p "dist/epiinfo-sieben-${VERSION}"
+          for p in epi-info epi-enter epi-analysis epi-dashboard epi-statcalc epi; do cp "target/release/$p" "dist/epiinfo-sieben-${VERSION}/"; done
+          cp packaging/linux/*.desktop packaging/linux/install.sh packaging/linux/README.txt "dist/epiinfo-sieben-${VERSION}/"
+          OUT="dist/epiinfo-sieben-${VERSION}"
           # licence, notice (independent of CDC), libraries' licences, fonts
           (python3 packaging/third_party.py || python packaging/third_party.py) > "$OUT/THIRD-PARTY-LICENSES.txt"
           cp LICENSE NOTICE crates/epi-ui/assets/fonts/OFL-*.txt "$OUT/"
-          cd dist && tar czf "EpiInfo-${VERSION}-linux-x86_64.tar.gz" "epiinfo-${VERSION}"
+          cd dist && tar czf "EpiInfoSieben-${VERSION}-linux-x86_64.tar.gz" "epiinfo-sieben-${VERSION}"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: EpiInfo-${{ matrix.kind }}
+          name: EpiInfoSieben-${{ matrix.kind }}
           path: |
             epiinfo-rs/dist/*.zip
             epiinfo-rs/dist/*.tar.gz
@@ -122,5 +123,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --title "Epi Info (Rust) $GITHUB_REF_NAME" \
-            --notes "Independent project, not CDC: not made, endorsed or supported by the U.S. Centers for Disease Control and Prevention; Epi Info is CDC's trademark, used only to say where this work comes from (see NOTICE). Windows: unzip EpiInfo-*-windows-portable.zip anywhere (USB too) and run; nothing to install, no admin rights. macOS: unzip, drag the apps to Applications, right-click → Open the first time. Linux: untar and run ./install.sh (no root)."
+          gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --title "Epi Info Sieben $GITHUB_REF_NAME" \
+            --notes "Independent project, not CDC: not made, endorsed or supported by the U.S. Centers for Disease Control and Prevention; Epi Info is CDC's trademark, used only to say where this work comes from (see NOTICE). Windows: unzip EpiInfoSieben-*-windows-portable.zip anywhere and run EpiInfoSieben.exe; nothing to install, no admin rights. macOS: unzip, drag the apps to Applications, open Epi Info Sieben, right-click → Open the first time. Linux: untar and run ./install.sh (no root)."

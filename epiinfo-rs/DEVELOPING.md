@@ -1,4 +1,4 @@
-# Epi Info Community Edition — Rust Rebuild: developer guide
+# Epi Info Sieben — Rust Rebuild: developer guide
 
 > **Independent project — not CDC.** This is an independent rebuild. It is not
 > made, endorsed, reviewed or supported by the U.S. Centers for Disease Control
@@ -62,6 +62,7 @@ Five rules guided the work:
 
 | Program | What it is |
 |---|---|
+| `epi-info` | The start window: a button per tool, recent projects |
 | `epi-enter` | Enter, with the Form Designer built in |
 | `epi-analysis` | The Analysis window |
 | `epi-dashboard` | The Dashboard |
@@ -109,6 +110,7 @@ Rust 1.95 or newer.
 ```bash
 cd epiinfo-rs
 cargo test
+cargo run -p launcher     # the start window
 cargo run -p enter        # Enter and the Form Designer
 cargo run -p analysis
 cargo run -p dashboard
@@ -148,11 +150,11 @@ The CDC and R results are saved in the repository, so tests need neither.
 Each push to `rust-rebuild` builds the downloads. A tag such as `v0.1.0`
 publishes them as a Release.
 
-- **Windows:** a zip. Unzip and run. `portable.txt` keeps everything in the
+- **Windows:** a zip. Unzip and run `EpiInfoSieben.exe`. `portable.txt` keeps everything in the
   `Data` folder beside the programs.
 - **macOS:** `.app` bundles for Apple and Intel chips. Unsigned, so
   right-click → Open the first time.
-- **Linux:** the programs, menu entries and `install.sh`.
+- **Linux:** the programs, one menu entry and `install.sh`.
 
 ## Open work
 

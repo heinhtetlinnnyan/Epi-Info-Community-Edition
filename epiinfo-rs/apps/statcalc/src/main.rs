@@ -235,7 +235,7 @@ fn main() -> eframe::Result {
     }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("StatCalc — Epi Info (Rust)")
+            .with_title("StatCalc — Epi Info Sieben")
             .with_inner_size([1100.0, 800.0])
             .with_min_inner_size([820.0, 580.0]),
         // Screenshot runs use the default size and leave the saved one alone.

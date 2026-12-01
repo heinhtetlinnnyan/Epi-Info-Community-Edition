@@ -1,4 +1,4 @@
-Epi Info Community Edition — Rust Rebuild (portable, Windows)
+Epi Info Sieben — Rust Rebuild (portable, Windows)
 ================================================
 
 INDEPENDENT PROJECT — NOT CDC. This is an independent rebuild. It is not
@@ -9,8 +9,11 @@ used here only to say where this work comes from. CDC's official Epi Info:
 https://www.cdc.gov/epiinfo
 
 Nothing to install. Unzip this folder anywhere (a USB stick, Desktop, a
-shared drive) and double-click a program:
+shared drive) and double-click EpiInfoSieben.exe. Its start window has a
+button for each tool and lists your recent projects. Each tool is also a
+program of its own:
 
+  EpiInfoSieben.exe  The start window
   epi-enter.exe      Make forms and enter data (Form Designer included)
   epi-analysis.exe   Analysis: READ, FREQ, TABLES, MEANS, LOGISTIC, GRAPH, MAP…
   epi-dashboard.exe  Dashboard: frequencies, tables, charts and maps, refreshed live
@@ -26,5 +29,5 @@ import…" to bring one in for data entry.
 If Windows says "Windows protected your PC", click "More info", then "Run
 anyway": the programs are not signed by a company certificate.
 
-Source: https://github.com/jiraiya-hh/epi-info-community-edition-rust-rebuild (branch rust-rebuild)
+Source: https://github.com/jiraiya-hh/epi-info-sieben-rust-rebuild (branch rust-rebuild)
 Licence: Apache-2.0
