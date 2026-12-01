@@ -39,6 +39,13 @@ own code, R and CDC's sample projects.
 - Rules: show only if, calculate, check, starts as.
 - Templates, forms from Excel, questions side by side, group boxes, a data
   dictionary, and a printed blank form for paper collection.
+- Find records as Epi Info does: pick fields, type what to look for
+  (`Smith OR Doe`, `*heart*`, `<10`, `(+)`), open one from the list.
+- Open the form in the Dashboard, on a map or as a line list, from Enter's
+  toolbar.
+- Nothing typed is lost: if Enter stops before a record is saved, it offers
+  the record back next time. Stops are written to a log in the settings
+  folder.
 - Projects in a SQLite file, or on a PostgreSQL server for several people at
   once. Old Epi Info `.mdb` projects open directly.
 

@@ -203,6 +203,8 @@ impl eframe::App for StatCalcApp {
 fn main() -> eframe::Result {
     // portable (portable.txt beside the program): everything in Data/
     let portable = epi_ui::portable::setup();
+    // a stop on a bug is written to logs/statcalc.log in the settings folder
+    epi_ui::crash::install("statcalc");
     let mut args = std::env::args().skip(1);
     let mut shot = None;
     let mut start = None;

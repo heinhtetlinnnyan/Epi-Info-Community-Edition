@@ -984,6 +984,8 @@ fn is_program(f: &std::path::Path) -> bool {
 fn main() -> eframe::Result {
     // portable (portable.txt beside the program): everything in Data/
     let portable = epi_ui::portable::setup();
+    // a stop on a bug is written to logs/analysis.log in the settings folder
+    epi_ui::crash::install("analysis");
     let mut args = std::env::args().skip(1);
     let (mut file, mut run, mut shot, mut theme, mut dialog, mut save_output) = (None, false, None, None, None, false);
     while let Some(a) = args.next() {

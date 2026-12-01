@@ -343,6 +343,27 @@ pub struct RecordId {
     pub fkey: Option<String>,
 }
 
+/// A stored cell as the field's value (shared by load and load_all).
+fn stored_value(kind: FieldType, v: Val) -> FieldValue {
+    match (kind, v) {
+        (_, Val::Null) => FieldValue::Missing,
+        (FieldType::Number, Val::Real(x)) => FieldValue::Number(x),
+        (FieldType::Number, Val::Int(i)) => FieldValue::Number(i as f64),
+        (FieldType::Checkbox | FieldType::YesNo, Val::Int(i)) => FieldValue::Bool(i != 0),
+        (FieldType::Option, Val::Int(i)) => FieldValue::Choice(i),
+        (FieldType::Date, Val::Text(t)) => match Date::parse(&t).or_else(|| DateTime::parse(&t).map(|d| d.date())) {
+            Some(d) => FieldValue::Date(d),
+            None => FieldValue::Text(t),
+        },
+        (FieldType::DateTime, Val::Text(t)) => DateTime::parse(&t).map_or(FieldValue::Text(t), FieldValue::DateTime),
+        (_, Val::Text(t)) => FieldValue::Text(t),
+        (_, Val::Real(x)) => FieldValue::Number(x),
+        (_, Val::Int(i)) => FieldValue::Number(i as f64),
+        (FieldType::Image, Val::Blob(b)) => FieldValue::Image(b),
+        (_, Val::Blob(_)) => FieldValue::Missing,
+    }
+}
+
 fn q(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
@@ -1164,24 +1185,43 @@ impl Project {
         let mut out = Vec::new();
         for f in form.fields.iter().filter(|f| f.def.kind.has_data()) {
             let v = self.db.value(&format!("SELECT {} FROM {} WHERE GlobalRecordId = ?1", q(&f.def.name), q(&form.page_table(f.page_id))), &vals![global_id])?;
-            let val = match (f.def.kind, v) {
-                (_, Val::Null) => FieldValue::Missing,
-                (FieldType::Number, Val::Real(x)) => FieldValue::Number(x),
-                (FieldType::Number, Val::Int(i)) => FieldValue::Number(i as f64),
-                (FieldType::Checkbox | FieldType::YesNo, Val::Int(i)) => FieldValue::Bool(i != 0),
-                (FieldType::Option, Val::Int(i)) => FieldValue::Choice(i),
-                (FieldType::Date, Val::Text(t)) => match Date::parse(&t).or_else(|| DateTime::parse(&t).map(|d| d.date())) {
-                    Some(d) => FieldValue::Date(d),
-                    None => FieldValue::Text(t),
-                },
-                (FieldType::DateTime, Val::Text(t)) => DateTime::parse(&t).map_or(FieldValue::Text(t), FieldValue::DateTime),
-                (_, Val::Text(t)) => FieldValue::Text(t),
-                (_, Val::Real(x)) => FieldValue::Number(x),
-                (_, Val::Int(i)) => FieldValue::Number(i as f64),
-                (FieldType::Image, Val::Blob(b)) => FieldValue::Image(b),
-                (_, Val::Blob(_)) => FieldValue::Missing,
-            };
-            out.push((f.def.name.clone(), val));
+            out.push((f.def.name.clone(), stored_value(f.def.kind, v)));
+        }
+        Ok(out)
+    }
+
+    /// Every record's values at once (for Find and lists): one query per
+    /// page table, not one per field and record. Keyed by GlobalRecordId;
+    /// values in the form's field order, data fields only.
+    pub fn load_all(&self, form: &Form) -> Result<std::collections::HashMap<String, Vec<(String, FieldValue)>>, DataError> {
+        let mut out: std::collections::HashMap<String, Vec<(String, FieldValue)>> = std::collections::HashMap::new();
+        for r in self.records(form)? {
+            out.insert(r.global_id, Vec::new());
+        }
+        let data: Vec<&StoredField> = form.fields.iter().filter(|f| f.def.kind.has_data()).collect();
+        let mut by_page: Vec<(i64, Vec<&StoredField>)> = Vec::new();
+        for f in &data {
+            match by_page.iter_mut().find(|(p, _)| *p == f.page_id) {
+                Some((_, v)) => v.push(f),
+                None => by_page.push((f.page_id, vec![f])),
+            }
+        }
+        let mut cells: std::collections::HashMap<(String, String), FieldValue> = std::collections::HashMap::new();
+        for (page, fields) in &by_page {
+            let cols: Vec<String> = fields.iter().map(|f| q(&f.def.name)).collect();
+            let sql = format!("SELECT GlobalRecordId, {} FROM {}", cols.join(", "), q(&form.page_table(*page)));
+            for row in self.db.rows(&sql, &[])? {
+                let gid = txt(&row[0]);
+                for (k, f) in fields.iter().enumerate() {
+                    cells.insert((gid.clone(), f.def.name.clone()), stored_value(f.def.kind, row[k + 1].clone()));
+                }
+            }
+        }
+        for (gid, vals) in out.iter_mut() {
+            for f in &data {
+                let v = cells.remove(&(gid.clone(), f.def.name.clone())).unwrap_or(FieldValue::Missing);
+                vals.push((f.def.name.clone(), v));
+            }
         }
         Ok(out)
     }

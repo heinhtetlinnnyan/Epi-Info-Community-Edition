@@ -150,7 +150,7 @@ cargo-1.97 run -p launcher
 | 1 Main menu | ◐ | Start window with every tool and recent projects. Missing: Help (a link to a user guide), Options, logs. |
 | 2 Form Designer | ✅ | Every field type but the Command button; templates; forms from Excel; paper layout; data dictionary. |
 | 3 Check Code | ◐ | Rules: show only if, calculate, check, starts as. They are saved as Epi Info Check Code, so Epi Info 7 can read them. Missing: the rest of the language in chapter 3 (for example AUTOSEARCH). |
-| 4 Enter | ◐ | Entry, related forms, Grid, Mirror, Codes, GPS, photos, delete/undelete. **Missing: Find (search records), and the toolbar links to the Dashboard, the map and a line list.** |
+| 4 Enter | ✅ | Entry, related forms, Grid, Mirror, Codes, GPS, photos, delete/undelete, Find, and toolbar links to the Dashboard, the map and a line list. Missing: printing a form with a record's data. |
 | 5 Web Survey | ✗ | Open work. |
 | 6 Companion for Android | ✗ | Open work. |
 | 7 Data Packager | ✗ | Open work. |
@@ -168,31 +168,27 @@ cargo-1.97 run -p launcher
 In order of value to someone in the field. Each item names the guide
 chapter and the CDC code to read first.
 
-1. **Find records in Enter.** The guide makes this one of Enter's three
-   jobs, beside new and edit. Search on one or more fields, show the
-   matches, and open one. (Ch. 4; `Epi.Enter`, the Find dialog.)
-2. **Enter's toolbar links.** Open the current project in the
-   Dashboard, on a map, or as a line list, with one click. The start
-   window already knows how to launch the tools beside it; reuse that.
-   (Ch. 4, "Toolbar".)
-3. **The rest of Check Code.** Work through chapter 3 command by command.
+Done in 0.1.3: Find records, Enter's toolbar links, and crash recovery
+(the record being typed is kept and offered back; stops are logged).
+
+1. **The rest of Check Code.** Work through chapter 3 command by command.
    Add each to the rules builder only if it can be said in plain words;
    otherwise keep a small code editor for it. (Ch. 3;
    `Epi.Core.EnterInterpreter`.)
-4. **Dashboard: Defined Variables and per-card filters.** Recoding inside
+2. **Dashboard: Defined Variables and per-card filters.** Recoding inside
    the Dashboard is how non-programmers make age groups. Then the
    regression gadgets. (Ch. 8; `EpiDashboard/Gadgets`.)
-5. **Maps: layers and case clusters.** A map built from several layers,
+3. **Maps: layers and case clusters.** A map built from several layers,
    and points opened from Enter's records. (Ch. 10;
    `Epi.Windows.Mapping`.)
-6. **Help in the start window.** A link to a short user guide of our own.
+4. **Help in the start window.** A link to a short user guide of our own.
    Don't link CDC's guide as if it were ours.
-7. **AnthStat and the Nutrition project.** Child growth references; check
+5. **AnthStat and the Nutrition project.** Child growth references; check
    them against WHO's published tables and R's `anthro` package. (Ch. 11.)
-8. **Web Survey, Android, Data Packager.** Large pieces. Each needs its
+6. **Web Survey, Android, Data Packager.** Large pieces. Each needs its
    own design note before any code, because each brings a network and
    data-protection questions. (Ch. 5–7.)
-9. **Translations.** Spanish and French first, as in Epi Info; Burmese
+7. **Translations.** Spanish and French first, as in Epi Info; Burmese
    and others are welcome.
 
 ---
@@ -203,7 +199,9 @@ chapter and the CDC code to read first.
   before writing.
 - Decide the check first: CDC's code, R, CDC's samples.
 - Store it as Epi Info stores it.
-- Keep the window simple. Check before saving. Nothing half-saved.
+- Keep the window simple. Check before saving. Nothing half-saved, and
+  nothing typed lost: save as people move on, keep a recovery copy, log
+  any stop.
 - Look at it with `--screenshot`, light and dark.
 - Update the README in plain words, without clutter.
 - Say where we differ, with the evidence.

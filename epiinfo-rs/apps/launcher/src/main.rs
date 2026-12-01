@@ -29,32 +29,6 @@ const TOOLS: [Tool; 5] = [
     Tool { title: "StatCalc", what: "Sample sizes and summary-data calculators", exe: "epi-statcalc", mac_app: "Epi Info StatCalc", args: &[] },
 ];
 
-/// Start a tool with these arguments. Looks beside this program first (the
-/// Windows folder, ~/.local/bin, a .app's own folder), then beside this
-/// .app on macOS, then the PATH.
-fn launch(exe: &str, mac_app: &str, args: &[String]) -> Result<(), String> {
-    let me = std::env::current_exe().map_err(|e| e.to_string())?;
-    let here = me.parent().map(Path::to_path_buf).unwrap_or_default();
-    let beside = here.join(format!("{exe}{}", std::env::consts::EXE_SUFFIX));
-    if beside.is_file() {
-        return spawn(std::process::Command::new(&beside).args(args), exe);
-    }
-    if cfg!(target_os = "macos") {
-        // Epi Info.app/Contents/MacOS/epi-info → the folder holding the .apps
-        if let Some(folder) = here.ancestors().nth(3) {
-            let app = folder.join(format!("{mac_app}.app"));
-            if app.is_dir() {
-                return spawn(std::process::Command::new("open").arg("-n").arg("-a").arg(&app).arg("--args").args(args), mac_app);
-            }
-        }
-    }
-    spawn(std::process::Command::new(exe).args(args), exe)
-}
-
-fn spawn(cmd: &mut std::process::Command, name: &str) -> Result<(), String> {
-    cmd.spawn().map(|_| ()).map_err(|e| format!("Could not start {name}: {e}. Is it in the same folder as this program?"))
-}
-
 struct App {
     recent: Vec<PathBuf>,
     status: String,
@@ -85,7 +59,7 @@ impl App {
         if let Some(f) = file {
             args.push(f.display().to_string());
         }
-        self.status = match launch(t.exe, t.mac_app, &args) {
+        self.status = match epi_ui::launch::launch(t.exe, t.mac_app, &args) {
             Ok(()) => format!("Opening {}…", t.title),
             Err(e) => e,
         };
@@ -229,6 +203,8 @@ impl eframe::App for App {
 fn main() -> eframe::Result {
     // portable (portable.txt beside the program): everything in Data/
     let portable = epi_ui::portable::setup();
+    // a stop on a bug is written to logs/launcher.log in the settings folder
+    epi_ui::crash::install("launcher");
     let mut args = std::env::args().skip(1);
     let (mut shot, mut theme) = (None, None);
     while let Some(a) = args.next() {

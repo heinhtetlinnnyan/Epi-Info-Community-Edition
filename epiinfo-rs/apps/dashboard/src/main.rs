@@ -637,12 +637,19 @@ impl eframe::App for App {
 fn main() -> eframe::Result {
     // portable (portable.txt beside the program): everything in Data/
     let portable = epi_ui::portable::setup();
+    // a stop on a bug is written to logs/dashboard.log in the settings folder
+    epi_ui::crash::install("dashboard");
     let mut args = std::env::args().skip(1);
     let (mut file, mut shot, mut theme, mut map) = (None, None, None, false);
+    let (mut form, mut list, mut points): (Option<String>, bool, Option<(String, String)>) = (None, false, None);
     while let Some(a) = args.next() {
         match a.as_str() {
             // the start window's Create maps: open with a map card ready
             "--map" => map = true,
+            // from Enter's toolbar: which form, a line list, GPS fields
+            "--form" => form = args.next(),
+            "--list" => list = true,
+            "--points" => points = args.next().and_then(|p| p.split_once(',').map(|(a, b)| (a.trim().to_string(), b.trim().to_string()))),
             "--screenshot" => shot = args.next().map(PathBuf::from),
             "--theme" => {
                 theme = match args.next().as_deref() {
@@ -670,9 +677,27 @@ fn main() -> eframe::Result {
                 cc.egui_ctx.set_theme(t);
             }
             let mut app = App::new(file, shot);
+            if let Some(f) = form.filter(|f| app.parts.iter().any(|p| p.eq_ignore_ascii_case(f))) {
+                app.dash.form = f;
+                app.refresh();
+            }
+            if list {
+                app.dash.cards.push(Card { a: "*".into(), ..Card::new(Kind::List) });
+                app.dirty = true;
+            }
             if map {
-                app.dash.cards.push(Card::new(Kind::Map));
-                app.editing = Some(app.dash.cards.len() - 1);
+                let card = match &points {
+                    // the form's GPS fields: a map of the records
+                    Some((lat, lon)) => Card { a: lat.clone(), b: lon.clone(), chart: "Points".into(), background: true, ..Card::new(Kind::Map) },
+                    None => Card::new(Kind::Map),
+                };
+                let ready = points.is_some();
+                app.dash.cards.push(card);
+                if ready {
+                    app.dirty = true;
+                } else {
+                    app.editing = Some(app.dash.cards.len() - 1);
+                }
             }
             Ok(Box::new(app))
         }),

@@ -18,6 +18,8 @@ use std::sync::Arc;
 
 mod design;
 mod dictionary;
+mod find;
+mod recovery;
 mod model;
 mod printform;
 mod templates;
@@ -37,6 +39,14 @@ struct App {
     status: String,
     mode: Mode,
     designer: Designer,
+    /// Find records, open in place of the form page.
+    find: Option<find::FindView>,
+    /// A record left unsaved last time, offered back.
+    offer: Option<recovery::Pending>,
+    /// Keep a recovery copy of unsaved typing (off for screenshots/tests).
+    recover_on: bool,
+    /// What the recovery copy last held.
+    kept: Option<Vec<String>>,
     /// A permanent removal waiting for Yes.
     confirm: Option<Confirm>,
     /// For a project with no forms: the new form's name.
@@ -162,6 +172,10 @@ impl App {
             status: "Open a project (.db), make a new one, or try the demo project.".into(),
             mode: Mode::Enter,
             designer: Designer::default(),
+            find: None,
+            offer: None,
+            recover_on: false,
+            kept: None,
             confirm: None,
             first_form: "Cases".into(),
             server: Server { host: "localhost".into(), port: "5432".into(), ..Default::default() },
@@ -190,6 +204,14 @@ impl App {
     fn open_project(&mut self, form: Option<&str>) {
         if !self.leave_design() {
             self.status = "Finish or discard the field being edited first.".into();
+            return;
+        }
+        self.find = None;
+        // an Epi Info 7 Access project is brought in once, by Import
+        if !epi_data::db::is_url(&self.path) && self.path.trim().to_ascii_lowercase().ends_with(".mdb") {
+            self.import_from = self.path.clone();
+            self.entry = None;
+            self.status = "This is an Epi Info 7 project (.mdb). Press Import to bring its forms and records in, once; then open the copy.".into();
             return;
         }
         self.save_current();
@@ -495,6 +517,21 @@ impl App {
                 self.act("Last record", |e| e.go(Position::Record(e.records.len() - 1)));
             }
             ui.separator();
+            if ui.selectable_label(self.find.is_some(), "Find…").on_hover_text("Find records (Ctrl+F)").clicked() {
+                self.toggle_find();
+            }
+            // as Epi Info 7's Enter toolbar: this form in the other tools
+            let local = !epi_data::db::is_url(&self.path);
+            let why = if local { "" } else { " (for a project file; on a server, open it from the Dashboard)" };
+            if ui.add_enabled(local, egui::Button::new("Dashboard")).on_hover_text(format!("Open this form in the Dashboard{why}")).clicked() {
+                self.open_in("Dashboard", &[]);
+            }
+            if ui.add_enabled(local, egui::Button::new("Map")).on_hover_text(format!("Map this form's records{why}")).clicked() {
+                self.open_in("Map", &["--map"]);
+            }
+            if ui.add_enabled(local, egui::Button::new("Line list")).on_hover_text(format!("All records in a table, in the Dashboard{why}")).clicked() {
+                self.open_in("Line list", &["--list"]);
+            }
             if ui.button("New").on_hover_text("New record (Ctrl+N)").clicked() {
                 self.act("New record", |e| e.go(Position::New));
             }
@@ -520,6 +557,135 @@ impl App {
                 ui.label(egui::RichText::new("DELETED").strong().color(ui.visuals().error_fg_color));
             }
         });
+    }
+
+    /// Open this form in the Dashboard (with `extra`: --map, --list).
+    /// The record being typed is saved first, so it shows there too.
+    fn open_in(&mut self, what: &str, extra: &[&str]) {
+        self.save_current();
+        let Some(e) = &self.entry else { return };
+        let mut args: Vec<String> = extra.iter().map(|a| a.to_string()).collect();
+        args.extend(["--form".to_string(), e.form.name.clone()]);
+        if extra.contains(&"--map") {
+            if let Some(&(la, lo)) = model::gps_pairs(&e.form).first() {
+                args.extend(["--points".to_string(), format!("{},{}", e.form.fields[la].def.name, e.form.fields[lo].def.name)]);
+            }
+        }
+        args.push(self.resolved().display().to_string());
+        self.status = match epi_ui::launch::launch("epi-dashboard", "Epi Info Dashboard", &args) {
+            Ok(()) => format!("Opening {} in the {}…", e.form.name, if what == "Dashboard" { "Dashboard".to_string() } else { format!("Dashboard ({})", what.to_lowercase()) }),
+            Err(err) => err,
+        };
+    }
+
+    /// Keep (or drop) the recovery copy of what is being typed. Called at
+    /// the end of each frame, so it holds this frame's keystrokes.
+    fn track_recovery(&mut self) {
+        // while last time's record is being offered, leave its copy alone
+        if !self.recover_on || self.offer.is_some() {
+            return;
+        }
+        let typing = self.entry.as_ref().filter(|e| self.mode == Mode::Enter && e.changed());
+        match typing {
+            Some(e) => {
+                if self.kept.as_ref() != Some(&e.buf) {
+                    recovery::keep(&recovery::Pending {
+                        project: self.path.clone(),
+                        form: e.form.name.clone(),
+                        record: match e.at {
+                            Position::Record(i) => e.records.get(i).map(|r| r.global_id.clone()),
+                            Position::New => None,
+                        },
+                        values: e.form.fields.iter().zip(&e.buf).map(|(f, v)| (f.def.name.clone(), v.clone())).collect(),
+                    });
+                    self.kept = Some(e.buf.clone());
+                }
+            }
+            None => {
+                if self.kept.take().is_some() {
+                    recovery::clear();
+                }
+            }
+        }
+    }
+
+    /// Put last time's unsaved record back on the screen, not saved yet.
+    fn restore(&mut self) {
+        let Some(p) = self.offer.take() else { return };
+        self.mode = Mode::Enter;
+        self.path = p.project.clone();
+        self.open_project(Some(&p.form));
+        let Some(e) = &mut self.entry else {
+            self.status = format!("Could not open {} to restore the record. It is kept; try again after opening the project.", p.project);
+            self.offer = Some(p);
+            return;
+        };
+        if !e.form.name.eq_ignore_ascii_case(&p.form) {
+            self.status = format!("The form {} is not in this project any more; the record could not be restored.", p.form);
+            recovery::clear();
+            return;
+        }
+        // the record itself; if it was removed meanwhile, as a new one
+        let there = p.record.as_ref().and_then(|g| e.records.iter().position(|r| &r.global_id == g));
+        let note = match (there, &p.record) {
+            (Some(i), _) => e.go(Position::Record(i)).map(|_| ""),
+            (None, Some(_)) => e.go(Position::New).map(|_| " (its record was removed, so it is a new record now)"),
+            (None, None) => e.go(Position::New).map(|_| ""),
+        };
+        match note {
+            Ok(note) => {
+                for (name, v) in &p.values {
+                    if let Some(i) = e.form.fields.iter().position(|f| &f.def.name == name) {
+                        e.buf[i] = v.clone();
+                    }
+                }
+                self.kept = None;
+                self.status = format!("Restored what you were typing{note}. Check it, then press Save.");
+            }
+            Err(err) => self.status = format!("Could not restore: {err}"),
+        }
+    }
+
+    /// The offer, above everything else until answered.
+    fn offer_bar(&mut self, ui: &mut egui::Ui) {
+        let Some(p) = &self.offer else { return };
+        let file = std::path::Path::new(&p.project).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| p.project.clone());
+        let what = if p.record.is_some() { "changes to a record" } else { "a new record" };
+        let (mut restore, mut discard) = (false, false);
+        egui::Frame::group(ui.style()).fill(ui.visuals().faint_bg_color).show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(egui::RichText::new(format!("Enter closed before {what} in {} ({file}) was saved.", p.form)).strong());
+                restore = ui.button("Restore it").clicked();
+                discard = ui.button("Discard").clicked();
+            });
+        });
+        if restore {
+            self.restore();
+        } else if discard {
+            self.offer = None;
+            recovery::clear();
+            self.status = "Discarded the unsaved record from last time.".into();
+        }
+    }
+
+    /// Open or close Find. Opening saves the record being typed first.
+    fn toggle_find(&mut self) {
+        if self.find.take().is_none() && self.entry.is_some() {
+            self.save_current();
+            self.find = Some(find::FindView { focus: true, ..Default::default() });
+        }
+    }
+
+    fn find_page(&mut self, ui: &mut egui::Ui) {
+        let (Some(e), Some(f)) = (&self.entry, &mut self.find) else { return };
+        match find::ui(ui, e, f) {
+            find::Action::None => {}
+            find::Action::Close => self.find = None,
+            find::Action::Open(gid) => {
+                self.find = None;
+                self.act("Found", |e| e.go_to_id(&gid));
+            }
+        }
     }
 
     fn form_page(&mut self, ui: &mut egui::Ui) {
@@ -1224,14 +1390,18 @@ impl eframe::App for App {
             }
         }
         // keys
-        let (save, new, next, prev) = ctx.input_mut(|i| {
+        let (save, new, next, prev, find) = ctx.input_mut(|i| {
             (
                 i.consume_key(egui::Modifiers::COMMAND, egui::Key::S),
                 i.consume_key(egui::Modifiers::COMMAND, egui::Key::N),
                 i.consume_key(egui::Modifiers::NONE, egui::Key::PageDown),
                 i.consume_key(egui::Modifiers::NONE, egui::Key::PageUp),
+                i.consume_key(egui::Modifiers::COMMAND, egui::Key::F),
             )
         });
+        if find && self.mode == Mode::Enter {
+            self.toggle_find();
+        }
         if save {
             self.act("Saved", Entry::save);
         }
@@ -1269,6 +1439,10 @@ impl eframe::App for App {
                 self.record_bar(ui);
                 ui.add_space(4.0);
             }
+            if self.offer.is_some() {
+                self.offer_bar(ui);
+                ui.add_space(4.0);
+            }
         });
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.label(egui::RichText::new(&self.status).weak());
@@ -1285,27 +1459,40 @@ impl eframe::App for App {
                 self.welcome(ui);
             } else if self.mode == Mode::Design {
                 self.design_view(ui);
+            } else if self.find.is_some() {
+                self.find_page(ui);
             } else {
                 self.form_page(ui);
             }
         });
+        self.track_recovery();
     }
 
     /// Save the record being edited when the window closes.
     fn on_exit(&mut self) {
         self.save_current();
+        // saved: no copy needed; not saved (errors marked): keep it to offer
+        self.track_recovery();
     }
 }
 
 fn main() -> eframe::Result {
     // portable (portable.txt beside the program): everything in Data/
     let portable = epi_ui::portable::setup();
+    // a stop on a bug is written to logs/enter.log in the settings folder
+    epi_ui::crash::install("enter");
     let mut args = std::env::args().skip(1);
     let (mut file, mut form, mut shot, mut theme, mut design, mut page) = (None, None, None, None, false, 1usize);
+    let mut find_q: Option<String> = None;
+    let mut import: Option<String> = None;
     while let Some(a) = args.next() {
         match a.as_str() {
             "--form" => form = args.next(),
             "--design" => design = true,
+            // --find NAME=VALUE: open Find with this search (for screenshots)
+            "--find" => find_q = args.next(),
+            // --import old.mdb: bring an Epi Info 7 project in, as Import does
+            "--import" => import = args.next(),
             "--page" => page = args.next().and_then(|p| p.parse().ok()).unwrap_or(1),
             "--screenshot" => shot = args.next().map(PathBuf::from),
             "--theme" => {
@@ -1335,12 +1522,34 @@ fn main() -> eframe::Result {
             if let Some(t) = theme {
                 cc.egui_ctx.set_theme(t);
             }
-            let mut app = App::new(file, form, shot);
+            let shooting = shot.is_some();
+            let mut app = App::new(file, form.clone(), shot);
+            // the offer is shown in screenshots too (their settings folder
+            // is their own); copies are only kept when someone is typing
+            app.offer = recovery::waiting();
+            app.recover_on = !shooting;
+            if let Some(m) = import {
+                app.import_from = m;
+                app.import_project();
+                if let (Some(f), Some(_)) = (&form, &app.entry) {
+                    app.open_project(Some(f));
+                }
+            }
             if let Some(e) = &mut app.entry {
                 e.page = page.saturating_sub(1).min(e.form.pages.len().saturating_sub(1));
             }
             if design && app.entry.is_some() {
                 app.mode = Mode::Design;
+            }
+            if let (Some(q), Some(e)) = (&find_q, &app.entry) {
+                let mut f = find::FindView::default();
+                for part in q.split(';') {
+                    if let Some((n, v)) = part.split_once('=') {
+                        f.chosen.push((n.trim().to_string(), v.trim().to_string()));
+                    }
+                }
+                f.run(e);
+                app.find = Some(f);
             }
             Ok(Box::new(app))
         }),
@@ -1350,6 +1559,43 @@ fn main() -> eframe::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Last time's unsaved typing comes back on the right record, not yet
+    /// saved; if that record was removed meanwhile, as a new record.
+    #[test]
+    fn restore_brings_the_typing_back() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp-enter-tests");
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("restore.db");
+        let _ = std::fs::remove_file(&p);
+        model::create_demo(&p).unwrap();
+        let mut app = App::new(Some(p.display().to_string()), Some("Outbreak".into()), None);
+        let e = app.entry.as_mut().unwrap();
+        let name = e.form.fields.iter().position(|f| f.def.name == "Name").unwrap();
+        let id = e.form.fields.iter().position(|f| f.def.name == "CaseID").unwrap();
+        e.go(Position::New).unwrap();
+        e.buf[id] = "A1".into();
+        e.buf[name] = "Aye Aye".into();
+        assert!(e.save().unwrap());
+        let gid = e.records[0].global_id.clone();
+
+        let typed = |n: &str| vec![("CaseID".to_string(), "A1".to_string()), ("Name".to_string(), n.to_string())];
+        app.offer = Some(recovery::Pending { project: p.display().to_string(), form: "Outbreak".into(), record: Some(gid.clone()), values: typed("Aye Aye Myint") });
+        app.restore();
+        let e = app.entry.as_ref().unwrap();
+        assert_eq!(e.at, Position::Record(0));
+        assert_eq!(e.buf[name], "Aye Aye Myint");
+        assert!(e.changed(), "restored, not saved yet");
+        assert!(app.offer.is_none());
+
+        // the record gone: the typing becomes a new record
+        app.offer = Some(recovery::Pending { project: p.display().to_string(), form: "Outbreak".into(), record: Some("no-such-record".into()), values: typed("Ba Ba") });
+        app.restore();
+        let e = app.entry.as_ref().unwrap();
+        assert_eq!(e.at, Position::New);
+        assert_eq!(e.buf[name], "Ba Ba");
+        assert!(app.status.contains("new record"), "{}", app.status);
+    }
 
     /// The crash of 2026-11-30: a field added while drawing (the preview
     /// below the editor) left fewer values than fields. Drawing such a page

@@ -842,6 +842,47 @@ mod tests {
         e.buf[e.form.fields.iter().position(|f| f.def.name == field).unwrap()].clone()
     }
 
+    /// Find on a real project: values from both pages (two tables), a
+    /// coded list by its meaning, a date range, and deleted records shown
+    /// as such.
+    #[test]
+    fn find_records_in_a_project() {
+        let mut e = demo("find.db");
+        for (id, name, age, sex, village, onset) in [
+            ("A1", "Aye Aye", "34", "2- Female", "Loikaw", "2026-03-02"),
+            ("A2", "Ba Ba", "8", "1- Male", "Demoso", "2026-03-10"),
+            ("A3", "Cho Cho", "15", "2- Female", "Loikaw", "2026-04-01"),
+        ] {
+            e.go(Position::New).unwrap();
+            for (f, v) in [("CaseID", id), ("Name", name), ("Age", age), ("Sex", sex), ("Village", village), ("Onset", onset)] {
+                set(&mut e, f, v);
+            }
+            assert!(e.save().unwrap(), "{:?}", e.errors);
+        }
+        let find = |e: &Entry, q: &[(&str, &str)]| {
+            let mut f = crate::find::FindView::default();
+            f.chosen = q.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+            f.run(e);
+            f.hits.iter().map(|h| (h.number, h.deleted)).collect::<Vec<_>>()
+        };
+        assert_eq!(find(&e, &[("Sex", "female")]), [(1, false), (3, false)]);
+        assert_eq!(find(&e, &[("Sex", "female"), ("Age", "<18")]), [(3, false)]);
+        assert_eq!(find(&e, &[("Onset", "<3/15/2026")]), [(1, false), (2, false)]);
+        assert_eq!(find(&e, &[("Name", "*cho*"), ("Village", "loikaw")]), [(3, false)]);
+        assert_eq!(find(&e, &[("Village", "Demoso OR Hpruso")]), [(2, false)]);
+        // a deleted record is still found, and says so
+        e.go(Position::Record(1)).unwrap();
+        e.toggle_deleted().unwrap();
+        assert_eq!(find(&e, &[("Age", "8")]), [(2, true)]);
+        // the found record opens
+        let mut f = crate::find::FindView::default();
+        f.chosen = vec![("CaseID".into(), "a3".into())];
+        f.run(&e);
+        let gid = f.hits[0].global_id.clone();
+        e.go_to_id(&gid).unwrap();
+        assert_eq!(get(&e, "Name"), "Cho Cho");
+    }
+
     #[test]
     fn enter_fix_move_and_come_back() {
         let mut e = demo("flow.db");

@@ -8,22 +8,9 @@ use std::path::{Path, PathBuf};
 /// How many are kept.
 pub const MAX: usize = 10;
 
-/// Where the list lives: the portable Data folder, else the system's
-/// settings folder.
+/// Where the list lives: the programs' settings folder.
 pub fn file() -> Option<PathBuf> {
-    let dir = if let Some(h) = std::env::var_os("EPIINFO_HOME").filter(|x| !x.is_empty()) {
-        PathBuf::from(h).join("settings")
-    } else if cfg!(windows) {
-        PathBuf::from(std::env::var_os("APPDATA")?).join("EpiInfo-rs")
-    } else if cfg!(target_os = "macos") {
-        PathBuf::from(std::env::var_os("HOME")?).join("Library/Application Support/EpiInfo-rs")
-    } else {
-        match std::env::var_os("XDG_CONFIG_HOME").filter(|x| !x.is_empty()) {
-            Some(c) => PathBuf::from(c).join("epiinfo-rs"),
-            None => PathBuf::from(std::env::var_os("HOME")?).join(".config/epiinfo-rs"),
-        }
-    };
-    Some(dir.join("recent.txt"))
+    crate::settings::dir().map(|d| d.join("recent.txt"))
 }
 
 /// The recent files that still exist, newest first.
