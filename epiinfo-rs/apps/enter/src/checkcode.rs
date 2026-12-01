@@ -422,11 +422,14 @@ fn own_all(src: &str, form: &str) -> String {
     let mut out = String::new();
     let mut k = 0;
     while k < src.len() {
-        if src[k..].len() >= pre.len() && src[k..k + pre.len()].eq_ignore_ascii_case(&pre) && (k == 0 || !src[..k].ends_with(|c: char| c.is_alphanumeric() || c == '_')) {
+        let rest = &src[k..];
+        if rest.get(..pre.len()).is_some_and(|prefix| prefix.eq_ignore_ascii_case(&pre))
+            && !src[..k].ends_with(|c: char| c.is_alphanumeric() || c == '_')
+        {
             k += pre.len();
             continue;
         }
-        let c = src[k..].chars().next().unwrap();
+        let c = rest.chars().next().unwrap();
         out.push(c);
         k += c.len_utf8();
     }
@@ -680,6 +683,64 @@ End-Field
         // no block: nothing happens
         let fx = run(&p, &Scope::Record, When::Before, &mut Record { form: &f, buf: &mut buf, vars: &mut vars });
         assert_eq!(fx, Effects::default());
+    }
+
+    #[test]
+    fn reads_and_runs_utf8_check_code() {
+        let f = form(&[
+            ("Village", FieldType::Text),
+            ("Note", FieldType::Text),
+            ("เมือง", FieldType::Text),
+        ]);
+        let p = parse(r#"
+Field Village
+    After
+        // စစ်ဆေး
+        IF Village = "ဘ" THEN
+            ASSIGN Case.Note = "မြို့" // หมายเหตุ
+        END
+        DIALOG "ကျေးရွာ ကို စစ်ပါ" TITLETEXT="စစ်ဆေး"
+        /* Commentaire
+           หมายเหตุ */
+        IF [Case.Note] = "မြို့" THEN [เมือง] = "กรุงเทพ"
+        END
+    End-After
+End-Field
+"#, &f.name);
+        assert!(p.problems.is_empty(), "{:?}", p.problems);
+        assert!(p.skipped().is_empty(), "{:?}", p.skipped());
+
+        let mut buf = vec!["ဘ".into(), String::new(), String::new()];
+        let mut vars = Vec::new();
+        let scope = Scope::Field("Village".into());
+        let fx = run(&p, &scope, When::After, &mut Record { form: &f, buf: &mut buf, vars: &mut vars });
+        assert!(fx.problems.is_empty(), "{:?}", fx.problems);
+        assert_eq!(buf, ["ဘ", "မြို့", "กรุงเทพ"]);
+        assert_eq!(fx.dialogs, [("စစ်ဆေး".to_string(), "ကျေးရွာ ကို စစ်ပါ".to_string())]);
+
+        buf = vec!["က".into(), String::new(), String::new()];
+        let fx = run(&p, &scope, When::After, &mut Record { form: &f, buf: &mut buf, vars: &mut vars });
+        assert!(fx.problems.is_empty(), "{:?}", fx.problems);
+        assert_eq!(buf, ["က", "", ""]);
+    }
+
+    #[test]
+    fn parse_does_not_panic_on_mixed_utf8_lines() {
+        for text in ["aé", "aဘ", "aไทย", "a🧪", "ae\u{301}", "a\u{2003}é"] {
+            let lines = [
+                format!("IF [Case.{text}] = 1 THEN"),
+                format!("IF Village = \"{text}\" THEN ASSIGN Case.Note = \"{text}\""),
+                format!("ASSIGN Case.Note = \"{text}\" // {text}"),
+                format!("[{text}] = /* {text} */ \"{text}\""),
+                format!("DIALOG \"{text}\" TITLETEXT=\u{2003}\"{text}\""),
+                format!("IF \"{text}"),
+                format!("{text} UNKNOWN"),
+            ];
+            for line in lines {
+                let code = format!("Field [{text}]\nAfter\n{line}\nEnd-After\nEnd-Field");
+                parse(&code, "Case");
+            }
+        }
     }
 
     /// Every form in CDC's sample projects (EPI_SAMPLES): its check code
