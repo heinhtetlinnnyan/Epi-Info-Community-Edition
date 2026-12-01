@@ -30,6 +30,9 @@ own code, R and CDC's sample projects.
 
 - Make forms the way Epi Info does: type the question, and the field name
   follows. Press Enter for the next one.
+- No separate "save the form": as in Epi Info, the project saves as you
+  go. A changed field is saved when you move on; if it can't be saved yet,
+  it says why and asks before closing.
 - Every Epi Info field type but the Command button: text, numbers, dates,
   times, yes/no, lists, coded lists, Codes (one answer fills others), Mirror,
   Grid, photos, GPS, automatic IDs, related forms.

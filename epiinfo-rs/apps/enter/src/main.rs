@@ -128,6 +128,8 @@ enum Confirm {
     AllDeleted(usize),
     FieldData(i64, String, usize),
     Form(String),
+    /// Closing with a field edit that cannot be saved yet (why).
+    Unsaved(String),
 }
 
 impl Confirm {
@@ -137,6 +139,7 @@ impl Confirm {
             Confirm::AllDeleted(n) => format!("Remove the {n} record(s) marked deleted from the file for good? They cannot be restored."),
             Confirm::FieldData(_, name, n) => format!("Remove the field {name} and what was entered in it in {n} record(s)? This cannot be undone."),
             Confirm::Form(f) => format!("Remove the form {f} ({form}'s pages, fields and all its records)? This cannot be undone.", form = f),
+            Confirm::Unsaved(why) => format!("The field you are editing is not saved: {why}. Close and lose this change?"),
         }
     }
 }
@@ -185,6 +188,10 @@ impl App {
     }
 
     fn open_project(&mut self, form: Option<&str>) {
+        if !self.leave_design() {
+            self.status = "Finish or discard the field being edited first.".into();
+            return;
+        }
         self.save_current();
         self.trail.clear();
         self.pending = None;
@@ -277,6 +284,15 @@ impl App {
         }
     }
 
+    /// Leave the Form Designer's current field: save it if it changed.
+    /// false: it cannot be saved yet (the designer says why); stay.
+    fn leave_design(&mut self) -> bool {
+        match &mut self.entry {
+            Some(e) if self.mode == Mode::Design => design::leave(e, &mut self.designer),
+            _ => true,
+        }
+    }
+
     fn save_current(&mut self) {
         if let Some(e) = &mut self.entry {
             match e.save() {
@@ -301,7 +317,8 @@ impl App {
     fn confirm_window(&mut self, ctx: &egui::Context) {
         let Some(c) = self.confirm.clone() else { return };
         let (mut yes, mut no) = (false, false);
-        egui::Window::new("Delete for good?")
+        let unsaved = matches!(c, Confirm::Unsaved(_));
+        egui::Window::new(if unsaved { "Not saved" } else { "Delete for good?" })
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, -40.0])
@@ -310,10 +327,10 @@ impl App {
                 ui.label(c.text());
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    if ui.button(egui::RichText::new("Delete for good").color(ui.visuals().error_fg_color)).clicked() {
+                    if ui.button(egui::RichText::new(if unsaved { "Close without saving" } else { "Delete for good" }).color(ui.visuals().error_fg_color)).clicked() {
                         yes = true;
                     }
-                    if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    if ui.button(if unsaved { "Keep editing" } else { "Cancel" }).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                         no = true;
                     }
                 });
@@ -325,6 +342,13 @@ impl App {
             return;
         }
         self.confirm = None;
+        if unsaved {
+            // the person chose to lose the edit: forget it and close
+            self.designer.original = None;
+            self.designer.open(design::Draft::new_field());
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
         let Some(e) = &mut self.entry else { return };
         let form_def = e.form.clone();
         let result = match &c {
@@ -337,10 +361,11 @@ impl App {
             },
             Confirm::AllDeleted(_) => e.project.purge_deleted(&form_def).map(|n| format!("{n} deleted record(s) removed for good")),
             Confirm::FieldData(id, name, _) => e.project.delete_field_and_data(&form_def, *id).map(|_| {
-                self.designer.draft = design::Draft::new_field();
+                self.designer.open(design::Draft::new_field());
                 format!("Field {name} and its data removed")
             }),
             Confirm::Form(_) => e.project.delete_form(&form_def).map(|_| format!("Form {} removed", form_def.name)),
+            Confirm::Unsaved(_) => Ok(String::new()),
         };
         match result {
             Ok(m) => {
@@ -418,8 +443,13 @@ impl App {
             if self.entry.is_some() {
                 ui.separator();
                 let before = self.mode;
-                ui.selectable_value(&mut self.mode, Mode::Enter, "Enter data");
-                ui.selectable_value(&mut self.mode, Mode::Design, "Design form");
+                let mut to = self.mode;
+                ui.selectable_value(&mut to, Mode::Enter, "Enter data");
+                ui.selectable_value(&mut to, Mode::Design, "Design form");
+                // design → entry: the field being edited is saved first
+                if to != before && (before != Mode::Design || self.leave_design()) {
+                    self.mode = to;
+                }
                 if self.mode != before {
                     // entering → design: keep what was typed; design → entry: pick up changes
                     self.save_current();
@@ -1141,6 +1171,13 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         self.files.set_parent(frame);
         let ctx = ui.ctx().clone();
+        // closing: save the field being designed, as moving on does; if it
+        // cannot be saved, ask before losing it
+        if ctx.input(|i| i.viewport().close_requested()) && self.confirm.is_none() && !self.leave_design() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            let why = self.designer.message.trim_start_matches("Not saved yet: ").split(". Finish it").next().unwrap_or_default().to_string();
+            self.confirm = Some(Confirm::Unsaved(why));
+        }
         self.screenshot_step(&ctx);
         if let Some((tag, p)) = self.files.take() {
             let path = p.display().to_string();

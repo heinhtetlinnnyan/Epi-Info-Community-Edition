@@ -9,7 +9,7 @@ use eframe::egui;
 use epi_data::project::{comment_code, FieldDef, FieldType, Form, RuleKind};
 
 /// The field being edited, as typed.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Draft {
     /// None: a new field.
     pub field_id: Option<i64>,
@@ -312,6 +312,8 @@ pub struct Designer {
     pub sheet: Option<SheetPlan>,
     /// A form just made: open it.
     pub switch_to: Option<String>,
+    /// The field as last opened or saved, to tell whether it was changed.
+    pub original: Option<Draft>,
 }
 
 /// A form to make from a spreadsheet, waiting for "Make".
@@ -361,8 +363,97 @@ impl Default for Designer {
             want_file: None,
             sheet: None,
             switch_to: None,
+            original: None,
         }
     }
+}
+
+impl Designer {
+    /// Start editing a field (or a new one); remember it as it was.
+    pub fn open(&mut self, draft: Draft) {
+        self.original = draft.field_id.map(|_| Draft { focus: false, ..draft.clone() });
+        self.draft = draft;
+    }
+
+    /// Something typed here is not in the project yet: a new question
+    /// with words in it, or an existing field changed.
+    pub fn changed(&self) -> bool {
+        match (&self.original, self.draft.field_id) {
+            (Some(o), Some(_)) => &Draft { focus: false, ..self.draft.clone() } != o,
+            _ => !self.draft.prompt.trim().is_empty() || !self.draft.name.trim().is_empty(),
+        }
+    }
+}
+
+/// Save what is being edited, as Epi Info's OK button does: add a new
+/// field to the page, or save the changes to an existing one. Err says
+/// why it cannot be saved yet; nothing is half-saved.
+pub fn save_draft(e: &mut Entry, d: &mut Designer) -> Result<String, String> {
+    let def = d.draft.def().and_then(|f| match d.draft.rules_problem() {
+        Some(p) => Err(p),
+        None => Ok(f),
+    });
+    let mut def = def?;
+    let form = e.form.clone();
+    let msg = match d.draft.field_id {
+        None => {
+            let page_id = form.pages.get(d.page).map(|p| p.page_id).ok_or("add a page first")?;
+            place(&form, page_id, None, d.draft.beside, &mut def);
+            let f = make_target(e, &def)
+                .and_then(|_| e.project.add_field(&form.name, page_id, &def))
+                .and_then(|f| save_rules(e, &f.def.name, &d.draft).map(|_| f))
+                .map_err(|err| err.to_string())?;
+            // the next question, same type, cursor ready
+            d.open(Draft { kind: def.kind, ..Draft::new_field() });
+            format!("{} added. Next question:", f.def.name)
+        }
+        Some(id) => {
+            if let Some(pg) = form.fields.iter().find(|f| f.field_id == id).map(|f| f.page_id) {
+                place(&form, pg, Some(id), d.draft.beside, &mut def);
+            }
+            make_target(e, &def)
+                .and_then(|_| e.project.update_field(&form, id, &def))
+                .and_then(|_| save_rules(e, &def.name, &d.draft))
+                .map_err(|err| err.to_string())?;
+            d.original = Some(Draft { focus: false, ..d.draft.clone() });
+            format!("{} saved", def.name)
+        }
+    };
+    let _ = e.reload();
+    Ok(msg)
+}
+
+/// Leaving the field (another field, another page, Enter data, closing):
+/// save it if it changed. false: it cannot be saved yet, so stay; the
+/// message says why and offers Discard.
+pub fn leave(e: &mut Entry, d: &mut Designer) -> bool {
+    if !d.changed() {
+        return true;
+    }
+    match save_draft(e, d) {
+        Ok(m) => {
+            d.message = m;
+            true
+        }
+        Err(m) => {
+            d.message = format!("Not saved yet: {m}. Finish it, or press Discard changes.");
+            false
+        }
+    }
+}
+
+/// Put the field back as it is in the project (or clear a new one).
+pub fn discard(e: &Entry, d: &mut Designer) {
+    let form = &e.form;
+    let back = d.draft.field_id.and_then(|id| form.fields.iter().position(|f| f.field_id == id)).map(|idx| {
+        let f = &form.fields[idx];
+        let rules = e.project.rules(form).unwrap_or_default();
+        let mut dr = Draft::of(f.field_id, &f.def).with_rules(&rules);
+        dr.beside = epi_data::project::beside_previous(form, idx);
+        dr
+    });
+    d.open(back.unwrap_or_else(Draft::new_field));
+    d.message = "Changes discarded".into();
 }
 
 /// What the design panel asks the app to do.
@@ -381,10 +472,10 @@ pub fn outline(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer) {
     let form = e.form.clone();
     ui.label(egui::RichText::new("Pages").strong());
     for (i, p) in form.pages.iter().enumerate() {
-        if ui.selectable_label(d.page == i, format!("{}. {}", i + 1, p.name)).clicked() {
+        if ui.selectable_label(d.page == i, format!("{}. {}", i + 1, p.name)).clicked() && d.page != i && leave(e, d) {
             d.page = i;
             d.page_name = p.name.clone();
-            d.draft = Draft::new_field();
+            d.open(Draft::new_field());
         }
     }
     ui.horizontal(|ui| {
@@ -440,11 +531,14 @@ pub fn outline(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer) {
             let r = ui
                 .selectable_label(selected, egui::RichText::new(format!("{}  ·  {}", f.def.name, short(f.def.kind))))
                 .on_hover_text(f.def.kind.label());
-            if r.clicked() {
+            if r.clicked() && !selected && leave(e, d) {
+                // read again: leaving may just have saved a change
+                let form = e.form.clone();
                 let rules = e.project.rules(&form).unwrap_or_default();
-                d.draft = Draft::of(f.field_id, &f.def).with_rules(&rules);
                 if let Some(idx) = form.fields.iter().position(|x| x.field_id == f.field_id) {
-                    d.draft.beside = epi_data::project::beside_previous(&form, idx);
+                    let mut dr = Draft::of(f.field_id, &form.fields[idx].def).with_rules(&rules);
+                    dr.beside = epi_data::project::beside_previous(&form, idx);
+                    d.open(dr);
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -462,11 +556,11 @@ pub fn outline(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer) {
     }
     ui.add_space(6.0);
     ui.horizontal(|ui| {
-        if ui.button("+ Add field").clicked() {
-            d.draft = Draft::new_field();
+        if ui.button("+ Add field").clicked() && leave(e, d) {
+            d.open(Draft::new_field());
             d.message = "New field: fill it in, then press Add to page".into();
         }
-        if ui.button("+ GPS location").on_hover_text("Two number fields, Latitude (−90 to 90) and Longitude (−180 to 180); in Enter a pasted location or map link fills both").clicked() {
+        if ui.button("+ GPS location").on_hover_text("Two number fields, Latitude (−90 to 90) and Longitude (−180 to 180); in Enter a pasted location or map link fills both").clicked() && leave(e, d) {
             d.message = match form.pages.get(d.page) {
                 Some(p) => add_gps(e, &form, p.page_id).unwrap_or_else(|err| err.to_string()),
                 None => "Add a page first".into(),
@@ -906,35 +1000,28 @@ pub fn editor(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer) {
         if new {
             let ready = def.is_ok() && page_id.is_some();
             if ui.add_enabled(ready, egui::Button::new("Add to page")).on_hover_text("or press Enter in the question box").clicked() || (enter_adds && ready) {
-                let mut def = def.clone().expect("checked");
-                place(&form, page_id.expect("checked"), None, d.draft.beside, &mut def);
-                d.message = match make_target(e, &def).and_then(|_| e.project.add_field(&form.name, page_id.expect("checked"), &def)).and_then(|f| save_rules(e, &f.def.name, &d.draft).map(|_| f)) {
-                    Ok(f) => {
-                        // the next question, same type, cursor ready
-                        d.draft = Draft { kind: def.kind, ..Draft::new_field() };
-                        format!("{} added. Next question:", f.def.name)
-                    }
-                    Err(err) => err.to_string(),
-                };
-                let _ = e.reload();
+                d.message = save_draft(e, d).unwrap_or_else(|m| m);
             } else if enter_adds {
                 if let Err(m) = &def {
                     d.message = format!("Not added yet: {m}");
                 }
                 d.draft.focus = true;
             }
+            if d.changed() && ui.button("Discard").on_hover_text("Clear this question without adding it").clicked() {
+                discard(e, d);
+            }
         } else {
             let id = d.draft.field_id.expect("existing field");
-            if ui.add_enabled(def.is_ok(), egui::Button::new("Save changes")).clicked() {
-                let mut def = def.clone().expect("checked");
-                if let Some(pg) = form.fields.iter().find(|f| f.field_id == id).map(|f| f.page_id) {
-                    place(&form, pg, Some(id), d.draft.beside, &mut def);
-                }
-                d.message = match make_target(e, &def).and_then(|_| e.project.update_field(&form, id, &def)).and_then(|_| save_rules(e, &def.name, &d.draft)) {
-                    Ok(()) => "Saved".into(),
-                    Err(err) => err.to_string(),
-                };
-                let _ = e.reload();
+            let changed = d.changed();
+            if ui
+                .add_enabled(def.is_ok() && changed, egui::Button::new("Save changes"))
+                .on_hover_text("Changes are also saved when you move to another field, to Enter data, or close")
+                .clicked()
+            {
+                d.message = save_draft(e, d).unwrap_or_else(|m| m);
+            }
+            if changed && ui.button("Discard changes").clicked() {
+                discard(e, d);
             }
             if ui.button("Delete field").clicked() {
                 let used = e.project.values_in(&form, id).unwrap_or(0);
@@ -944,7 +1031,7 @@ pub fn editor(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer) {
                 } else {
                     d.message = match e.project.delete_field(&form, id) {
                         Ok(()) => {
-                            d.draft = Draft::new_field();
+                            d.open(Draft::new_field());
                             "Field deleted".into()
                         }
                         Err(err) => err.to_string(),
@@ -952,8 +1039,8 @@ pub fn editor(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer) {
                     let _ = e.reload();
                 }
             }
-            if ui.button("New field").clicked() {
-                d.draft = Draft::new_field();
+            if ui.button("New field").clicked() && leave(e, d) {
+                d.open(Draft::new_field());
             }
         }
     });
@@ -1177,6 +1264,62 @@ mod tests {
             p.update_field(&form, name.field_id, &def).unwrap();
             assert!(!epi_data::project::beside_previous(&p.form("Outbreak").unwrap(), idx("Name")));
         }
+    }
+
+    /// As in Epi Info, there is no separate "save the form": a changed
+    /// field is saved when you move on; one that cannot be saved keeps you
+    /// there (nothing half-saved); Discard puts it back.
+    #[test]
+    fn moving_on_saves_the_field() {
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp-enter-tests");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("leave.db");
+        let _ = std::fs::remove_file(&path);
+        crate::model::create_demo(&path).unwrap();
+        let p = epi_data::project::Project::open(&path).unwrap();
+        let mut e = Entry::open(p, "Outbreak").unwrap();
+        let mut d = Designer::default();
+        let pick = |e: &Entry, n: &str| {
+            let idx = e.form.fields.iter().position(|f| f.def.name == n).unwrap();
+            let f = &e.form.fields[idx];
+            Draft::of(f.field_id, &f.def).with_rules(&e.project.rules(&e.form).unwrap_or_default())
+        };
+        let prompt = |e: &Entry, n: &str| e.form.fields.iter().find(|f| f.def.name == n).unwrap().def.prompt.clone();
+
+        // opened, not changed: nothing to save
+        d.open(pick(&e, "Age"));
+        assert!(!d.changed() && leave(&mut e, &mut d));
+
+        // changed and valid: saved on leaving
+        d.draft.prompt = "Age in years".into();
+        assert!(d.changed());
+        assert!(leave(&mut e, &mut d), "{}", d.message);
+        assert_eq!(prompt(&e, "Age"), "Age in years");
+        assert!(!d.changed());
+
+        // changed but not valid: stays, says why, saves nothing
+        d.draft.prompt = "Age at onset".into();
+        d.draft.name.clear();
+        assert!(!leave(&mut e, &mut d));
+        assert!(d.message.starts_with("Not saved yet"), "{}", d.message);
+        assert_eq!(prompt(&e, "Age"), "Age in years");
+
+        // Discard puts it back as stored
+        discard(&e, &mut d);
+        assert_eq!(d.draft.name, "Age");
+        assert_eq!(d.draft.prompt, "Age in years");
+        assert!(!d.changed());
+
+        // a new question typed but not added yet is added on leaving
+        let before = e.form.fields.len();
+        d.open(Draft::new_field());
+        assert!(!d.changed());
+        d.draft.prompt = "Date of visit".into();
+        d.draft.name = "VisitDate".into();
+        d.draft.name_auto = false;
+        assert!(leave(&mut e, &mut d), "{}", d.message);
+        assert_eq!(e.form.fields.len(), before + 1);
+        assert!(!d.changed());
     }
 
     #[test]
