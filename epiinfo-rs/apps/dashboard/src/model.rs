@@ -566,6 +566,7 @@ impl Dashboard {
         // is the dashboard's filter (set once, then restored after cards)
         let mut pending: Option<String> = None;
         for s in &prog {
+            let card_filter = pending.take();
             match &s.stmt {
                 Stmt::Read { path, what, .. } => {
                     d.source = path.clone();
@@ -583,7 +584,7 @@ impl Dashboard {
                 }
                 st => {
                     if let Some(mut c) = Card::from_stmt(st) {
-                        c.filter = pending.take().unwrap_or_default();
+                        c.filter = card_filter.unwrap_or_default();
                         d.cards.push(c);
                     }
                 }
@@ -686,6 +687,18 @@ mod tests {
                 Card { a: "NAME AGE".into(), ..Card::new(Kind::List) },
                 Card::new(Kind::Frequency), // not filled in yet
             ],
+        }
+    }
+
+    #[test]
+    fn unused_marked_filter_expires_after_one_command() {
+        for command in ["SELECT", "DEFINE EXTRA NUMERIC"] {
+            let p = format!("READ {{cases.csv}}\n{CARD_FILTER_MARK}\nSELECT AGE > 50\n{command}\nFREQ ILL\n");
+            let d = Dashboard::from_program(&p).unwrap();
+            assert_eq!(d.cards.len(), 1);
+            assert!(d.cards[0].filter.is_empty());
+            let results = d.run(&tests_dir()).unwrap();
+            assert!(results.cards[0].text.contains("Total          4"), "{}", results.cards[0].text);
         }
     }
 
