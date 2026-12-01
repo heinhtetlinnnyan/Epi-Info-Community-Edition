@@ -246,7 +246,8 @@ impl App {
             }
             ui.checkbox(&mut self.auto, "every 30 s");
         });
-        ui.horizontal(|ui| {
+        // wraps on a narrow window rather than running off the edge
+        ui.horizontal_wrapped(|ui| {
             ui.label("Add card:");
             for k in Kind::ALL {
                 if ui.button(format!("+ {}", k.label())).clicked() {
@@ -774,10 +775,13 @@ fn main() -> eframe::Result {
     let mut args = std::env::args().skip(1);
     let (mut file, mut shot, mut theme, mut map) = (None, None, None, false);
     let (mut form, mut list, mut points): (Option<String>, bool, Option<(String, String)>) = (None, false, None);
+    let mut recoding = false;
     while let Some(a) = args.next() {
         match a.as_str() {
             // the start window's Create maps: open with a map card ready
             "--map" => map = true,
+            // open the Recode panel (for screenshots)
+            "--recoding" => recoding = true,
             // from Enter's toolbar: which form, a line list, GPS fields
             "--form" => form = args.next(),
             "--list" => list = true,
@@ -809,6 +813,7 @@ fn main() -> eframe::Result {
                 cc.egui_ctx.set_theme(t);
             }
             let mut app = App::new(file, shot);
+            app.recoding = recoding;
             if let Some(f) = form.filter(|f| app.parts.iter().any(|p| p.eq_ignore_ascii_case(f))) {
                 app.dash.form = f;
                 app.refresh();

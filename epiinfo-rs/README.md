@@ -37,6 +37,9 @@ own code, R and CDC's sample projects.
   times, yes/no, lists, coded lists, Codes (one answer fills others), Mirror,
   Grid, photos, GPS, automatic IDs, related forms.
 - Rules: show only if, calculate, check, starts as.
+- Forms made in Epi Info 7 run their own check code: IF, ASSIGN, ENABLE,
+  HIDE, GOTO, DIALOG, CALL and the rest. AUTOSEARCH, GEOCODE and EXECUTE
+  are not run yet; the designer lists what a form uses.
 - Templates, forms from Excel, questions side by side, group boxes, a data
   dictionary, and a printed blank form for paper collection.
 - Find records as Epi Info does: pick fields, type what to look for
@@ -61,8 +64,10 @@ own code, R and CDC's sample projects.
 
 **Dashboard** (`epi-dashboard`)
 
-- Cards for frequencies, tables, means, charts, maps and line lists, with a
-  filter. It refreshes to follow data entry live.
+- Cards for frequencies, tables, means, charts, maps, line lists and
+  logistic and linear regression. A filter for the dashboard, and one for
+  any card. It refreshes to follow data entry live.
+- Recoded variables, such as age groups: ranges in one click (0-4, 5-9, …).
 
 **StatCalc** (`epi-statcalc`)
 

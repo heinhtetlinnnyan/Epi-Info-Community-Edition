@@ -149,12 +149,12 @@ cargo-1.97 run -p launcher
 |---|---|---|
 | 1 Main menu | ◐ | Start window with every tool and recent projects. Missing: Help (a link to a user guide), Options, logs. |
 | 2 Form Designer | ✅ | Every field type but the Command button; templates; forms from Excel; paper layout; data dictionary. |
-| 3 Check Code | ◐ | Rules: show only if, calculate, check, starts as. They are saved as Epi Info Check Code, so Epi Info 7 can read them. Missing: the rest of the language in chapter 3 (for example AUTOSEARCH). |
+| 3 Check Code | ◐ | Our rules (show only if, calculate, check, starts as) are saved as Epi Info check code. Forms from Epi Info 7 run their own check code: every block and most commands; all 26 coded forms in CDC's samples read. Missing: AUTOSEARCH, GEOCODE, EXECUTE, QUIT, and DIALOG that asks for a value. |
 | 4 Enter | ✅ | Entry, related forms, Grid, Mirror, Codes, GPS, photos, delete/undelete, Find, and toolbar links to the Dashboard, the map and a line list. Missing: printing a form with a record's data. |
 | 5 Web Survey | ✗ | Open work. |
 | 6 Companion for Android | ✗ | Open work. |
 | 7 Data Packager | ✗ | Open work. |
-| 8 Visual Dashboard | ◐ | Frequency, table, means, chart, map and line-list cards; a canvas-wide filter; live refresh. Missing: the Defined Variables gadget, filters per card, regression gadgets, more chart types. |
+| 8 Visual Dashboard | ◐ | Frequency, table, means, chart, map, line-list, logistic and linear regression cards; a dashboard filter and per-card filters; recoded variables (With Recoded Value, Fill ranges); live refresh. Missing: the other ways to define a variable (simple, conditional, expression), more chart types. |
 | 9 Classic Analysis | ✅ | Command tree with dialogs, program editor, output, all main statistics. Small gaps: WRITE to Excel, NOINTERCEPT. |
 | 10 Maps | ◐ | Shaded areas and points, optional street map. Missing: layers, case clusters from Enter, dot density, time series. |
 | 11 Nutritional Anthropometry | ✗ | AnthStat and the Nutrition project. Open work. |
@@ -168,27 +168,21 @@ cargo-1.97 run -p launcher
 In order of value to someone in the field. Each item names the guide
 chapter and the CDC code to read first.
 
-Done in 0.1.3: Find records, Enter's toolbar links, and crash recovery
-(the record being typed is kept and offered back; stops are logged).
+Done in 0.1.3: Find records, Enter's toolbar links, and crash recovery.
+Done in 0.1.4: Epi Info 7's own check code runs in Enter; Dashboard
+recoding, per-card filters and regression cards.
 
-1. **The rest of Check Code.** Work through chapter 3 command by command.
-   Add each to the rules builder only if it can be said in plain words;
-   otherwise keep a small code editor for it. (Ch. 3;
-   `Epi.Core.EnterInterpreter`.)
-2. **Dashboard: Defined Variables and per-card filters.** Recoding inside
-   the Dashboard is how non-programmers make age groups. Then the
-   regression gadgets. (Ch. 8; `EpiDashboard/Gadgets`.)
-3. **Maps: layers and case clusters.** A map built from several layers,
+1. **Maps: layers and case clusters.** A map built from several layers,
    and points opened from Enter's records. (Ch. 10;
    `Epi.Windows.Mapping`.)
-4. **Help in the start window.** A link to a short user guide of our own.
+2. **Help in the start window.** A link to a short user guide of our own.
    Don't link CDC's guide as if it were ours.
-5. **AnthStat and the Nutrition project.** Child growth references; check
+3. **AnthStat and the Nutrition project.** Child growth references; check
    them against WHO's published tables and R's `anthro` package. (Ch. 11.)
-6. **Web Survey, Android, Data Packager.** Large pieces. Each needs its
+4. **Web Survey, Android, Data Packager.** Large pieces. Each needs its
    own design note before any code, because each brings a network and
    data-protection questions. (Ch. 5–7.)
-7. **Translations.** Spanish and French first, as in Epi Info; Burmese
+5. **Translations.** Spanish and French first, as in Epi Info; Burmese
    and others are welcome.
 
 ---
