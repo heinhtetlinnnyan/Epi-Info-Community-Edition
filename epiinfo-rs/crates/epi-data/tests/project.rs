@@ -365,3 +365,20 @@ fn epi_info_check_code_is_kept() {
     p.set_rule(&f, "Age", RuleKind::Check, None).unwrap();
     assert_eq!(p.check_code(&f).unwrap(), theirs);
 }
+
+#[test]
+fn failed_grid_write_rolls_back_record_and_link() {
+    let path = tmp("atomic-save.db");
+    let (mut project, form) = outbreak(&path);
+    let values = vec![("Name".into(), FieldValue::Text("draft".into()))];
+    let missing_grid = vec![("missing grid".into(), vec![])];
+    assert!(project.save_with_details(&form, None, &values, &missing_grid, Some("parent")).is_err());
+    drop(project);
+    let mut project = Project::open(&path).unwrap();
+    assert!(project.records(&form).unwrap().is_empty());
+    let (gid, _) = project.save_with_details(&form, None, &values, &[], Some("parent")).unwrap();
+    let records = project.records(&form).unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].global_id, gid);
+    assert_eq!(records[0].fkey.as_deref(), Some("parent"));
+}

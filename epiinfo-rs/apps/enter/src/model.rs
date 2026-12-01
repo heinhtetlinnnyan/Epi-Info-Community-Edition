@@ -494,13 +494,10 @@ impl Entry {
                     return Ok(None);
                 }
             };
-            let gid = self.project.save(&self.form, None, &vals)?;
-            self.save_grids(&gid)?;
-            if let Some(p) = &self.parent {
-                self.project.set_parent(&self.form, &gid, p)?;
-            }
-            self.records = fetch(&self.project, &self.form, self.parent.as_deref())?;
-            self.at = Position::Record(self.records.iter().position(|r| r.global_id == gid).unwrap_or(self.records.len() - 1));
+            let grids = self.grid_values();
+            let (gid, records) = self.project.save_with_details(&self.form, None, &vals, &grids, self.parent.as_deref())?;
+            self.records = records;
+            self.at = Position::Record(self.records.iter().position(|r| r.global_id == gid).expect("record returned by save"));
             self.saved = self.buf.clone();
         }
         Ok(self.current_id())
@@ -528,20 +525,15 @@ impl Entry {
     }
 
     /// The grids' rows for this record (blank rows left out).
-    fn save_grids(&mut self, gid: &str) -> Result<(), DataError> {
-        let grids: Vec<(String, Vec<Vec<String>>)> = self
+    fn grid_values(&self) -> Vec<(String, Vec<Vec<String>>)> {
+        self
             .form
             .fields
             .iter()
             .enumerate()
             .filter(|(_, f)| f.def.kind == FieldType::Grid)
             .map(|(i, f)| (f.def.name.clone(), grid_rows(&self.buf[i], f.def.grid.len())))
-            .collect();
-        for (name, rows) in grids {
-            let form = self.form.clone();
-            self.project.save_grid(&form, &name, gid, &rows)?;
-        }
-        Ok(())
+            .collect()
     }
 
     /// Refresh the record counts shown on related-form buttons, and the
@@ -810,16 +802,10 @@ impl Entry {
             Position::Record(i) => Some(self.records[i].global_id.clone()),
             Position::New => None,
         };
-        let new = gid.is_none();
-        let gid = self.project.save(&self.form, gid.as_deref(), &vals)?;
-        self.save_grids(&gid)?;
-        if let (true, Some(p)) = (new, &self.parent) {
-            self.project.set_parent(&self.form, &gid, p)?;
-        }
-        self.records = fetch(&self.project, &self.form, self.parent.as_deref())?;
-        if self.at == Position::New {
-            self.at = Position::Record(self.records.iter().position(|r| r.global_id == gid).unwrap_or(self.records.len() - 1));
-        }
+        let grids = self.grid_values();
+        let (gid, records) = self.project.save_with_details(&self.form, gid.as_deref(), &vals, &grids, self.parent.as_deref())?;
+        self.records = records;
+        self.at = Position::Record(self.records.iter().position(|r| r.global_id == gid).expect("record returned by save"));
         if vals.iter().any(|(_, v)| matches!(v, FieldValue::Image(_))) || self.form.fields.iter().enumerate().any(|(i, f)| f.def.kind == FieldType::Image && self.buf[i].is_empty() && self.photos.contains_key(&i)) {
             // pictures just attached or removed: show them as stored
             self.buf = load(&self.project, &self.form, &gid)?;

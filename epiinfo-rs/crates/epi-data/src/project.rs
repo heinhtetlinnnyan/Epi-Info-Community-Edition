@@ -1050,6 +1050,12 @@ impl Project {
     /// Replace a record's grid rows (blank rows dropped). Each cell is
     /// checked: numbers, dates, yes/no, list values.
     pub fn save_grid(&mut self, form: &Form, field: &str, record: &str, rows: &[Vec<String>]) -> Result<(), DataError> {
+        let tx = self.db.begin()?;
+        self.write_grid(form, field, record, rows)?;
+        tx.commit()
+    }
+
+    fn write_grid(&self, form: &Form, field: &str, record: &str, rows: &[Vec<String>]) -> Result<(), DataError> {
         let f = form.field(field).ok_or_else(|| DataError::Format(format!("no field {field}")))?;
         let table = grid_table(form, f.page_id, &f.def.name);
         let actual = self.db.table(&table)?.ok_or_else(|| DataError::Format(format!("{field} has no table yet")))?;
@@ -1080,14 +1086,13 @@ impl Project {
         }
         let cols: Vec<String> = f.def.grid.iter().map(|c| q(stored.iter().find(|s| s.eq_ignore_ascii_case(&c.name)).unwrap_or(&c.name))).collect();
         let marks: Vec<String> = (0..cols.len()).map(|k| format!("?{}", k + 4)).collect();
-        let tx = self.db.begin()?;
         self.db.exec(&format!("DELETE FROM {} WHERE FKEY = ?1", q(&actual)), &vals![record])?;
         for v in values {
             let mut p = vals![new_guid(), new_guid(), record];
             p.extend(v);
             self.db.exec(&format!("INSERT INTO {} (UniqueRowId, GlobalRecordId, FKEY, {}) VALUES (?1, ?2, ?3, {})", q(&actual), cols.join(", "), marks.join(", ")), &p)?;
         }
-        tx.commit()
+        Ok(())
     }
 
     /// A Codes field's table as [header, rows…]: its own column first, then
@@ -1127,11 +1132,41 @@ impl Project {
     /// Save a record: a new one (`global_id` None) or changes to an
     /// existing one. Only the given fields change. Returns its GlobalRecordId.
     pub fn save(&mut self, form: &Form, global_id: Option<&str>, values: &[(String, FieldValue)]) -> Result<String, DataError> {
+        let tx = self.db.begin()?;
+        let gid = self.write_record(form, global_id, values)?;
+        tx.commit()?;
+        Ok(gid)
+    }
+
+    /// Save the form, its grids, and a new record's parent link together.
+    pub fn save_with_details(
+        &mut self, form: &Form, global_id: Option<&str>, values: &[(String, FieldValue)],
+        grids: &[(String, Vec<Vec<String>>)], parent: Option<&str>,
+    ) -> Result<(String, Vec<RecordId>), DataError> {
+        let tx = self.db.begin()?;
+        let gid = self.write_record(form, global_id, values)?;
+        for (field, rows) in grids {
+            self.write_grid(form, field, &gid, rows)?;
+        }
+        if let (None, Some(parent)) = (global_id, parent) {
+            self.set_parent(form, &gid, parent)?;
+        }
+        let mut records = self.records(form)?;
+        if let Some(parent) = parent {
+            records.retain(|r| r.fkey.as_deref() == Some(parent));
+        }
+        if !records.iter().any(|r| r.global_id == gid) {
+            return Err(DataError::Format(format!("record {gid} disappeared from {}", form.name)));
+        }
+        tx.commit()?;
+        Ok((gid, records))
+    }
+
+    fn write_record(&self, form: &Form, global_id: Option<&str>, values: &[(String, FieldValue)]) -> Result<String, DataError> {
         for (name, v) in values {
             let f = form.field(name).ok_or_else(|| DataError::Format(format!("no field called \"{name}\" in {}", form.name)))?;
             validate(&f.def, v).map_err(DataError::Format)?;
         }
-        let tx = self.db.begin()?;
         let gid = match global_id {
             Some(g) => {
                 self.db.exec(&format!("UPDATE {} SET LastSaveLogonName = ?1, LastSaveTime = ?2 WHERE GlobalRecordId = ?3", q(&form.name)), &vals![logon(), now_text(), g])?;
@@ -1180,7 +1215,6 @@ impl Project {
                 return Err(DataError::Format(format!("no record {gid} in {}", form.name)));
             }
         }
-        tx.commit()?;
         Ok(gid)
     }
 
@@ -1671,7 +1705,7 @@ impl Project {
     }
 
     /// Link a record of a related form to its parent record (FKEY).
-    pub fn set_parent(&mut self, form: &Form, global_id: &str, parent: &str) -> Result<(), DataError> {
+    pub fn set_parent(&self, form: &Form, global_id: &str, parent: &str) -> Result<(), DataError> {
         self.db.exec(&format!("UPDATE {} SET FKEY = ?1 WHERE GlobalRecordId = ?2", q(&form.name)), &vals![parent, global_id])?;
         Ok(())
     }
