@@ -804,12 +804,17 @@ impl Entry {
             self.errors.clear();
             return Ok(true);
         }
-        // Epi Info's Record After, before the record is saved
+        // Epi Info's Record After, before the record is saved. Its changes
+        // stand only if the save does: a failed save (fields in red, or a
+        // write error) puts the values back, so a retry runs it once again,
+        // not twice over (a counter goes up by one)
+        let before = (self.buf.clone(), self.cc_vars.clone());
         self.cc_run(&crate::checkcode::Scope::Record, crate::checkcode::When::After);
         let vals = match self.checked_values() {
             Ok(v) => v,
             Err(errs) => {
                 self.errors = errs;
+                (self.buf, self.cc_vars) = before;
                 return Ok(false);
             }
         };
@@ -818,7 +823,13 @@ impl Entry {
             Position::New => None,
         };
         let grids = self.grid_values();
-        let (gid, records) = self.project.save_with_details(&self.form, gid.as_deref(), &vals, &grids, self.parent.as_deref())?;
+        let (gid, records) = match self.project.save_with_details(&self.form, gid.as_deref(), &vals, &grids, self.parent.as_deref()) {
+            Ok(r) => r,
+            Err(err) => {
+                (self.buf, self.cc_vars) = before;
+                return Err(err);
+            }
+        };
         self.records = records;
         self.at = Position::Record(self.records.iter().position(|r| r.global_id == gid).expect("record returned by save"));
         if vals.iter().any(|(_, v)| matches!(v, FieldValue::Image(_))) || self.form.fields.iter().enumerate().any(|(i, f)| f.def.kind == FieldType::Image && self.buf[i].is_empty() && self.photos.contains_key(&i)) {
@@ -1046,6 +1057,22 @@ mod tests {
         set(&mut e, "Age", "101");
         assert!(e.save().unwrap(), "{:?}", e.errors);
         assert_eq!(e.cc_out.dialogs, [(String::new(), "Over 100: check".to_string())]);
+    }
+
+    /// Record After on a save that fails: its change is undone, so the
+    /// retry adds one, not two.
+    #[test]
+    fn record_after_counts_once_across_a_failed_save() {
+        let mut e = demo("after-retry.db");
+        e.cc = crate::checkcode::parse("Record\n\tAfter\n\t\tASSIGN Age = Age + 1\n\tEnd-After\nEnd-Record", "Outbreak");
+        e.go(Position::New).unwrap();
+        set(&mut e, "Age", "10");
+        // CaseID is required: this save fails
+        assert!(!e.save().unwrap());
+        assert_eq!(get(&e, "Age"), "10", "the failed save left Age as typed");
+        set(&mut e, "CaseID", "A1");
+        assert!(e.save().unwrap());
+        assert_eq!(get(&e, "Age"), "11", "one increment, not two");
     }
 
     /// Check code's record blocks run once per record shown: saving keeps
