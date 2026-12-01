@@ -1,7 +1,8 @@
-//! A dashboard: one data source, an optional filter, and cards. Each card
-//! is one Analysis command, so a dashboard is saved as an Analysis
-//! program (READ, SELECT, then one command per card) that the Analysis
-//! window can also run, and every number matches Analysis.
+//! A dashboard: one data source, recoded variables, an optional filter,
+//! and cards. Each card is one Analysis command (with its own filter if
+//! it has one), so a dashboard is saved as an Analysis program (READ, the
+//! recodes, SELECT, then the cards) that the Analysis window can also run,
+//! and every number matches Analysis.
 
 use epi_analysis::program::{parse, Session, Stmt};
 use std::path::{Path, PathBuf};
@@ -14,10 +15,14 @@ pub enum Kind {
     Chart,
     List,
     Map,
+    /// LOGISTIC outcome = exposures (Epi Info's Logistic Regression gadget).
+    Logistic,
+    /// REGRESS outcome = exposures (Linear Regression gadget).
+    Linear,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 6] = [Kind::Frequency, Kind::Table, Kind::Means, Kind::Chart, Kind::Map, Kind::List];
+    pub const ALL: [Kind; 8] = [Kind::Frequency, Kind::Table, Kind::Means, Kind::Chart, Kind::Map, Kind::List, Kind::Logistic, Kind::Linear];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -27,6 +32,8 @@ impl Kind {
             Kind::Chart => "Chart",
             Kind::List => "Line list",
             Kind::Map => "Map",
+            Kind::Logistic => "Logistic regression",
+            Kind::Linear => "Linear regression",
         }
     }
 }
@@ -59,6 +66,8 @@ pub struct Card {
     pub agg: String,
     /// Map: OpenStreetMap under it.
     pub background: bool,
+    /// This card only: a condition added to the dashboard's filter.
+    pub filter: String,
 }
 
 impl Card {
@@ -68,7 +77,7 @@ impl Card {
             Kind::Map => "Shaded areas",
             _ => "",
         };
-        Card { kind, a: String::new(), b: String::new(), chart: chart.into(), interval: String::new(), file: String::new(), c: String::new(), agg: if kind == Kind::Map { "COUNT".into() } else { String::new() }, background: kind == Kind::Map }
+        Card { kind, a: String::new(), b: String::new(), chart: chart.into(), interval: String::new(), file: String::new(), c: String::new(), agg: if kind == Kind::Map { "COUNT".into() } else { String::new() }, background: kind == Kind::Map, filter: String::new() }
     }
 
     /// The card's heading.
@@ -86,6 +95,8 @@ impl Card {
             Kind::Map if self.chart == "Points" => format!("Map of records by {}", self.c.trim()),
             Kind::Map if self.agg == "COUNT" => format!("Records by {b}"),
             Kind::Map => format!("{} of {a} by {b}", self.agg),
+            Kind::Logistic => format!("Logistic regression of {a} on {}", b.split_whitespace().collect::<Vec<_>>().join(", ")),
+            Kind::Linear => format!("Linear regression of {a} on {}", b.split_whitespace().collect::<Vec<_>>().join(", ")),
         }
     }
 
@@ -105,6 +116,8 @@ impl Card {
             };
         }
         match (self.kind, self.a.trim().is_empty(), self.b.trim().is_empty()) {
+            (Kind::Logistic | Kind::Linear, true, _) => Some("choose the outcome"),
+            (Kind::Logistic | Kind::Linear, _, true) => Some("add at least one exposure"),
             (_, true, _) => Some("choose a variable"),
             (Kind::Table, _, true) => Some("choose the outcome"),
             _ => None,
@@ -120,6 +133,8 @@ impl Card {
             Kind::Means if b.is_empty() => format!("MEANS {a}"),
             Kind::Means => format!("MEANS {a} {b}"),
             Kind::List => format!("LIST {a}"),
+            Kind::Logistic => format!("LOGISTIC {a} = {b}"),
+            Kind::Linear => format!("REGRESS {a} = {b}"),
             Kind::Map => {
                 let (file, c) = (self.file.trim(), self.c.trim());
                 if self.chart == "Points" {
@@ -160,6 +175,8 @@ impl Card {
             Stmt::MapAreas { agg, var, key, shapes, feature_key, background, .. } => Card { a: var.clone(), b: key.clone(), file: shapes.clone(), c: feature_key.clone(), agg: agg.clone(), background: *background, ..Card::new(Kind::Map) },
             Stmt::MapPoints { lat, lon, group, shapes, background, .. } => Card { a: lat.clone(), b: lon.clone(), c: group.clone().unwrap_or_default(), file: shapes.clone().unwrap_or_default(), chart: "Points".into(), background: *background, ..Card::new(Kind::Map) },
             Stmt::Graph(g) => Card { a: g.var.clone(), b: g.by.clone().unwrap_or_default(), chart: g.kind.clone(), interval: g.interval.clone().unwrap_or_default(), ..Card::new(Kind::Chart) },
+            Stmt::Logistic { outcome, terms, match_var: None, weight: None, .. } => Card { a: outcome.clone(), b: terms_text(terms), ..Card::new(Kind::Logistic) },
+            Stmt::Regress { outcome, terms, weight: None, .. } => Card { a: outcome.clone(), b: terms_text(terms), ..Card::new(Kind::Linear) },
             _ => return None,
         })
     }
@@ -171,9 +188,144 @@ pub struct Dashboard {
     pub source: String,
     /// Form, table or sheet.
     pub form: String,
+    /// New variables made from others (Epi Info's Defined Variables).
+    pub recodes: Vec<Recode>,
     /// A SELECT condition, e.g. AGE > 15 AND ILL = (+).
     pub filter: String,
     pub cards: Vec<Card>,
+}
+
+/// Regression terms as typed: AGE (GROUP) VANILLA*SEX.
+fn terms_text(terms: &[epi_analysis::TermSpec]) -> String {
+    terms.iter().map(|t| t.vars.iter().map(|(v, cat)| if *cat { format!("({v})") } else { v.clone() }).collect::<Vec<_>>().join("*")).collect::<Vec<_>>().join(" ")
+}
+
+/// A variable recoded from another, as Epi Info's "With Recoded Value":
+/// each row gives a value for a range (From up to, not including, To;
+/// LOVALUE and HIVALUE for no limit) or for one value (To empty); records
+/// matching no row get `otherwise` (when the source has a value).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Recode {
+    pub name: String,
+    pub source: String,
+    /// (from, to, value).
+    pub rows: Vec<(String, String, String)>,
+    pub otherwise: String,
+    /// The new variable holds numbers (else text).
+    pub numeric: bool,
+}
+
+/// The line above a card's own SELECT in a saved dashboard.
+const CARD_FILTER_MARK: &str = "* For the next card only:";
+
+/// The line that keeps a recode's settings in a saved dashboard.
+const RECODE_MARK: &str = "* Recoded variable: ";
+
+impl Recode {
+    /// What is missing or wrong before it can run.
+    pub fn problem(&self) -> Option<String> {
+        let ok_name = |n: &str| n.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if !ok_name(self.name.trim()) {
+            return Some("give the new variable a name (letters, digits, _)".into());
+        }
+        if self.source.trim().is_empty() {
+            return Some("choose the variable to recode".into());
+        }
+        let rows: Vec<_> = self.rows.iter().filter(|r| !(r.0.trim().is_empty() && r.1.trim().is_empty() && r.2.trim().is_empty())).collect();
+        if rows.is_empty() {
+            return Some("add at least one row".into());
+        }
+        for (f, t, v) in rows {
+            if f.trim().is_empty() {
+                return Some("each row needs a From value".into());
+            }
+            let bound = |x: &str, open: &str| x.trim().eq_ignore_ascii_case(open) || x.trim().parse::<f64>().is_ok() || epi_data::Date::parse(x).is_some();
+            if !t.trim().is_empty() && !(bound(f, "LOVALUE") && bound(t, "HIVALUE")) {
+                return Some(format!("{f} – {t}: a range needs two numbers or two dates"));
+            }
+            if self.numeric && v.trim().parse::<f64>().is_err() {
+                return Some(format!("\"{v}\" is not a number (the new variable holds numbers)"));
+            }
+        }
+        if self.numeric && !self.otherwise.trim().is_empty() && self.otherwise.trim().parse::<f64>().is_err() {
+            return Some(format!("\"{}\" is not a number", self.otherwise.trim()));
+        }
+        None
+    }
+
+    fn literal(&self, v: &str) -> String {
+        let v = v.trim();
+        if self.numeric {
+            v.to_string()
+        } else {
+            format!("\"{}\"", v.replace('"', "'"))
+        }
+    }
+
+    /// A value to compare the source with: a number as it is, else quoted.
+    fn key(v: &str) -> String {
+        let v = v.trim();
+        if v.parse::<f64>().is_ok() {
+            v.to_string()
+        } else {
+            format!("\"{}\"", v.replace('"', "'"))
+        }
+    }
+
+    /// The Analysis statements (with the settings line first).
+    pub fn statements(&self) -> String {
+        let (name, src) = (self.name.trim(), self.source.trim());
+        let mut o = format!("{RECODE_MARK}{}\n", self.to_json());
+        o.push_str(&format!("DEFINE {name} {}\n", if self.numeric { "NUMERIC" } else { "TEXTINPUT" }));
+        for (f, t, v) in self.rows.iter().filter(|r| !r.0.trim().is_empty()) {
+            let (lo, hi) = (f.trim().eq_ignore_ascii_case("LOVALUE"), t.trim().eq_ignore_ascii_case("HIVALUE"));
+            let cond = match (t.trim().is_empty(), lo, hi) {
+                (true, _, _) => format!("{src} = {}", Self::key(f)),
+                (false, true, true) => format!("NOT {src} = (.)"),
+                (false, true, false) => format!("NOT {src} = (.) AND {src} < {}", Self::key(t)),
+                (false, false, true) => format!("{src} >= {}", Self::key(f)),
+                (false, false, false) => format!("{src} >= {} AND {src} < {}", Self::key(f), Self::key(t)),
+            };
+            o.push_str(&format!("IF {cond} THEN\n  ASSIGN {name} = {}\nEND\n", self.literal(v)));
+        }
+        if !self.otherwise.trim().is_empty() {
+            o.push_str(&format!("IF {name} = (.) AND NOT {src} = (.) THEN\n  ASSIGN {name} = {}\nEND\n", self.literal(&self.otherwise)));
+        }
+        o
+    }
+
+    fn to_json(&self) -> String {
+        serde_json::json!({ "name": self.name.trim(), "source": self.source.trim(), "numeric": self.numeric, "otherwise": self.otherwise, "rows": self.rows.iter().map(|(f, t, v)| [f, t, v]).collect::<Vec<_>>() }).to_string()
+    }
+
+    fn from_json(t: &str) -> Option<Recode> {
+        let v: serde_json::Value = serde_json::from_str(t).ok()?;
+        let rows = v["rows"].as_array()?.iter().filter_map(|r| Some((r[0].as_str()?.to_string(), r[1].as_str()?.to_string(), r[2].as_str()?.to_string()))).collect();
+        Some(Recode { name: v["name"].as_str()?.into(), source: v["source"].as_str()?.into(), rows, otherwise: v["otherwise"].as_str().unwrap_or("").into(), numeric: v["numeric"].as_bool().unwrap_or(false) })
+    }
+
+    /// Epi Info's "Fill ranges": rows from `start` to `end` in steps,
+    /// named "0-4", "5-9", … (whole numbers) or "0 to < 2.5" otherwise,
+    /// and a last row for the rest ("65+").
+    pub fn fill_ranges(&mut self, start: f64, end: f64, step: f64) -> Result<(), String> {
+        if !(step > 0.0) || !(end > start) || (end - start) / step > 200.0 {
+            return Err("ranges need start < end and a step that makes at most 200 rows".into());
+        }
+        let whole = |x: f64| x.fract() == 0.0;
+        let num = |x: f64| if whole(x) { format!("{}", x as i64) } else { format!("{x}") };
+        self.rows.clear();
+        let mut a = start;
+        while a < end - 1e-9 {
+            let b = (a + step).min(end);
+            let label = if whole(a) && whole(b) { format!("{}-{}", num(a), num(b - 1.0)) } else { format!("{} to < {}", num(a), num(b)) };
+            self.rows.push((num(a), num(b), label));
+            a = b;
+        }
+        // the rest: end and above
+        self.rows.push((num(end), "HIVALUE".into(), format!("{}+", num(end))));
+        self.numeric = false;
+        Ok(())
+    }
 }
 
 /// What one card shows after a run.
@@ -190,8 +342,10 @@ pub struct Results {
     pub total: usize,
     pub shown: usize,
     pub cards: Vec<CardOut>,
-    /// The data's variables, for the card pickers.
+    /// The data's variables, for the card pickers (recoded ones too).
     pub vars: Vec<String>,
+    /// Per recode: why it could not run.
+    pub recode_errors: Vec<Option<String>>,
 }
 
 impl Dashboard {
@@ -210,12 +364,32 @@ impl Dashboard {
         let mut p = String::from("* Epi Info dashboard: open in Dashboard, or run in Analysis\n");
         p.push_str(&self.read_line());
         p.push('\n');
-        if !self.filter.trim().is_empty() {
-            p.push_str(&format!("SELECT {}\n", self.filter.trim()));
+        for r in &self.recodes {
+            p.push_str(&r.statements());
+        }
+        let canvas = self.filter.trim();
+        if !canvas.is_empty() {
+            p.push_str(&format!("SELECT {canvas}\n"));
         }
         for c in &self.cards {
+            // a card not filled in yet would make the file unreadable
+            if let Some(why) = c.problem() {
+                p.push_str(&format!("* {} not saved: {why}\n", c.kind.label()));
+                continue;
+            }
+            let own = c.filter.trim();
+            if !own.is_empty() {
+                p.push_str(&format!("{CARD_FILTER_MARK}\nSELECT {own}\n"));
+            }
             p.push_str(&c.command());
             p.push('\n');
+            if !own.is_empty() {
+                // back to the dashboard's filter for the next card
+                p.push_str("SELECT\n");
+                if !canvas.is_empty() {
+                    p.push_str(&format!("SELECT {canvas}\n"));
+                }
+            }
         }
         p
     }
@@ -225,6 +399,14 @@ impl Dashboard {
         let prog = parse(src).map_err(|e| e.to_string())?;
         let lines: Vec<&str> = src.lines().collect();
         let mut d = Dashboard::default();
+        for l in &lines {
+            if let Some(r) = l.trim().strip_prefix(RECODE_MARK.trim_end()).and_then(|j| Recode::from_json(j.trim())) {
+                d.recodes.push(r);
+            }
+        }
+        // a SELECT under the card mark belongs to the next card; any other
+        // is the dashboard's filter (set once, then restored after cards)
+        let mut pending: Option<String> = None;
         for s in &prog {
             match &s.stmt {
                 Stmt::Read { path, what, .. } => {
@@ -233,11 +415,17 @@ impl Dashboard {
                 }
                 Stmt::Select(Some(_)) => {
                     let line = lines.get(s.line - 1).copied().unwrap_or("");
-                    let t = line.trim();
-                    d.filter = t.get(6..).unwrap_or("").trim().to_string();
+                    let cond = line.trim().get(6..).unwrap_or("").trim().to_string();
+                    let marked = s.line >= 2 && lines.get(s.line - 2).is_some_and(|l| l.trim() == CARD_FILTER_MARK);
+                    if marked {
+                        pending = Some(cond);
+                    } else if d.filter.is_empty() {
+                        d.filter = cond;
+                    }
                 }
                 st => {
-                    if let Some(c) = Card::from_stmt(st) {
+                    if let Some(mut c) = Card::from_stmt(st) {
+                        c.filter = pending.take().unwrap_or_default();
                         d.cards.push(c);
                     }
                 }
@@ -255,10 +443,23 @@ impl Dashboard {
         let read = parse(&self.read_line()).map_err(|e| e.to_string())?;
         s.run(&read).map_err(|e| e.message)?;
         let total = s.data.as_ref().map_or(0, |d| d.rows());
+        // the recoded variables (one that cannot run is reported, not fatal)
+        let mut recode_errors = Vec::new();
+        for r in &self.recodes {
+            let res = match r.problem() {
+                Some(p) => Err(p),
+                None => parse(&r.statements()).map_err(|e| e.message).and_then(|p| s.run(&p).map_err(|e| e.message)),
+            };
+            recode_errors.push(res.err());
+        }
         let vars: Vec<String> = s.data.as_ref().map(|d| d.names().iter().map(|n| n.to_string()).collect()).unwrap_or_default();
-        if !self.filter.trim().is_empty() {
-            let sel = parse(&format!("SELECT {}", self.filter.trim())).map_err(|e| format!("Filter: {}", e.message))?;
-            s.run(&sel).map_err(|e| format!("Filter: {}", e.message))?;
+        let canvas = self.filter.trim();
+        let select = |s: &mut Session, cond: &str| -> Result<(), String> {
+            let sel = parse(&format!("SELECT {cond}")).map_err(|e| e.message)?;
+            s.run(&sel).map_err(|e| e.message)
+        };
+        if !canvas.is_empty() {
+            select(&mut s, canvas).map_err(|e| format!("Filter: {e}"))?;
         }
         let shown = s.selected.as_ref().map_or(total, |v| v.iter().filter(|x| **x).count());
         let mut cards = Vec::new();
@@ -267,12 +468,29 @@ impl Dashboard {
                 cards.push(CardOut { error: Some(format!("To show this card: {p}")), ..Default::default() });
                 continue;
             }
+            let own = c.filter.trim();
+            if !own.is_empty() {
+                if let Err(e) = select(&mut s, own) {
+                    cards.push(CardOut { error: Some(format!("This card's filter: {e}")), ..Default::default() });
+                    let _ = s.run(&parse("SELECT").unwrap_or_default());
+                    if !canvas.is_empty() {
+                        let _ = select(&mut s, canvas);
+                    }
+                    continue;
+                }
+            }
             let (before, graphs_before) = (s.output.len(), s.graphs.len());
             let result = parse(&c.command()).map_err(|e| e.message).and_then(|p| s.run(&p).map_err(|e| e.message));
             let text: String = s.output[before..].lines().filter(|l| !l.trim().starts_with("[graph ")).map(|l| format!("{l}\n")).collect();
             cards.push(CardOut { text: text.trim_matches('\n').to_string(), graphs: s.graphs[graphs_before..].to_vec(), error: result.err() });
+            if !own.is_empty() {
+                let _ = s.run(&parse("SELECT").unwrap_or_default());
+                if !canvas.is_empty() {
+                    let _ = select(&mut s, canvas);
+                }
+            }
         }
-        Ok(Results { total, shown, cards, vars })
+        Ok(Results { total, shown, cards, vars, recode_errors })
     }
 }
 
@@ -300,6 +518,7 @@ mod tests {
         Dashboard {
             source: "cases.csv".into(),
             form: String::new(),
+            recodes: Vec::new(),
             filter: "AGE > 10".into(),
             cards: vec![
                 Card { a: "ILL".into(), ..Card::new(Kind::Frequency) },
@@ -355,6 +574,83 @@ mod tests {
 }
 
 #[cfg(test)]
+mod recode_tests {
+    use super::*;
+
+    fn dir() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../crates/epi-analysis/tests")
+    }
+
+    /// Age groups as Epi Info makes them (From up to, not including, To),
+    /// a card filter on top of the dashboard's, and regression cards; all
+    /// saved as an Analysis program and read back.
+    #[test]
+    fn recodes_card_filters_and_regressions() {
+        let mut age = Recode { name: "AgeGroup".into(), source: "AGE".into(), ..Default::default() };
+        age.fill_ranges(0.0, 20.0, 10.0).unwrap();
+        assert_eq!(age.rows, [("0".into(), "10".into(), "0-9".into()), ("10".into(), "20".into(), "10-19".into()), ("20".into(), "HIVALUE".into(), "20+".into())]);
+        let place = Recode { name: "Town".into(), source: "VILLAGE".into(), rows: vec![("Loikaw".into(), String::new(), "town".into())], otherwise: "rural".into(), numeric: false };
+        let mut freq = Card { a: "AgeGroup".into(), ..Card::new(Kind::Frequency) };
+        freq.filter = "ILL = (+)".into();
+        let d = Dashboard {
+            source: "cases.csv".into(),
+            recodes: vec![age, place],
+            filter: "AGE > 5".into(),
+            cards: vec![freq, Card { a: "Town".into(), ..Card::new(Kind::Frequency) }],
+            ..Default::default()
+        };
+        let r = d.run(&dir()).unwrap();
+        assert_eq!(r.recode_errors, [None, None]);
+        assert!(r.vars.contains(&"AgeGroup".to_string()) && r.vars.contains(&"Town".to_string()));
+        // ill and over 5: Ma Hla 34, Daw Mya 61 → both 20+
+        let t0 = &r.cards[0].text;
+        assert!(t0.contains("20+") && !t0.contains("10-19") && !t0.contains("0-9"), "{t0}");
+        // the next card is back to the dashboard's filter (all 4 are over
+        // 5): town 3, rural 1 — not the card filter's 2 ill townspeople
+        let t1 = &r.cards[1].text;
+        assert!(t1.contains("rural") && t1.contains("Total          4"), "{t1}");
+
+        let p = d.to_program();
+        assert!(p.contains("IF AGE >= 10 AND AGE < 20 THEN\n  ASSIGN AgeGroup = \"10-19\"\nEND\n"), "{p}");
+        assert!(p.contains("IF AGE >= 20 THEN"), "{p}");
+        assert!(p.contains("SELECT AGE > 5\n* For the next card only:\nSELECT ILL = (+)\nFREQ AgeGroup\nSELECT\nSELECT AGE > 5\nFREQ Town\n"), "{p}");
+        // a card filter with no dashboard filter reads back as the card's
+        let mut only = d.clone();
+        only.filter.clear();
+        assert_eq!(Dashboard::from_program(&only.to_program()).unwrap(), only);
+        assert_eq!(Dashboard::from_program(&p).unwrap(), d);
+        // Analysis runs it as it is
+        let mut s = Session::new(dir());
+        s.run(&parse(&p).unwrap()).unwrap();
+
+        // a recode that cannot run is reported; the rest still runs
+        let mut bad = d.clone();
+        bad.recodes[0].source = "NOPE".into();
+        let r = bad.run(&dir()).unwrap();
+        assert!(r.recode_errors[0].is_some() && r.recode_errors[1].is_none());
+        assert_eq!(Recode { name: "1x".into(), ..Default::default() }.problem().unwrap(), "give the new variable a name (letters, digits, _)");
+    }
+
+    #[test]
+    fn regression_cards() {
+        let d = Dashboard {
+            source: "logistic_data.csv".into(),
+            cards: vec![Card { a: "Y".into(), b: "DOSE (GROUP)".into(), ..Card::new(Kind::Logistic) }, Card { a: "DOSE".into(), b: "Y".into(), ..Card::new(Kind::Linear) }, Card { a: "Y".into(), ..Card::new(Kind::Logistic) }],
+            ..Default::default()
+        };
+        let p = d.to_program();
+        assert!(p.contains("LOGISTIC Y = DOSE (GROUP)\nREGRESS DOSE = Y\n"), "{p}");
+        let r = d.run(&dir()).unwrap();
+        assert!(r.cards[0].error.is_none() && r.cards[0].text.contains("Odds"), "{:?}", r.cards[0]);
+        assert!(r.cards[1].error.is_none() && r.cards[1].text.to_lowercase().contains("coefficient"), "{:?}", r.cards[1]);
+        assert!(r.cards[2].error.as_deref().unwrap().contains("exposure"));
+        // the unfinished card is left out of the file, which stays readable
+        assert!(p.contains("* Logistic regression not saved: add at least one exposure"), "{p}");
+        assert_eq!(Dashboard::from_program(&p).unwrap().cards, d.cards[..2]);
+    }
+}
+
+#[cfg(test)]
 mod map_tests {
     use super::*;
 
@@ -378,7 +674,7 @@ mod map_tests {
         assert!(pts.background); // new map cards show the street map
         assert!(pts.command().ends_with(" BACKGROUND=STREETS"));
         pts.background = false; // tests stay offline
-        let d = Dashboard { source: "cases_gps.csv".into(), form: String::new(), filter: String::new(), cards: vec![areas.clone(), pts.clone()] };
+        let d = Dashboard { source: "cases_gps.csv".into(), cards: vec![areas.clone(), pts.clone()], ..Default::default() };
         let p = d.to_program();
         assert!(p.contains("MAP COUNT(ID) VILLAGE :: {villages.geojson} : name\nMAP POINTS LAT LON * ILL\n"), "{p}");
         assert_eq!(Dashboard::from_program(&p).unwrap(), d);

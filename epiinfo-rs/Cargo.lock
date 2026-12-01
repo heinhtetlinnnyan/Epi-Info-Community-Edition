@@ -1028,6 +1028,7 @@ dependencies = [
  "epi-map",
  "epi-ui",
  "image",
+ "serde_json",
 ]
 
 [[package]]

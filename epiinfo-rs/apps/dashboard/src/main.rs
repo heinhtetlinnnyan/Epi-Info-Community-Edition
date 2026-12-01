@@ -30,6 +30,9 @@ struct App {
     /// Card being edited.
     editing: Option<usize>,
     auto: bool,
+    /// The recoded-variables panel is open; Fill ranges boxes per recode.
+    recoding: bool,
+    fill: std::collections::HashMap<usize, (String, String, String)>,
     last_run: Instant,
     /// Bumped on every run so graph images are redrawn.
     run_id: u64,
@@ -63,6 +66,8 @@ impl App {
             parts: Vec::new(),
             editing: None,
             auto: false,
+            recoding: false,
+            fill: Default::default(),
             last_run: Instant::now(),
             run_id: 0,
             dirty: false,
@@ -251,6 +256,12 @@ impl App {
                 }
             }
             ui.separator();
+            let n = self.dash.recodes.len();
+            let label = if n == 0 { "Recode…".to_string() } else { format!("Recoded ({n})") };
+            if ui.selectable_label(self.recoding, label).on_hover_text("New variables made from others, such as age groups (Epi Info's Defined Variables)").clicked() {
+                self.recoding = !self.recoding;
+            }
+            ui.separator();
             ui.label("Dashboard");
             if ui.button("Open…").on_hover_text("Open a saved dashboard (.pgm)").clicked() {
                 let ctx = ui.ctx().clone();
@@ -272,15 +283,109 @@ impl App {
         });
     }
 
+    /// Recoded variables: a new variable from ranges or values of another
+    /// (as Epi Info's "With Recoded Value"), e.g. age groups.
+    fn recodes(&mut self, ui: &mut egui::Ui) {
+        let vars: Vec<String> = self.results.as_ref().map(|r| r.vars.clone()).unwrap_or_default();
+        let errors: Vec<Option<String>> = self.results.as_ref().map(|r| r.recode_errors.clone()).unwrap_or_default();
+        let mut changed = false;
+        let mut remove = None;
+        egui::Frame::group(ui.style()).corner_radius(8.0).inner_margin(12.0).show(ui, |ui| {
+            ui.label(egui::RichText::new("Recoded variables").strong().size(15.0));
+            ui.label(egui::RichText::new("A new variable from another: a range runs From up to, not including, To (LOVALUE / HIVALUE for no limit); leave To empty for one value. Use it in any card.").small().weak());
+            ui.add_space(6.0);
+            for (k, r) in self.dash.recodes.iter_mut().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.label("New variable");
+                    changed |= ui.add(egui::TextEdit::singleline(&mut r.name).hint_text("e.g. AgeGroup").desired_width(130.0)).lost_focus();
+                    ui.label("from");
+                    let own: Vec<String> = vars.iter().filter(|v| !v.eq_ignore_ascii_case(&r.name)).cloned().collect();
+                    changed |= pick(ui, (k, "recode-src"), &mut r.source, &own, false);
+                    changed |= ui.checkbox(&mut r.numeric, "holds numbers").changed();
+                    if ui.small_button("Delete").clicked() {
+                        remove = Some(k);
+                    }
+                });
+                let problem = r.problem().or_else(|| errors.get(k).cloned().flatten());
+                if let Some(p) = problem {
+                    ui.label(egui::RichText::new(p).small().color(ui.visuals().warn_fg_color));
+                }
+                let mut drop_row = None;
+                egui::Grid::new(("recode-rows", k)).num_columns(4).spacing([8.0, 4.0]).show(ui, |ui| {
+                    ui.label(egui::RichText::new("From").weak());
+                    ui.label(egui::RichText::new("To (not included)").weak());
+                    ui.label(egui::RichText::new("New value").weak());
+                    ui.label("");
+                    ui.end_row();
+                    for (j, (f, t, v)) in r.rows.iter_mut().enumerate() {
+                        changed |= ui.add(egui::TextEdit::singleline(f).desired_width(90.0)).lost_focus();
+                        changed |= ui.add(egui::TextEdit::singleline(t).desired_width(90.0)).lost_focus();
+                        changed |= ui.add(egui::TextEdit::singleline(v).desired_width(140.0)).lost_focus();
+                        if ui.small_button("✕").clicked() {
+                            drop_row = Some(j);
+                        }
+                        ui.end_row();
+                    }
+                });
+                if let Some(j) = drop_row {
+                    r.rows.remove(j);
+                    changed = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.small_button("+ Row").clicked() {
+                        r.rows.push(Default::default());
+                    }
+                    ui.separator();
+                    let (a, b, c) = self.fill.entry(k).or_insert_with(|| ("0".into(), "65".into(), "5".into()));
+                    ui.label("Fill ranges from");
+                    ui.add(egui::TextEdit::singleline(a).desired_width(44.0));
+                    ui.label("to");
+                    ui.add(egui::TextEdit::singleline(b).desired_width(44.0));
+                    ui.label("by");
+                    ui.add(egui::TextEdit::singleline(c).desired_width(36.0));
+                    if ui.small_button("Fill").on_hover_text("Rows 0-4, 5-9, … and one for the rest (65+)").clicked() {
+                        match (a.trim().parse::<f64>(), b.trim().parse::<f64>(), c.trim().parse::<f64>()) {
+                            (Ok(x), Ok(y), Ok(z)) => match r.fill_ranges(x, y, z) {
+                                Ok(()) => changed = true,
+                                Err(e) => self.status = e,
+                            },
+                            _ => self.status = "Fill ranges needs three numbers.".into(),
+                        }
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Any other value becomes");
+                    changed |= ui.add(egui::TextEdit::singleline(&mut r.otherwise).hint_text("(left empty)").desired_width(140.0)).lost_focus();
+                });
+                ui.separator();
+            }
+            if ui.button("+ New recoded variable").clicked() {
+                self.dash.recodes.push(model::Recode { rows: vec![Default::default()], ..Default::default() });
+            }
+        });
+        if let Some(k) = remove {
+            self.dash.recodes.remove(k);
+            self.fill.clear();
+            changed = true;
+        }
+        if changed {
+            self.dirty = true;
+        }
+        ui.add_space(8.0);
+    }
+
     fn cards(&mut self, ui: &mut egui::Ui) {
         if let Some(e) = &self.error {
             ui.label(egui::RichText::new(e).color(ui.visuals().error_fg_color));
+        }
+        if self.recoding {
+            self.recodes(ui);
         }
         if self.dash.cards.is_empty() {
             ui.add_space(30.0);
             ui.vertical_centered(|ui| {
                 ui.label(egui::RichText::new("No cards yet").heading());
-                ui.label("Press Open… by Data to choose a file, then + Frequency, + Table, + Means, + Chart or + Line list.");
+                ui.label("Press Open… by Data to choose a file, then add cards: + Frequency, + Table, + Chart, + Map …");
             });
             return;
         }
@@ -307,6 +412,9 @@ impl App {
                             let card = &mut self.dash.cards[i];
                             ui.horizontal(|ui| {
                                 ui.label(egui::RichText::new(card.title()).strong().size(15.0));
+                                if !card.filter.trim().is_empty() {
+                                    ui.label(egui::RichText::new(format!("where {}", card.filter.trim())).small().weak());
+                                }
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     if ui.small_button("✕").on_hover_text("Remove the card").clicked() {
                                         action = Some((i, "remove"));
@@ -548,6 +656,22 @@ fn edit_card(ui: &mut egui::Ui, i: usize, c: &mut Card, vars: &[String], attrs: 
                     ui.end_row();
                 }
             }
+            Kind::Logistic | Kind::Linear => {
+                ui.label(if c.kind == Kind::Logistic { "Outcome (yes/no)" } else { "Outcome (a number)" });
+                changed |= pick(ui, (i, "a"), &mut c.a, vars, false);
+                ui.end_row();
+                ui.label("Exposures");
+                ui.vertical(|ui| {
+                    let r = ui.add(egui::TextEdit::singleline(&mut c.b).hint_text("names; (GROUP) for categories").desired_width(260.0));
+                    changed |= r.lost_focus();
+                    let mut add = String::new();
+                    if pick(ui, (i, "addx"), &mut add, vars, false) {
+                        c.b = format!("{} {add}", c.b.trim()).trim().to_string();
+                        changed = true;
+                    }
+                });
+                ui.end_row();
+            }
             Kind::List => {
                 ui.label("Variables");
                 ui.vertical(|ui| {
@@ -562,6 +686,11 @@ fn edit_card(ui: &mut egui::Ui, i: usize, c: &mut Card, vars: &[String], attrs: 
                 ui.end_row();
             }
         }
+        // every card: its own filter, added to the dashboard's
+        ui.label("Only where");
+        let r = ui.add(egui::TextEdit::singleline(&mut c.filter).hint_text("this card only, e.g. ILL = (+)").desired_width(220.0));
+        changed |= r.lost_focus();
+        ui.end_row();
     });
     (changed, browse)
 }
@@ -578,6 +707,9 @@ fn page_html(d: &Dashboard, r: &Results) -> String {
     let mut body = String::new();
     for (c, o) in d.cards.iter().zip(&r.cards) {
         body.push_str(&format!("<section><h2>{}</h2>", esc(&c.title())));
+        if !c.filter.trim().is_empty() {
+            body.push_str(&format!("<p class=\"meta\">where {}</p>", esc(c.filter.trim())));
+        }
         if let Some(e) = &o.error {
             body.push_str(&format!("<p class=\"error\">{}</p>", esc(e)));
         }
@@ -713,7 +845,7 @@ mod tests {
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../crates/epi-analysis/tests");
         let mut chart = Card::new(Kind::Chart);
         chart.a = "VILLAGE".into();
-        let d = Dashboard { source: "cases.csv".into(), form: String::new(), filter: String::new(), cards: vec![Card { a: "ILL".into(), ..Card::new(Kind::Frequency) }, chart] };
+        let d = Dashboard { source: "cases.csv".into(), cards: vec![Card { a: "ILL".into(), ..Card::new(Kind::Frequency) }, chart], ..Default::default() };
         let r = d.run(&dir).unwrap();
         let html = page_html(&d, &r);
         assert!(html.starts_with("<!doctype html>") && html.contains("<h2>Frequency of ILL</h2>") && html.contains("<figure><svg"));
