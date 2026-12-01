@@ -147,21 +147,29 @@ cargo-1.97 run -p launcher
 
 | Guide chapter | Status | Notes |
 |---|---|---|
-| 1 Main menu | ◐ | Start window with every tool and recent projects. Missing: Help (a link to a user guide), Options, logs. |
+| 1 Main menu | ◐ | Start window with every tool and recent projects. Help opens the built-in guide. Options and logs are still open. |
 | 2 Form Designer | ✅ | Every field type but the Command button; templates; forms from Excel; paper layout; data dictionary. |
 | 3 Check Code | ◐ | Our rules (show only if, calculate, check, starts as) are saved as Epi Info check code. Forms from Epi Info 7 run their own check code: every block and most commands; all 26 coded forms in CDC's samples read. Missing: AUTOSEARCH, GEOCODE, EXECUTE, QUIT, and DIALOG that asks for a value. |
-| 4 Enter | ✅ | Entry, related forms, Grid, Mirror, Codes, GPS, photos, delete/undelete, Find, and toolbar links to the Dashboard, the map and a line list. Missing: printing a form with a record's data. |
+| 4 Enter | ✅ | Entry, related forms, Grid, Mirror, Codes, GPS, photos, delete/undelete, Find, and toolbar links to the Dashboard, the map and a line list. Print the current record or all records. |
 | 5 Web Survey | ✗ | Open work. |
 | 6 Companion for Android | ✗ | Open work. |
 | 7 Data Packager | ✗ | Open work. |
-| 8 Visual Dashboard | ◐ | Frequency, table, means, chart, map, line-list, logistic and linear regression cards; a dashboard filter and per-card filters; recoded variables (With Recoded Value, Fill ranges); live refresh. Missing: the other ways to define a variable (simple, conditional, expression), more chart types. |
+| 8 Visual Dashboard | ◐ | Frequency, table, means, chart, map, line-list, logistic and linear regression cards; a dashboard filter and per-card filters; recoded, expression and conditional variables; area and scatter charts; live refresh. |
 | 9 Classic Analysis | ✅ | Command tree with dialogs, program editor, output, all main statistics. Small gaps: WRITE to Excel, NOINTERCEPT. |
-| 10 Maps | ◐ | Shaded areas and points, optional street map. Missing: layers, case clusters from Enter, dot density, time series. |
+| 10 Maps | ◐ | Shaded areas, case clusters and points over areas. Click the map card to add streets. Dot density, zones, map servers and time series are still open. |
 | 11 Nutritional Anthropometry | ✗ | AnthStat and the Nutrition project. Open work. |
 | 12 StatCalc | ✅ | All eight calculators; calculates as you type. |
 | 13–14 Commands, functions | ◐ | The main commands and functions. Go through chapter 13 one command at a time and tick each off. |
 
 ---
+
+CDC's Enter runs Record Before after loading an existing record.
+Assigning to a data field marks the view dirty. Moving on saves a dirty
+record. A Before rule can therefore change stored data even if the user
+only opens the record. This is inferred from `Epi.Enter.CheckCodeEngine/RunTimeView.cs`
+(NextRecord and UnRollRecord) and `Epi.Windows.Enter/PresentationLogic/GuiMediator.IEnterCheckCode.cs`
+(Assign). Numeric Dashboard recodes also follow CDC's row order. If ranges
+overlap, the last matching row wins (`EpiDashboard/Rules/Rule_Recode.cs`).
 
 ## 5. Where to focus next
 
@@ -169,14 +177,15 @@ In order of value to someone in the field. Each item names the guide
 chapter and the CDC code to read first.
 
 Done in 0.1.3: Find records, Enter's toolbar links, and crash recovery.
-Done in 0.1.4: Epi Info 7's own check code runs in Enter; Dashboard
-recoding, per-card filters and regression cards.
+Ready for the next release: Enter runs check code, prints records and handles
+cascading lists. The Dashboard adds recodes, card filters and regression.
+Help opens in the start window.
 
-1. **Maps: layers and case clusters.** A map built from several layers,
-   and points opened from Enter's records. (Ch. 10;
-   `Epi.Windows.Mapping`.)
-2. **Help in the start window.** A link to a short user guide of our own.
-   Don't link CDC's guide as if it were ours.
+1. **Offline maps.** Bundle Natural Earth country boundaries. Let people
+   shade records by country, colour the points layer by group, and place a
+   record on a map. Check dot density after the boundary joins work.
+2. **Speed comparison.** Verify both programs give the same answers, then
+   time the same work on one Windows PC.
 3. **AnthStat and the Nutrition project.** Child growth references; check
    them against WHO's published tables and R's `anthro` package. (Ch. 11.)
 4. **Web Survey, Android, Data Packager.** Large pieces. Each needs its
