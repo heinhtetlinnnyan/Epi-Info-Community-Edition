@@ -7,306 +7,185 @@
 > here only to say where this work comes from. CDC's official Epi Info is at
 > <https://www.cdc.gov/epiinfo>.
 
-This is the guide for anyone who wants to work on this code: why it exists,
-how it is put together, how it was built, how results are checked, and how
-to add to it.
+This guide is for anyone who wants to work on the code. It says why the
+project exists, how it fits together, how we check it, and how to add to it.
 
-## Why: the philosophy
+## Why
 
-CDC's Epi Info 7 is an excellent public-health tool, but it is a .NET
-Framework / WinForms / WPF program and its code is hard to change.
+Epi Info 7 is built on .NET Framework for Windows, and that engine is old.
+This project gives it a new one. Same forms, same files, same commands,
+same numbers — rebuilt in Rust, so it runs on Windows, macOS and Linux and
+can keep improving.
 
-The idea here is simple: **move Epi Info from old Windows .NET to Rust, so
-that further improvement becomes possible.** Not a new tool with new habits:
-the same Epi Info people know, the same files, the same commands, the same
-numbers. Once it is in plain, modern, tested Rust that runs everywhere,
-anyone can improve it.
-
-The result is **one local, standalone chain, from the entry form to the last
-step of analysis and the report**:
+The whole chain stays on one computer:
 
 ```
-Form Designer  →  Enter  →  project (.db file, or a shared PostgreSQL server)
-                                    ↓
-              Analysis (programs: READ, FREQ, TABLES, LOGISTIC, GRAPH, MAP…)
-              Dashboard (live cards)
-                                    ↓
-              report: a web page (results, graphs, maps) to read, print, send
+Form Designer → Enter → project (a .db file, or a shared PostgreSQL server)
+                              ↓
+               Analysis · Dashboard
+                              ↓
+               report: one web page to read, print or send
 ```
 
-Everything runs on the person's own computer, offline. Nothing needs
-installing: on Windows the programs run from a folder or a USB stick as before.
+Five rules guided the work:
 
-Principles we kept to throughout:
-
-1. **Epi Info's original code is the specification.** The C# and VB.NET
-   source sits beside this folder in the same repository. Every Rust module
-   names the file it replaces, and the tests compare the Rust results with
-   CDC's own code.
-2. **Every number is cross-checked: CDC's code, R, and Python as needed.**
-   CDC's own C#/VB.NET is compiled and run on the same inputs as the Rust
-   (`oracle/StatCheck`, `oracle/StatCalcOracle`); R gives an independent
-   answer (`oracle/r_*.R`: `fisher.test`, `glm`, `survival`, `survey`…);
-   Python makes the test inputs (`oracle/make_*_inputs.py`) and, where
-   needed, settles a disagreement by brute force (e.g. enumerating every
-   possible table). Then CDC's sample projects check it on real Epi Info
-   data. When CDC and R disagree, we find out who is right and keep the
-   correct answer; the README lists every deliberate difference from Epi
-   Info with its evidence.
-3. **Epi Info's file formats stay.** A project made here has Epi Info 7's
-   layout (`metaViews`, `metaFields`, `metaPages`, page tables, code tables,
-   `metaGridColumns`…), so old projects open and new ones stay readable.
-4. **Simple, fast and workable for real fieldwork.** Keyboard first, few
-   clicks, clear messages in plain words, nothing half-saved. Where Epi Info
-   is complicated (a drag-and-drop canvas), we chose the simpler way that
-   keeps its strengths (a list-based designer that still lays questions side
-   by side and prints the paper form).
-5. **Local first.** No account, no server, no internet needed. The street-map
-   background and a shared PostgreSQL project are the only network uses, and
-   both are the user's choice.
+1. **CDC's code is the specification.** The original C# and VB.NET sit beside
+   this folder. Each Rust module names the file it replaces.
+2. **Every number is cross-checked.** CDC's own code runs on the same inputs
+   as the Rust. R gives an independent answer. Python makes test inputs and,
+   when CDC and R disagree, settles it by brute force. CDC's sample projects
+   check it on real data. Where Epi Info is wrong, we keep the right answer
+   and list the evidence in the README.
+3. **Epi Info's files stay.** Projects keep Epi Info 7's layout, so old
+   projects open and new ones stay readable.
+4. **Simple and fast for fieldwork.** Keyboard first. Plain words. Nothing
+   half-saved.
+5. **Local first.** No account, no server, no internet. The only network uses
+   — street maps and a shared PostgreSQL project — are the user's choice.
 
 ## What is where
 
-The Rust code lives in `epiinfo-rs/`, a Cargo workspace (about 28,000 lines,
-216 tests).
+`epiinfo-rs/` is a Cargo workspace: about 28,500 lines of Rust, 216 tests.
 
-### Libraries (`crates/`)
+**Libraries** (`crates/`)
 
 | Crate | What it does | Replaces |
 |---|---|---|
-| `epi-stats` | The statistics, with no dependencies but `libm`: 2×2 tables and exact methods, stratified (Mantel–Haenszel) tables, M×N with Fisher's exact, sample sizes, Poisson, binomial, matched pairs, means and tests, logistic (unconditional and conditional), linear regression, Kaplan–Meier, Cox, complex-sample (survey) estimates | `StatisticsRepository/*.vb`, `Epi.Statistics`, StatCalc |
-| `epi-data` | Datasets (number, text, yes/no, date, date-time, missing), readers (CSV, Excel, SQLite, Epi Info forms, Access `.mdb` through jetdb), writers, and **projects**: forms, pages, every field type, records, rules, grids, related forms — on SQLite or PostgreSQL through one database layer (`db.rs`) | `Epi.Data.*`, `Epi.Core` (View, Page, Field…) |
-| `epi-analysis` | The Analysis command language (lexer, parser, interpreter in `program/`), each command's work (FREQ, TABLES, MEANS, LOGISTIC, REGRESS, KMSURVIVAL, COXPH, GRAPH, MAP, MATCH, SUMMARIZE, MERGE, RELATE, WRITE…), the text reports | `Epi.Core.Interpreter`, `Epi.Analysis.Statistics` |
-| `epi-graph` | Charts and maps as SVG, light and dark, a colour-blind-checked palette | Analysis graphs, Dashboard charts |
-| `epi-map` | Boundary files (KML, GeoJSON, shapefile), Web Mercator, OpenStreetMap tiles with a disk cache | Epi Info Maps (ESRI) |
-| `epi-ui` | What the windows share: fonts (Poppins, Lato; system fallback for Burmese, Thai, CJK…), the system file window, portable mode | — |
+| `epi-stats` | The statistics: 2×2 and stratified tables, M×N, exact tests, sample sizes, means, logistic, linear, Kaplan–Meier, Cox, complex samples | `StatisticsRepository`, `Epi.Statistics`, StatCalc |
+| `epi-data` | Reading and writing data (CSV, Excel, SQLite, Epi Info forms, `.mdb`); projects, forms, fields, records, on SQLite or PostgreSQL | `Epi.Data.*`, `Epi.Core` |
+| `epi-analysis` | The Analysis language and every command | `Epi.Core.Interpreter`, `Epi.Analysis.Statistics` |
+| `epi-graph` | Charts and maps as SVG | Analysis and Dashboard graphs |
+| `epi-map` | Boundary files, map projection, street tiles | Epi Info Maps |
+| `epi-ui` | Fonts, the file window, portable mode | — |
 
-### Programs (`apps/`)
+**Programs** (`apps/`)
 
-| Program | Binary | What it is |
-|---|---|---|
-| `enter` | `epi-enter` | Enter **and** the Form Designer ("Design form" mode): projects, forms, pages, fields, rules, templates, forms from spreadsheets, data dictionary, printed form, entry |
-| `analysis` | `epi-analysis` | The Analysis window: program editor, command dialogs, output with graphs and maps, save as web page |
-| `dashboard` | `epi-dashboard` | Cards (frequency, table, means, chart, map, line list) over one data source, refreshed live |
-| `statcalc` | `epi-statcalc` | StatCalc's eight calculators |
-| `epi-cli` | `epi` | The same analyses from the command line, and `epi run program.pgm` |
+| Program | What it is |
+|---|---|
+| `epi-enter` | Enter, with the Form Designer built in |
+| `epi-analysis` | The Analysis window |
+| `epi-dashboard` | The Dashboard |
+| `epi-statcalc` | StatCalc |
+| `epi` | Analysis from the command line |
 
-The GUI is [egui](https://github.com/emilk/egui) 0.37 (immediate mode: each
-window is a function that draws its state every frame). The main outside
-crates: `rusqlite` (bundled SQLite), `postgres`, `jetdb` (Access files, pure
-Rust), `calamine` (Excel), `csv`, `shapefile`, `roxmltree`, `serde_json`,
-`ureq` (map tiles), `rfd` (system file window), `image`.
-
-### Other folders
-
-- `oracle/` — the reference programs and fixtures: `StatCheck` and
-  `StatCalcOracle` run CDC's own C# code; `r_*.R` run R; `make_*_inputs.py`
-  make the test inputs; `regenerate.sh` rebuilds everything (needs the .NET
-  SDK and R).
-- `packaging/` — what goes into the downloads (Windows `portable.txt` and
-  README, Linux menu entries and `install.sh`, the macOS `.app` script).
-- `docs/` — screenshots used by the README.
-- `../.github/workflows/epiinfo-rs.yml` — the automatic builds.
+The windows use [egui](https://github.com/emilk/egui) 0.37. Other folders:
+`oracle/` (the CDC, R and Python checks), `packaging/` (what goes into the
+downloads), `docs/` (screenshots), and `../.github/workflows/epiinfo-rs.yml`
+(the builds).
 
 ## How the data flows
 
-**A project** is an Epi Info 7 database: a SQLite file (`survey.db`) or a
-PostgreSQL database (`postgresql://user@server/survey`). For each form:
+A **project** is an Epi Info 7 database: a SQLite file or a PostgreSQL
+database. Each form has its meta rows (`metaViews`, `metaPages`,
+`metaFields`), a base table of records, and one table per page. Lists, grids
+and rules have tables of their own, as in Epi Info. Deleting a record marks
+it; deleting for good is separate and asks first.
 
-- `metaViews` (the form), `metaPages`, `metaFields` (one row per field: type,
-  question, position, rules' columns…);
-- a base table named after the form (`UniqueKey`, `RECSTATUS`,
-  `GlobalRecordId`, `FKEY`, save times), and one table per page
-  (`<form><PageId>`) with the fields' values, all keyed by `GlobalRecordId`;
-- code tables for lists (`code<form><field>`), `metaGridColumns` and a table
-  per grid (`<form><page><grid>`, rows linked by `FKEY`), `metaRules` for the
-  simple check code (also written into `metaViews.CheckCode` as Epi Info
-  check code).
+**Analysis** reads a form with `READ {survey.db}:Cases` — or an `.mdb`, a CSV,
+an Excel sheet or a PostgreSQL address. The reader joins the page tables,
+adds value labels and leaves out deleted records. An `.mdb` is first copied
+to SQLite by jetdb, a pure-Rust Access reader.
 
-Deleting a record marks it (`RECSTATUS = 0`), as Epi Info does; "delete for
-good" is separate and asks first.
-
-**Analysis** reads a form with `READ {survey.db}:Cases` (or an `.mdb`, CSV,
-Excel sheet, or a PostgreSQL address). The form reader
-(`epi-data/src/sqlite.rs`) joins the page tables into one dataset, adds value
-labels from code tables and option lists, and shows only undeleted records
-(SET PROCESS changes that). An `.mdb` is first converted to a temporary
-SQLite copy by jetdb (`mdb.rs`), then read the same way.
-
-**Reports** are text plus SVG graphs; the Analysis window and the Dashboard
-save them as one self-contained web page.
+**Reports** are text and SVG graphs. Analysis and the Dashboard save them as
+one web page.
 
 ## How it was built
 
-In order, one piece at a time, each finished (tested, documented, committed)
-before the next:
+One piece at a time, each tested and committed before the next:
 
-1. **StatCalc and the statistics** (`epi-stats`), because everything else
-   stands on them. Each function was ported from CDC's VB.NET/C#, then run
-   side by side with CDC's own code (compiled from this repository) on
-   hundreds of generated inputs. Where CDC disagreed with R, we worked out
-   who was right (often by enumerating every possible table) and kept the
-   correct answer.
-2. **Reading data** (`epi-data`): CSV, Excel, SQLite, Epi Info forms, `.mdb`.
-3. **Analysis commands**, one by one: FREQ, TABLES, MEANS, then the
-   command language, then LOGISTIC, REGRESS, KMSURVIVAL, COXPH, GRAPH,
-   complex samples, weights, WRITE, SUMMARIZE / MERGE / RELATE, the
-   housekeeping commands, SET, DIALOG, MATCH (Epi Info lists MATCH but never
-   implemented it), MAP (likewise).
-4. **The Analysis window**: editor, command dialogs, output, web page.
-5. **Data entry**: project storage, then Enter, then the Form Designer, then
-   check code (show only if, calculate, check, starts as), related forms,
-   GPS, photos, `.mdb` import.
-6. **The Dashboard**, **maps** (boundaries, points, street background), and
-   **PostgreSQL** (one database layer for both; four people saving at once
-   is tested).
-7. **Epi Info's form-design strengths**, after studying MakeView: question
-   first with names made from it, templates, forms from spreadsheets, side
-   by side and group boxes, printed blank forms, the data dictionary, and
-   the remaining field types (Codes, Mirror, Grid, Time, Phone, GUID).
-8. **Packaging last**: portable mode, `.mdb` through jetdb (no outside tool),
-   and automatic builds for Windows, macOS and Linux.
+1. The statistics and StatCalc, checked against CDC's code and R.
+2. Reading data.
+3. Analysis commands, one by one, then the Analysis window.
+4. Data entry: storage, Enter, the Form Designer, check code, related forms.
+5. The Dashboard, maps and PostgreSQL.
+6. Epi Info's form-design strengths: questions first, templates, forms from
+   spreadsheets, paper layout, every field type.
+7. Packaging last.
 
-## Building and running
+## Build and run
 
-Rust 1.95 or newer (egui 0.37 needs it).
+Rust 1.95 or newer.
 
 ```bash
 cd epiinfo-rs
-cargo test                      # everything
-cargo run -p enter              # Enter and the Form Designer (Demo project to try)
-cargo run -p analysis           # the Analysis window
-cargo run -p dashboard          # the Dashboard
-cargo run -p statcalc           # StatCalc
-cargo run -p epi-cli -- run oswego.pgm
+cargo test
+cargo run -p enter        # Enter and the Form Designer
+cargo run -p analysis
+cargo run -p dashboard
+cargo run -p statcalc
 ```
 
-On Ubuntu with an older system Rust: `sudo apt install rustc-1.97 cargo-1.97`,
-then `RUSTC=rustc-1.97 cargo-1.97 …`.
+On Ubuntu with an older Rust: `sudo apt install rustc-1.97 cargo-1.97`, then
+`RUSTC=rustc-1.97 cargo-1.97 …`.
 
-Every window takes `--screenshot out.png` (draw, save, quit) and
-`--theme light|dark`; Enter also `--form NAME --page N --design`; Analysis
-`program.pgm --run`. These make the README's pictures and let changes be
-checked without clicking.
+Each window takes `--screenshot out.png` and `--theme light|dark`, so you can
+check a change without clicking.
 
-The release build (`cargo build --release`) uses thin LTO and strips symbols.
-Builds are memory-hungry; on a small machine use `-j 2`.
+Two settings turn on more tests:
 
-### Tests that need more
+- `EPI_SAMPLES` — the `Projects` folder of an Epi Info 7 install. Tests then
+  check results on CDC's sample projects.
+- `EPI_PG=postgresql:///` — a PostgreSQL server you may create databases on.
+  Project tests then run there too.
 
-- **CDC's sample projects**: set `EPI_SAMPLES` to the `Projects` folder of an
-  Epi Info 7 install (Sample.mdb with Oswego, LEUKEM2, Addicts; the H1N1,
-  Hansen's disease, John Snow and other projects). The tests then also check
-  results on real Epi Info data (Oswego: 46 ill, 29 not; VANILLA × ILL RR
-  5.57; and so on), and compare jetdb with mdbtools when mdbtools is
-  installed.
-- **PostgreSQL**: set `EPI_PG=postgresql:///` (a server you may create
-  databases on). The project and Enter tests then run against PostgreSQL as
-  well, each in a fresh database, including several people saving at once.
-- **R and CDC references**: the fixtures are checked in, so tests run without
-  R or .NET. To rebuild them, `oracle/regenerate.sh`.
+The CDC and R results are saved in the repository, so tests need neither.
+`oracle/regenerate.sh` rebuilds them.
 
-## How to add or port something
+## How to add something
 
-The way every feature here was made:
-
-1. **Find the Epi Info code** that does it (the solution files beside
-   `epiinfo-rs/`: `Epi.Core.Interpreter/Rules/Rule_*.cs` for Analysis
-   commands, `StatisticsRepository/*.vb` for statistics,
-   `Epi.Windows.MakeView` for the Form Designer, `Epi.Core` for fields…).
-   Read what it really does, including its quirks.
-2. **Write the Rust**, naming the file it replaces in the module's comment.
-   Keep the logic in a library crate (testable without a window); the
-   window only shows it.
-3. **Check it**: against CDC's code (oracle), R (`r_*.R` → fixture CSV →
-   a Rust test), and CDC's sample projects. Write the test before believing
-   the code. If Epi Info is wrong, keep the correct answer and add a line
-   with the evidence to "Known differences" in the README.
-4. **Keep Epi Info's storage.** New field types and settings use Epi Info's
-   own columns and tables, so imported projects work and nothing is lost.
-5. **Make the window simple**: plain words, keyboard first, explain problems
-   where they happen, never leave something half-done (check before saving).
-6. **Test in the window** with `--screenshot`, and headless egui tests for
-   anything that could crash at an odd size.
-7. **Update the README** status table (what it does, what it replaces).
-
-Code style: `cargo fmt` (the workspace uses long lines), comments say *why*,
-messages to users are plain English without jargon.
+1. Find the Epi Info code that does it, and read what it really does.
+2. Write the Rust in a library crate. Name the file it replaces.
+3. Check it against CDC's code, R and the sample projects. Write the test
+   first. If Epi Info is wrong, keep the right answer and record why.
+4. Store it the way Epi Info stores it.
+5. Keep the window simple. Check before saving.
+6. Look at it with `--screenshot`.
+7. Update the README.
 
 ## Packaging
 
-`.github/workflows/epiinfo-rs.yml` runs the tests and builds on every push to
-`rust-rebuild`; a tag `v*` (e.g. `v0.1.0`) publishes a Release:
+Each push to `rust-rebuild` builds the downloads. A tag such as `v0.1.0`
+publishes them as a Release.
 
-- **Windows**: `EpiInfo-<version>-windows-portable.zip` — unzip anywhere (a
-  USB stick, any folder) and run; no installing, no administrator rights.
-  `portable.txt` beside the programs makes them keep everything (projects,
-  output, templates, map tiles, temporary files, window settings) in the
-  `Data` folder there and nowhere else (`crates/epi-ui/src/portable.rs`).
-  No console window opens.
-- **macOS**: `.app` bundles, one build for Apple chips and Intel (not signed:
-  right-click → Open the first time).
-- **Linux**: the programs, menu entries and `install.sh` (per user, no root).
+- **Windows:** a zip. Unzip and run. `portable.txt` keeps everything in the
+  `Data` folder beside the programs.
+- **macOS:** `.app` bundles for Apple and Intel chips. Unsigned, so
+  right-click → Open the first time.
+- **Linux:** the programs, menu entries and `install.sh`.
 
-## What is not done yet: open work for others
+## Open work
 
-The original is about 613,000 lines of C# and VB.NET (plus 32,000 of XAML)
-in 45 projects; this rebuild is about 28,500 lines of Rust including its
-tests. Part of that gap is the leaner design, but part is Epi Info that has
-not been rebuilt yet. Each item below is a good piece of work to take on;
-the original code for it is in this repository (folder in brackets), so
-the method in "How to add or port something" applies directly.
+Epi Info 7 is about 613,000 lines in 45 projects. This rebuild is about
+28,500. Some of the gap is a leaner design. The rest is work not done yet.
+The original code for each item is in this repository.
 
-**Parts of Epi Info not rebuilt yet**
+- **Web surveys** — publish a form online and collect replies
+  (`Epi.Windows.WebSurveyExporter`, `Epi.Data.EpiWeb`).
+- **Android** — the Epi Info Companion app and its sync files
+  (`CopyToAndroid`, `SyncFile2CSV`).
+- **Data packages** — encrypted field data, merged centrally
+  (`Epi.Windows.DataPackager`, `Epi.Windows.DataUnpackager`).
+- **AnthStat** — child growth and nutrition (`AnthStat`).
+- **More databases** — SQL Server, MySQL, MongoDB, REDCap
+  (`Epi.Data.*`).
+- **Languages** — Epi Info has Spanish and French; this is English only.
+  Burmese and others are welcome.
+- **Plugins** (`EpiInfoPlugin`, `EpiMenuCommandPlugin`).
+- **More Dashboard gadgets** (`EpiDashboard/Gadgets`).
+- **Richer maps** — layers, dot density (`Epi.Windows.Mapping`).
+- **Full check code** and the Command button field
+  (`Epi.Core.EnterInterpreter`).
 
-- **Web survey publishing** — publishing a form to Epi Info Web Survey /
-  Web Enter and bringing the responses back (`Epi.Windows.WebSurveyExporter`,
-  `Epi.Data.EpiWeb`, the Web dialogs in `Epi.Windows.MakeView`).
-- **Android** — copying forms to the Epi Info Companion app and importing its
-  data (`CopyToAndroid` in `Epi.Windows.MakeView`, `SyncFile2CSV` for sync files).
-- **Data packages** — encrypted packages for sending field data and merging
-  them centrally (`Epi.Windows.DataPackager`, `Epi.Windows.DataUnpackager`,
-  `Epi.ImportExport`).
-- **AnthStat** — child growth and nutrition (z-scores and centiles against
-  the WHO/CDC references) (`AnthStat`, `NutriDataCalc.cs`).
-- **Other databases** — SQL Server, MySQL, MongoDB, REDCap, Office files
-  (`Epi.Data.SqlServer`, `Epi.Data.MySQL`, `Epi.Data.MongoDB`, `Epi.Data.REDCap`,
-  `Epi.Data.Office`); SQLite and PostgreSQL are done.
-- **Languages** — Epi Info ships Spanish and French (`es-ES`, `fr-FR`,
-  `Epi.Windows.Globalization`); the windows here are in English only so far.
-  Translations (Burmese among them; the fonts already draw it) are welcome.
-- **Plugins** — Epi Info's plugin points for added commands and menus
-  (`EpiInfoPlugin`, `EpiMenuCommandPlugin`).
-- **The rest of the Dashboard** — gadgets not done here: aberration
-  detection, combined frequency, Pareto, logistic and Kaplan–Meier gadgets,
-  word cloud and others (`EpiDashboard/Gadgets`).
-- **Richer maps** — several layers, dot density, map servers
-  (`Epi.Windows.Mapping`); shaded areas, points and a street background are done.
-- **Check code in full** — the whole Enter check-code language (GOTO,
-  DIALOG, ASSIGN across forms…) and the **Command button** field that runs
-  it (`Epi.Core.EnterInterpreter`, `Epi.Enter.CheckCodeEngine`); the simple
-  rules here cover show only if, calculate, check and starts as.
+Smaller: Excel output from WRITE, NOINTERCEPT, encrypted PostgreSQL
+connections, `.mdb` straight into PostgreSQL, signed builds, and a speed test
+against Epi Info 7 on the same Windows computer.
 
-**Smaller things**
-
-- Excel output from WRITE; NOINTERCEPT in LOGISTIC and REGRESS.
-- Encrypted (TLS) connections to PostgreSQL across the internet (an office
-  network is fine today); importing an `.mdb` straight into PostgreSQL.
-- Signed Windows and macOS builds (so Windows and macOS do not warn).
-- A speed comparison with Epi Info 7 on the same Windows computer and the
-  same large dataset (expected faster — compiled, in-memory — but not yet
-  measured).
-
-**Left out on purpose**
-
-- Installers, the updater and MSIX packaging (`Setup`, `Updater`, `MSIX`):
-  the portable folder replaces them.
-- Silverlight (`SilverlightControls`): the technology no longer exists.
+Left out on purpose: installers and the updater (the portable folder does
+their job) and Silverlight (gone).
 
 ## Licence
 
-Apache-2.0, as Epi Info 7 ([LICENSE](LICENSE)). [NOTICE](NOTICE) says where the
-work comes from and that it is independent of CDC. The fonts are under the SIL
-Open Font License (`crates/epi-ui/assets/fonts`); the outside Rust libraries'
-licences go into each download as `THIRD-PARTY-LICENSES.txt`
-(`packaging/third_party.py`).
+Apache-2.0, like Epi Info 7 ([LICENSE](LICENSE)). [NOTICE](NOTICE) says where
+the work comes from and that it is independent of CDC. The fonts use the SIL
+Open Font License. Each download carries the libraries' licences in
+`THIRD-PARTY-LICENSES.txt`.

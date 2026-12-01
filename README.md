@@ -7,19 +7,16 @@
 > here only to say where this work comes from. CDC's official Epi Info is at
 > <https://www.cdc.gov/epiinfo>.
 
-**This fork rebuilds CDC's Epi Info 7 in Rust** so it runs on Windows, macOS and
-Linux, offline — one local chain from the entry form to analysis and the
-report. Same files, same commands, same numbers, every result cross-checked
-against CDC's own code, R (and Python as needed) and CDC's sample projects.
-Parts of Epi Info not rebuilt yet are listed as open work in the guide.
+Epi Info 7 with a new engine: Rust instead of Windows .NET. It runs on
+Windows, macOS and Linux, offline. Same forms, files and commands; every
+number checked against CDC's own code, R and CDC's sample projects.
 
-- **The Rust code, what works and screenshots:** [`epiinfo-rs/README.md`](epiinfo-rs/README.md)
-- **How it was built and how to work on it:** [`epiinfo-rs/DEVELOPING.md`](epiinfo-rs/DEVELOPING.md)
-- **Downloads:** the [Releases](../../releases) page (Windows portable zip, macOS, Linux)
+- **What's in it:** [`epiinfo-rs/README.md`](epiinfo-rs/README.md)
+- **Work on it:** [`epiinfo-rs/DEVELOPING.md`](epiinfo-rs/DEVELOPING.md)
+- **Download:** [Releases](../../releases)
 
-The rest of this page and the C#/VB.NET code in this repository are CDC's
-original Epi Info 7 (branch `master` is CDC's code unchanged). It serves as the
-specification the Rust rebuild follows.
+Below is CDC's original README. The C# and VB.NET code in this repository is
+CDC's original Epi Info 7, kept as the reference (`master` is unchanged).
 
 ---
 
