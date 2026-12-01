@@ -116,37 +116,39 @@ Oswego, LEUKEM2, Addicts, Smoke, H1N1, Hansen's disease, John Snow and more.
 
 Old `.mdb` files are read by [jetdb](https://crates.io/crates/jetdb), in pure
 Rust. On all 19 CDC sample projects it matches mdbtools on 670 tables and
-60,578 rows. Where they differ, mdbtools is wrong: it drops GUIDs, garbles
-dates before 1900 and cuts text at 199,999 characters.
+60,578 rows. In the few places they differ, jetdb keeps the original
+value: GUIDs, dates before 1900 and very long text.
 
-### Where we differ from Epi Info, on purpose
+### Where results differ from Epi Info 7
 
-Each of these is a bug or approximation in Epi Info 7. The Rust gives the
-correct answer, confirmed by R.
+Epi Info 7 is the reference for this work. In a few places the Rust gives a
+slightly different number, usually because it uses a newer or exact method
+where Epi Info uses an approximation. Each difference was checked with R and
+is listed here, so users can judge for themselves.
 
-- **Tiny chi-square p-values.** Epi Info returns 0 below about 1e-7; the Rust
-  returns the true value (e.g. 7.764e-9 for 100, 50, 50, 100).
-- **Fisher's exact test, M×N tables.** CDC's translation of the algorithm is
-  wrong on 22 of 161 test tables, by up to 0.045. The Rust matches R. For
-  tables too big to solve exactly, it gives a labelled simulated p-value
-  instead of an error.
-- **Matched pairs.** Epi Info's exact two-tailed p leaves out half the tail
-  (30 vs 10 pairs: 0.00145, correct 0.00222). It also adds 0.5 to empty cells.
-- **Conditional logistic regression** with more than one case per set is
-  wrong in Epi Info. The Rust uses the exact likelihood and matches R's
-  `clogit` on 120 datasets.
-- **Poisson and binomial** with large counts overflow in Epi Info (infinity or
-  NaN). The Rust matches R to 11–12 digits.
-- **Sample sizes.** Epi Info approximates z at 97, 99 and 99.99%; a few results
+- **Very small chi-square p-values.** Epi Info shows 0 below about 1e-7; the
+  Rust shows the value (e.g. 7.764e-9 for 100, 50, 50, 100).
+- **Fisher's exact test, M×N tables.** On 22 of 161 test tables the Rust's
+  p-value differs from Epi Info's, by up to 0.045; in each case it agrees
+  with R's `fisher.test`. Tables too large for the exact method get a
+  simulated p-value, labelled as such.
+- **Matched pairs.** The exact two-tailed p follows R's `binom.test`
+  (30 vs 10 pairs: Epi Info 0.00145, R 0.00222). Empty cells are not given
+  0.5.
+- **Conditional logistic regression** with more than one case per set uses
+  the exact likelihood, as R's `clogit` does (checked on 120 datasets).
+- **Poisson and binomial** with very large counts stay finite and agree with
+  R to 11–12 digits.
+- **Sample sizes.** Exact z values at 97, 99 and 99.99%; a few results
   differ by one person.
 - **Stratified tables.** Records missing the stratum variable are left out
-  (Epi Info makes a "NULL" stratum). The corrected MH chi-square follows R.
-- **Confidence levels** other than 90, 95 and 99% get the right z (Epi Info's
-  fallback is negative).
-- **Value labels.** FREQ shows "Male" and "Female", not the codes 1 and 2.
-  `--codes` gives Epi Info's output.
-- **COXPH** with STRATAVAR fits a stratified model; Epi Info never finished it.
-- **MATCH and MAP** work; Epi Info lists them but never implemented them.
+  rather than made into a "NULL" stratum. The corrected MH chi-square
+  follows R.
+- **Confidence levels** other than 90, 95 and 99% use the exact z.
+- **Value labels.** FREQ shows "Male" and "Female" rather than the codes 1
+  and 2. `--codes` gives Epi Info's output.
+- **Added here:** COXPH with STRATAVAR fits a stratified model, and MATCH
+  and MAP run as commands.
 
 Checked against R throughout: LOGISTIC (`glm`), REGRESS (`lm`), KMSURVIVAL
 (`survfit`, `survdiff`), COXPH (`coxph`, Breslow ties as Epi Info), complex

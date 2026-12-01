@@ -34,8 +34,8 @@ Five rules guided the work:
 2. **Every number is cross-checked.** CDC's own code runs on the same inputs
    as the Rust. R gives an independent answer. Python makes test inputs and,
    when CDC and R disagree, settles it by brute force. CDC's sample projects
-   check it on real data. Where Epi Info is wrong, we keep the right answer
-   and list the evidence in the README.
+   check it on real data. Where a result differs from Epi Info, R decides,
+   and the README lists the difference and the evidence.
 3. **Epi Info's files stay.** Projects keep Epi Info 7's layout, so old
    projects open and new ones stay readable.
 4. **Simple and fast for fieldwork.** Keyboard first. Plain words. Nothing
@@ -136,7 +136,8 @@ The CDC and R results are saved in the repository, so tests need neither.
 1. Find the Epi Info code that does it, and read what it really does.
 2. Write the Rust in a library crate. Name the file it replaces.
 3. Check it against CDC's code, R and the sample projects. Write the test
-   first. If Epi Info is wrong, keep the right answer and record why.
+   first. If the result differs from Epi Info, check with R and list it
+   in the README.
 4. Store it the way Epi Info stores it.
 5. Keep the window simple. Check before saving.
 6. Look at it with `--screenshot`.
