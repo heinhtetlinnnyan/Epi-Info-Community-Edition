@@ -114,9 +114,11 @@ pub enum Stmt {
     /// HIDE / UNHIDE vars, or * EXCEPT vars
     Hide { vars: Vec<String>, except: bool, hide: bool },
     /// MAP COUNT(var) KEY :: {areas} : FEATUREKEY [DENOMINATOR = var] [TITLETEXT = ""]
-    MapAreas { agg: String, var: String, key: String, shapes: String, feature_key: String, denominator: Option<String>, title: Option<String>, background: bool },
+    /// `points`: the records on top, a second layer (lat, lon, colour by).
+    MapAreas { agg: String, var: String, key: String, shapes: String, feature_key: String, denominator: Option<String>, title: Option<String>, background: bool, points: Option<(String, String, Option<String>)> },
     /// MAP POINTS LAT LON [* GROUP] [:: {areas}] [TITLETEXT = ""]
-    MapPoints { lat: String, lon: String, group: Option<String>, shapes: Option<String>, title: Option<String>, background: bool },
+    /// `cluster`: nearby records as one circle with their number.
+    MapPoints { lat: String, lon: String, group: Option<String>, shapes: Option<String>, title: Option<String>, background: bool, cluster: bool },
     /// MATCH exposure outcome MATCHVAR = set variable(s)
     Match { exposure: String, outcome: String, match_vars: Vec<String> },
     /// SET option = value [, value...] ...; none: show the settings.
@@ -775,7 +777,7 @@ impl Parser {
                         self.double_colon()?;
                         shapes = Some(file(self)?);
                     }
-                    Stmt::MapPoints { lat, lon, group, shapes, title: None, background: false }
+                    Stmt::MapPoints { lat, lon, group, shapes, title: None, background: false, cluster: false }
                 } else {
                     let agg = self.ident("COUNT, SUM, AVG, MIN or MAX, e.g. MAP COUNT(ID) COUNTY :: {counties.kml} : NAME")?;
                     if crate::map::Agg::parse(&agg).is_none() {
@@ -798,12 +800,29 @@ impl Parser {
                         _ => return Err(self.err_at(line, "after the map file: the areas' attribute that matches the key, e.g. : NAME".into())),
                     };
                     let var = if var == "*" { key.clone() } else { var };
-                    Stmt::MapAreas { agg: agg.to_ascii_uppercase(), var, key, shapes, feature_key, denominator: None, title: None, background: false }
+                    // the records on top: POINTS lat lon [* group]
+                    let mut points = None;
+                    if self.is_kw("POINTS") {
+                        self.pos += 1;
+                        let lat = self.ident("the latitude variable after POINTS")?;
+                        let lon = self.ident("the longitude variable after the latitude")?;
+                        let mut g = None;
+                        if self.is_op("*") {
+                            self.pos += 1;
+                            g = Some(self.ident("a variable to colour the points by")?);
+                        }
+                        points = Some((lat, lon, g));
+                    }
+                    Stmt::MapAreas { agg: agg.to_ascii_uppercase(), var, key, shapes, feature_key, denominator: None, title: None, background: false, points }
                 };
-                let (mut den, mut ttl, mut bg) = (None, None, false);
+                let (mut den, mut ttl, mut bg, mut cl) = (None, None, false, false);
                 while !self.at_eol() {
-                    let k = self.ident("an option (DENOMINATOR = var, TITLETEXT = \"...\", BACKGROUND = STREETS)")?.to_ascii_uppercase();
+                    let k = self.ident("an option (DENOMINATOR = var, TITLETEXT = \"...\", BACKGROUND = STREETS, CLUSTER)")?.to_ascii_uppercase();
                     if k == "RUNSILENT" {
+                        continue;
+                    }
+                    if k == "CLUSTER" {
+                        cl = true;
                         continue;
                     }
                     self.expect_op("=")?;
@@ -823,12 +842,17 @@ impl Parser {
                 }
                 self.skip_newlines();
                 Ok(match stmt {
-                    Stmt::MapAreas { agg, var, key, shapes, feature_key, .. } => Stmt::MapAreas { agg, var, key, shapes, feature_key, denominator: den, title: ttl, background: bg },
+                    Stmt::MapAreas { agg, var, key, shapes, feature_key, points, .. } => {
+                        if cl && points.is_none() {
+                            return Err(self.err_at(line, "CLUSTER goes with points (MAP POINTS …, or POINTS after a shaded map)".into()));
+                        }
+                        Stmt::MapAreas { agg, var, key, shapes, feature_key, denominator: den, title: ttl, background: bg, points }
+                    }
                     Stmt::MapPoints { lat, lon, group, shapes, .. } => {
                         if den.is_some() {
                             return Err(self.err_at(line, "DENOMINATOR goes with shaded areas, not points".into()));
                         }
-                        Stmt::MapPoints { lat, lon, group, shapes, title: ttl, background: bg }
+                        Stmt::MapPoints { lat, lon, group, shapes, title: ttl, background: bg, cluster: cl }
                     }
                     other => other,
                 })

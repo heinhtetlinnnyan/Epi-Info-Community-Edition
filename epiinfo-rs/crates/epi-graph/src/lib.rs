@@ -119,6 +119,9 @@ pub struct MapPoint {
     pub y: f64,
     pub group: usize,
     pub label: String,
+    /// Records it stands for: 1, or more for a case cluster (drawn bigger,
+    /// with the number).
+    pub count: usize,
 }
 
 /// Sequential blues for shaded maps, light to dark (5 steps; fewer
@@ -428,7 +431,20 @@ fn draw_map(o: &mut String, c: &Chart, p: &Palette, m: &MapPlot, dark: bool, wid
     }
     let (r, op) = if m.points.len() > 500 { (2.5, 0.6) } else { (4.0, 0.9) };
     for q in &m.points {
-        writeln!(o, r#"<circle cx="{:.1}" cy="{:.1}" r="{r}" fill="{}" fill-opacity="{op}" stroke="{}" stroke-width="1"><title>{}</title></circle>"#, px(q.x), py(q.y), colour(p, if groups.is_empty() { 0 } else { q.group }), p.surface, esc(&q.label)).unwrap();
+        // a cluster: area grows with the count, the number inside
+        let (rr, oo) = if q.count > 1 { ((r + 3.0 * (q.count as f64).sqrt()).min(28.0), 0.8) } else { (r, op) };
+        // over shaded areas: a light halo and a dark edge, so a point shows
+        // on any shade; with no groups, dark points
+        let over = !m.classes.is_empty();
+        if over {
+            writeln!(o, r#"<circle cx="{:.1}" cy="{:.1}" r="{:.1}" fill="{}" pointer-events="none"/>"#, px(q.x), py(q.y), rr + 2.0, p.surface).unwrap();
+        }
+        let fill = if over && groups.is_empty() { p.ink } else { colour(p, if groups.is_empty() { 0 } else { q.group }) };
+        let (edge, oo) = if over { (p.ink, 1.0) } else { (p.surface, oo) };
+        writeln!(o, r#"<circle cx="{:.1}" cy="{:.1}" r="{rr:.1}" fill="{fill}" fill-opacity="{oo}" stroke="{edge}" stroke-width="1"><title>{}</title></circle>"#, px(q.x), py(q.y), esc(&q.label)).unwrap();
+        if q.count > 1 {
+            writeln!(o, r#"<text x="{:.1}" y="{:.1}" {font} font-size="11" font-weight="600" text-anchor="middle" fill="{}" pointer-events="none">{}</text>"#, px(q.x), py(q.y) + 4.0, p.surface, q.count).unwrap();
+        }
     }
     // legend: the classes, then "No data" if any area has none
     let mut x = left;

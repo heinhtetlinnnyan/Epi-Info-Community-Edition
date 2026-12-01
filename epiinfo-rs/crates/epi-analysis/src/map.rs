@@ -211,7 +211,7 @@ pub fn area_map(data: &Dataset, agg: Agg, var: &str, key: &str, shapes: &Path, f
 }
 
 /// Points from latitude/longitude, coloured by `group`, over `shapes`.
-pub fn point_map(data: &Dataset, lat: &str, lon: &str, group: Option<&str>, shapes: Option<&Path>, title: Option<&str>, background: bool) -> Result<(Chart, MapSummary), String> {
+pub fn point_map(data: &Dataset, lat: &str, lon: &str, group: Option<&str>, shapes: Option<&Path>, title: Option<&str>, background: bool, cluster: bool) -> Result<(Chart, MapSummary), String> {
     let col = |n: &str| data.column(n).ok_or_else(|| format!("there is no variable called \"{n}\""));
     let (la, lo) = (col(lat)?, col(lon)?);
     let g = group.map(col).transpose()?;
@@ -247,18 +247,60 @@ pub fn point_map(data: &Dataset, lat: &str, lon: &str, group: Option<&str>, shap
             Some(n) => format!("{y:.5}, {x:.5} · {n}"),
             None => format!("{y:.5}, {x:.5}"),
         };
-        points.push(MapPoint { x: px, y: py, group: gi.min(7), label });
+        points.push(MapPoint { x: px, y: py, group: gi.min(7), label, count: 1 });
     }
     if groups.len() > 8 {
         return Err(format!("{} has {} values; points are coloured by at most 8 groups", group.unwrap_or(""), groups.len()));
     }
     let n = points.len();
+    if cluster {
+        points = clusters(points);
+    }
     let areas = features.iter().map(|f| MapArea { name: f.prop("name").unwrap_or("").to_string(), rings: project_rings(f, true), class: None, value: None }).collect();
     let mut note = if missing > 0 { format!("{missing} records without a location left out") } else { String::new() };
     let title = title.map(str::to_string).unwrap_or_else(|| format!("{n} records by location"));
     let (bg, credit) = street_map(background, true, points.iter().map(|q| (q.x, q.y)), &mut note);
     let plot = MapPlot { areas, points, classes: Vec::new(), groups, note, background: bg, credit };
     Ok((Chart { title, x_title: String::new(), y_title: String::new(), kind: Kind::Map(plot) }, MapSummary { areas: features.len(), missing, ..Default::default() }))
+}
+
+/// Case clusters, as Epi Info's Maps: records close together on the map
+/// (within 3% of its width) become one circle with their number. Each
+/// group keeps its own clusters. Greedy, in record order, so it is the
+/// same every time.
+pub fn clusters(points: Vec<MapPoint>) -> Vec<MapPoint> {
+    let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+    for q in &points {
+        (x0, y0, x1, y1) = (x0.min(q.x), y0.min(q.y), x1.max(q.x), y1.max(q.y));
+    }
+    let reach = ((x1 - x0).max(y1 - y0) * 0.03).max(1.0);
+    // (sum x, sum y, count, group, first label)
+    let mut out: Vec<(f64, f64, usize, usize, String)> = Vec::new();
+    for q in points {
+        let near = out.iter_mut().find(|c| c.3 == q.group && ((c.0 / c.2 as f64 - q.x).powi(2) + (c.1 / c.2 as f64 - q.y).powi(2)).sqrt() <= reach);
+        match near {
+            Some(c) => {
+                c.0 += q.x * q.count as f64;
+                c.1 += q.y * q.count as f64;
+                c.2 += q.count;
+            }
+            None => out.push((q.x * q.count as f64, q.y * q.count as f64, q.count, q.group, q.label)),
+        }
+    }
+    out.into_iter()
+        .map(|(sx, sy, n, g, label)| MapPoint { x: sx / n as f64, y: sy / n as f64, group: g, label: if n > 1 { format!("{n} records near here") } else { label }, count: n })
+        .collect()
+}
+
+/// Put another map's points on top of a shaded map (a second layer).
+pub fn add_points(base: &mut Chart, top: Chart) {
+    if let (Kind::Map(b), Kind::Map(t)) = (&mut base.kind, top.kind) {
+        b.points = t.points;
+        b.groups = t.groups;
+        if !t.note.is_empty() {
+            b.note = if b.note.is_empty() { t.note } else { format!("{}; {}", b.note, t.note) };
+        }
+    }
 }
 
 /// OpenStreetMap tiles under a map in longitude/latitude (`coords` are
@@ -309,6 +351,18 @@ fn street_map(wanted: bool, geo: bool, coords: impl Iterator<Item = (f64, f64)>,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nearby_records_make_one_cluster() {
+        let p = |x: f64, y: f64, g: usize| MapPoint { x, y, group: g, label: format!("{x},{y}"), count: 1 };
+        // three close together, one far, one close but in another group
+        let c = clusters(vec![p(0.0, 0.0, 0), p(10.0, 0.0, 0), p(0.0, 10.0, 0), p(1000.0, 1000.0, 0), p(5.0, 5.0, 1)]);
+        assert_eq!(c.len(), 3);
+        assert_eq!(c[0].count, 3);
+        assert!((c[0].x - 10.0 / 3.0).abs() < 1e-9 && c[0].label == "3 records near here");
+        assert_eq!((c[1].count, c[2].count, c[2].group), (1, 1, 1));
+        assert!(clusters(Vec::new()).is_empty());
+    }
 
     #[test]
     fn quantile_classes() {

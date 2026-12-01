@@ -658,6 +658,9 @@ fn edit_card(ui: &mut egui::Ui, i: usize, c: &mut Card, vars: &[String], attrs: 
                     ui.label("Colour by");
                     changed |= pick(ui, (i, "c"), &mut c.c, vars, true);
                     ui.end_row();
+                    ui.label("Clusters");
+                    changed |= ui.checkbox(&mut c.cluster, "records close together as one circle with their number").changed();
+                    ui.end_row();
                 } else {
                     ui.label("Shade by");
                     ui.horizontal(|ui| {
@@ -673,6 +676,14 @@ fn edit_card(ui: &mut egui::Ui, i: usize, c: &mut Card, vars: &[String], attrs: 
                     ui.end_row();
                     ui.label("Area variable");
                     changed |= pick(ui, (i, "b"), &mut c.b, vars, false);
+                    ui.end_row();
+                    ui.label("Records on top");
+                    ui.horizontal(|ui| {
+                        changed |= pick(ui, (i, "lat"), &mut c.lat, vars, true);
+                        changed |= pick(ui, (i, "lon"), &mut c.lon, vars, true);
+                    })
+                    .response
+                    .on_hover_text("Latitude and longitude: the records as points over the shaded areas");
                     ui.end_row();
                 }
                 ui.label("Background");

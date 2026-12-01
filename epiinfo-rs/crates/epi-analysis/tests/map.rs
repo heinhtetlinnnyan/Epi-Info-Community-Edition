@@ -92,3 +92,23 @@ fn street_map_option_and_drawing() {
     assert!(img < svg.find("<circle").unwrap(), "tiles under the points");
     assert!(svg.contains("data:image/png;base64,iVBORw==") && svg.contains("© OpenStreetMap contributors"));
 }
+
+/// Layers and case clusters: points over shaded areas; nearby records as one
+/// circle with their number. CLUSTER needs points.
+#[test]
+fn layers_and_clusters() {
+    use epi_analysis::program::{parse, Session, Stmt};
+    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let p = parse("READ {cases_gps.csv}\nMAP COUNT(ID) VILLAGE :: {villages.geojson} : name POINTS LAT LON * ILL\nMAP POINTS LAT LON CLUSTER\n").unwrap();
+    assert!(matches!(&p[1].stmt, Stmt::MapAreas { points: Some((la, lo, Some(g))), .. } if la == "LAT" && lo == "LON" && g == "ILL"));
+    assert!(matches!(p[2].stmt, Stmt::MapPoints { cluster: true, .. }));
+    let mut s = Session::new(dir);
+    s.run(&p).unwrap();
+    assert_eq!(s.graphs.len(), 2);
+    let (epi_graph::Kind::Map(a), epi_graph::Kind::Map(c)) = (&s.graphs[0].kind, &s.graphs[1].kind) else { panic!("maps") };
+    assert!(!a.areas.is_empty() && !a.points.is_empty() && a.groups.len() >= 2);
+    let total: usize = c.points.iter().map(|q| q.count).sum();
+    assert!(c.points.len() <= total && total >= 2, "{} clusters for {total} records", c.points.len());
+    assert!(s.output.contains("records mapped, in"), "{}", s.output);
+    assert!(parse("READ {a.csv}\nMAP COUNT(ID) V :: {m.kml} : NAME CLUSTER\n").is_err());
+}
