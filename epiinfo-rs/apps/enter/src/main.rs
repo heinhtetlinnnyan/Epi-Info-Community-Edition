@@ -51,8 +51,10 @@ struct App {
     kept: Option<Vec<String>>,
     /// Check code: the form, record and page last seen; the field with the
     /// cursor; the values last seen; messages waiting to be shown.
-    cc_key: Option<(String, Option<String>, usize)>,
+    cc_key: Option<(u64, usize)>,
     cc_focus: Option<usize>,
+    /// The form whose Form Before last ran.
+    cc_form_seen: Option<u64>,
     cc_last: Vec<String>,
     cc_dialogs: Vec<(String, String)>,
     /// A permanent removal waiting for Yes.
@@ -187,6 +189,7 @@ impl App {
             kept: None,
             cc_key: None,
             cc_focus: None,
+            cc_form_seen: None,
             cc_last: Vec::new(),
             cc_dialogs: Vec::new(),
             confirm: None,
@@ -705,19 +708,20 @@ impl App {
     /// a box or list was chosen), then do what they asked.
     fn cc_events(&mut self, ctx: &egui::Context) {
         use checkcode::{Scope, When};
+        // Find, a confirmation or the designer only cover the record for a
+        // while: coming back is not a new record, so nothing re-runs
         let entering = self.mode == Mode::Enter && self.find.is_none() && self.confirm.is_none();
         let Some(e) = self.entry.as_mut().filter(|e| entering && !e.cc.blocks.is_empty()) else {
-            self.cc_key = None;
             self.cc_focus = None;
             return;
         };
         let page_name = |e: &Entry, k: usize| e.form.pages.get(k).map(|p| p.name.clone()).unwrap_or_default();
-        let key = (e.form.name.clone(), e.current_id(), e.page);
-        let prev = self.cc_key.clone();
-        let form_changed = prev.as_ref().is_none_or(|k| k.0 != key.0);
-        // a new record just saved keeps its values: the same record
-        let same_content = e.buf == self.cc_last;
-        let record_changed = form_changed || prev.as_ref().is_some_and(|k| k.1 != key.1 && !(k.1.is_none() && same_content));
+        let prev = self.cc_key;
+        // a form opened since: its Form Before runs (each Entry starts with
+        // a fresh number, so any change of form or project shows here)
+        let opened = self.cc_form_seen != Some(e.opened);
+        let form_changed = opened;
+        let record_changed = prev.is_none_or(|k| k.0 != e.shown);
         let n = e.form.fields.len();
         let fid = |i: usize| egui::Id::unique(("field", "fields", i));
         let focused = ctx.memory(|m| m.focused());
@@ -739,7 +743,7 @@ impl App {
                 e.saved = e.buf.clone();
             }
         } else {
-            if let Some(k) = prev.as_ref().map(|k| k.2).filter(|&k| k != e.page) {
+            if let Some(k) = prev.map(|k| k.1).filter(|&k| k != e.page) {
                 e.cc_run(&Scope::Page(page_name(e, k)), When::After);
                 e.cc_run(&Scope::Page(page_name(e, e.page)), When::Before);
             }
@@ -779,7 +783,8 @@ impl App {
             }
         }
         self.cc_last = e.buf.clone();
-        self.cc_key = Some((e.form.name.clone(), e.current_id(), e.page));
+        self.cc_key = Some((e.shown, e.page));
+        self.cc_form_seen = Some(e.opened);
         if out.save_record {
             self.act("Saved", Entry::save);
         }

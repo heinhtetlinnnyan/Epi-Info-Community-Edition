@@ -193,6 +193,19 @@ pub struct Entry {
     pub cc_high: Vec<bool>,
     /// What runs left for the window to do: messages, GOTO, NEWRECORD…
     pub cc_out: crate::checkcode::Effects,
+    /// Which record is on screen: a new number each time another record
+    /// (or a fresh new one) is shown, unique across forms and projects.
+    /// Saving in place keeps it, so check code's record blocks run once
+    /// per record shown.
+    pub shown: u64,
+    /// When this form was opened (a `shown` number), for Form Before.
+    pub opened: u64,
+}
+
+/// The next `Entry::shown` number.
+fn next_shown() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 /// A field chosen from a list (Codes, legal values, coded list).
@@ -452,6 +465,8 @@ impl Entry {
             cc_hidden: Vec::new(),
             cc_high: Vec::new(),
             cc_out: Default::default(),
+            shown: next_shown(),
+            opened: next_shown(),
         };
         e.load_rules()?;
         if e.records.is_empty() {
@@ -833,6 +848,7 @@ impl Entry {
             self.apply_defaults();
         }
         self.count_children();
+        self.shown = next_shown();
         Ok(true)
     }
 
@@ -1030,6 +1046,29 @@ mod tests {
         set(&mut e, "Age", "101");
         assert!(e.save().unwrap(), "{:?}", e.errors);
         assert_eq!(e.cc_out.dialogs, [(String::new(), "Over 100: check".to_string())]);
+    }
+
+    /// Check code's record blocks run once per record shown: saving keeps
+    /// the record's number; New after New, and any move, give a new one;
+    /// a failed move keeps it.
+    #[test]
+    fn each_record_shown_has_its_own_number() {
+        let mut e = demo("shown.db");
+        e.go(Position::New).unwrap();
+        let first = e.shown;
+        set(&mut e, "CaseID", "A1");
+        assert!(e.save().unwrap());
+        assert_eq!(e.shown, first, "saving in place is the same record");
+        e.go(Position::New).unwrap();
+        let second = e.shown;
+        assert_ne!(second, first);
+        e.go(Position::New).unwrap();
+        assert_ne!(e.shown, second, "New after New is a fresh record");
+        let third = e.shown;
+        set(&mut e, "Age", "500"); // out of range: cannot be saved
+        assert!(!e.go(Position::Record(0)).unwrap());
+        assert_eq!(e.shown, third, "a failed move stays on the record");
+        assert_ne!(e.opened, 0);
     }
 
     /// Find on a real project: values from both pages (two tables), a
