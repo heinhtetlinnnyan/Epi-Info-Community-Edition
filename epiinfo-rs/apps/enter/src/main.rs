@@ -1855,7 +1855,7 @@ mod tests {
         let p = dir.join("modal.db");
         let _ = std::fs::remove_file(&p);
         model::create_demo(&p).unwrap();
-        let mut app = App::new(Some(p.display().to_string()), Some("Outbreak".into()), None);
+        let app = App::new(Some(p.display().to_string()), Some("Outbreak".into()), None);
         let page2 = app.entry.as_ref().unwrap().form.pages[1].name.clone();
         let code = format!("Field Age\n\tAfter\n\t\tIF Age > 100 THEN\n\t\t\tDIALOG \"Check the age\"\n\t\t\tGOTO Age\n\t\tEND\n\tEnd-After\nEnd-Field\nField Name\n\tAfter\n\t\tGOTO Onset\n\tEnd-After\nEnd-Field\nPage [{page2}]\n\tBefore\n\t\tASSIGN Name = \"page 2 seen\"\n\tEnd-Before\nEnd-Page");
         let db = epi_data::db::Db::open(&p.display().to_string()).unwrap();
