@@ -82,7 +82,7 @@ impl Card {
             Kind::Map => "Shaded areas",
             _ => "",
         };
-        Card { kind, a: String::new(), b: String::new(), chart: chart.into(), interval: String::new(), file: String::new(), c: String::new(), agg: if kind == Kind::Map { "COUNT".into() } else { String::new() }, background: kind == Kind::Map, filter: String::new(), cluster: false, lat: String::new(), lon: String::new() }
+        Card { kind, a: String::new(), b: String::new(), chart: chart.into(), interval: String::new(), file: String::new(), c: String::new(), agg: if kind == Kind::Map { "COUNT".into() } else { String::new() }, background: false, filter: String::new(), cluster: false, lat: String::new(), lon: String::new() }
     }
 
     /// The card's heading.
@@ -945,7 +945,8 @@ mod map_tests {
         (areas.a, areas.b, areas.file, areas.c, areas.background) = ("ID".into(), "VILLAGE".into(), "villages.geojson".into(), "name".into(), false);
         let mut pts = Card::new(Kind::Map);
         (pts.chart, pts.a, pts.b, pts.c) = ("Points".into(), "LAT".into(), "LON".into(), "ILL".into());
-        assert!(pts.background); // new map cards show the street map
+        assert!(!pts.background);
+        pts.background = true; // the user enables tiles
         assert!(pts.command().ends_with(" BACKGROUND=STREETS"));
         pts.background = false; // tests stay offline
         let d = Dashboard { source: "cases_gps.csv".into(), cards: vec![areas.clone(), pts.clone()], ..Default::default() };

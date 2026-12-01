@@ -171,7 +171,12 @@ impl App {
     fn open_file(&mut self) {
         let p = epi_data::resolve(&std::env::current_dir().unwrap_or_default(), self.file.trim());
         match std::fs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|t| Dashboard::from_program(&t)) {
-            Ok(d) => {
+            Ok(mut d) => {
+                // Older saved cards defaulted to online tiles. Opening a file
+                // does not grant permission to send its map bounds.
+                for card in &mut d.cards {
+                    card.background = false;
+                }
                 self.dash = d;
                 self.editing = None;
                 self.open_data();
@@ -479,6 +484,12 @@ impl App {
                                     }
                                 });
                             });
+                            if card.kind == Kind::Map {
+                                if ui.checkbox(&mut card.background, "Show street background (OpenStreetMap, uses internet)")
+                                    .on_hover_text("Downloads tiles for this map area. Tiles stay cached for 30 days.").changed() {
+                                    self.dirty = true;
+                                }
+                            }
                             if self.editing == Some(i) {
                                 let attrs = if card.kind == Kind::Map && card.chart != "Points" && !card.file.trim().is_empty() { Some(map_attrs.get(&i).cloned().unwrap_or(Ok(Vec::new()))) } else { None };
                                 let (changed, browse) = edit_card(ui, i, card, &vars, attrs.as_ref());
@@ -688,10 +699,6 @@ fn edit_card(ui: &mut egui::Ui, i: usize, c: &mut Card, vars: &[String], attrs: 
                     .on_hover_text("Latitude and longitude: the records as points over the shaded areas");
                     ui.end_row();
                 }
-                ui.label("Background");
-                let r = ui.checkbox(&mut c.background, "Street map (OpenStreetMap, needs internet once; kept for 30 days)");
-                changed |= r.changed();
-                ui.end_row();
                 ui.label(if points { "Areas under (optional)" } else { "Map file" });
                 ui.horizontal(|ui| {
                     browse = ui.button("Choose…").on_hover_text("A .kml, .geojson or .shp file of the areas").clicked();
@@ -885,7 +892,7 @@ fn main() -> eframe::Result {
             if map {
                 let card = match &points {
                     // the form's GPS fields: a map of the records
-                    Some((lat, lon)) => Card { a: lat.clone(), b: lon.clone(), chart: "Points".into(), background: true, ..Card::new(Kind::Map) },
+                    Some((lat, lon)) => Card { a: lat.clone(), b: lon.clone(), chart: "Points".into(), background: false, ..Card::new(Kind::Map) },
                     None => Card::new(Kind::Map),
                 };
                 let ready = points.is_some();
@@ -904,6 +911,19 @@ fn main() -> eframe::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opening_an_old_map_requires_a_fresh_choice_for_tiles() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("old.pgm");
+        std::fs::write(&file, "READ {cases.csv}\nMAP POINTS LAT LON BACKGROUND=STREETS\n").unwrap();
+        std::fs::write(dir.path().join("cases.csv"), "LAT,LON\n16,97\n").unwrap();
+        let mut app = App::new(Some(file.display().to_string()), None);
+        assert!(!app.dash.cards[0].background);
+        app.refresh();
+        assert!(app.results.as_ref().unwrap().cards[0].error.is_none());
+        assert!(!app.dash.to_program().contains("BACKGROUND=STREETS"));
+    }
 
     #[test]
     fn web_page_has_every_card() {
