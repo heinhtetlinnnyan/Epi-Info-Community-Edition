@@ -621,11 +621,12 @@ fn edit_card(ui: &mut egui::Ui, i: usize, c: &mut Card, vars: &[String], attrs: 
                 });
                 changed |= c.chart != before;
                 ui.end_row();
-                ui.label(if c.chart == "Epi Curve" { "Date" } else { "Variable" });
+                ui.label(match c.chart.as_str() { "Epi Curve" => "Date", "Scatter" => "Across (a number)", _ => "Variable" });
                 changed |= pick(ui, (i, "a"), &mut c.a, vars, false);
                 ui.end_row();
-                ui.label("Split by");
-                changed |= pick(ui, (i, "b"), &mut c.b, vars, true);
+                let scatter = c.chart == "Scatter";
+                ui.label(if scatter { "Up the side (a number)" } else { "Split by" });
+                changed |= pick(ui, (i, "b"), &mut c.b, vars, !scatter);
                 ui.end_row();
                 if c.chart == "Epi Curve" {
                     ui.label("Interval");

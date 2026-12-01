@@ -44,7 +44,7 @@ pub const MAPS: [&str; 2] = ["Shaded areas", "Points"];
 pub const AGGS: [&str; 5] = ["COUNT", "SUM", "AVG", "MIN", "MAX"];
 
 /// Chart types offered (GRAPHTYPE values).
-pub const CHARTS: [&str; 5] = ["Epi Curve", "Column", "Bar", "Pie", "Line"];
+pub const CHARTS: [&str; 7] = ["Epi Curve", "Column", "Bar", "Pie", "Line", "Area", "Scatter"];
 
 /// One card.
 #[derive(Debug, Clone, PartialEq)]
@@ -88,6 +88,7 @@ impl Card {
             Kind::Table => format!("{a} by {b}"),
             Kind::Means if b.is_empty() => format!("Mean {a}"),
             Kind::Means => format!("Mean {a} by {b}"),
+            Kind::Chart if self.chart == "Scatter" => format!("{b} by {a}"),
             Kind::Chart if b.is_empty() => format!("{} of {a}", self.chart),
             Kind::Chart => format!("{} of {a} by {b}", self.chart),
             Kind::List => "Line list".into(),
@@ -120,6 +121,7 @@ impl Card {
             (Kind::Logistic | Kind::Linear, _, true) => Some("add at least one exposure"),
             (_, true, _) => Some("choose a variable"),
             (Kind::Table, _, true) => Some("choose the outcome"),
+            (Kind::Chart, _, true) if self.chart == "Scatter" => Some("choose the second number (up the side)"),
             _ => None,
         }
     }
@@ -155,7 +157,8 @@ impl Card {
                 }
             }
             Kind::Chart => {
-                let mut c = if b.is_empty() { format!("GRAPH {a}") } else { format!("GRAPH {a} * {b}") };
+                // a scatter's two numbers are both main variables
+                let mut c = if self.chart == "Scatter" { format!("GRAPH {a} {b}") } else if b.is_empty() { format!("GRAPH {a}") } else { format!("GRAPH {a} * {b}") };
                 c.push_str(&format!(" GRAPHTYPE=\"{}\"", self.chart));
                 if self.chart == "Epi Curve" && !self.interval.trim().is_empty() {
                     c.push_str(&format!(" INTERVAL=\"{}\"", self.interval.trim()));
@@ -174,7 +177,7 @@ impl Card {
             Stmt::List { vars } => Card { a: vars.join(" "), ..Card::new(Kind::List) },
             Stmt::MapAreas { agg, var, key, shapes, feature_key, background, .. } => Card { a: var.clone(), b: key.clone(), file: shapes.clone(), c: feature_key.clone(), agg: agg.clone(), background: *background, ..Card::new(Kind::Map) },
             Stmt::MapPoints { lat, lon, group, shapes, background, .. } => Card { a: lat.clone(), b: lon.clone(), c: group.clone().unwrap_or_default(), file: shapes.clone().unwrap_or_default(), chart: "Points".into(), background: *background, ..Card::new(Kind::Map) },
-            Stmt::Graph(g) => Card { a: g.var.clone(), b: g.by.clone().unwrap_or_default(), chart: g.kind.clone(), interval: g.interval.clone().unwrap_or_default(), ..Card::new(Kind::Chart) },
+            Stmt::Graph(g) => Card { a: g.var.clone(), b: g.more.first().cloned().or_else(|| g.by.clone()).unwrap_or_default(), chart: g.kind.clone(), interval: g.interval.clone().unwrap_or_default(), ..Card::new(Kind::Chart) },
             Stmt::Logistic { outcome, terms, match_var: None, weight: None, .. } => Card { a: outcome.clone(), b: terms_text(terms), ..Card::new(Kind::Logistic) },
             Stmt::Regress { outcome, terms, weight: None, .. } => Card { a: outcome.clone(), b: terms_text(terms), ..Card::new(Kind::Linear) },
             _ => return None,
@@ -778,6 +781,22 @@ mod recode_tests {
         assert_eq!(back.recodes, d.recodes);
         // a name that is a command word is refused
         assert!(Recode { how: How::Expression, name: "SELECT".into(), expr: "1".into(), ..Default::default() }.problem().unwrap().contains("word"));
+    }
+
+    #[test]
+    fn area_and_scatter_charts() {
+        let mut sc = Card { a: "Y".into(), b: "DOSE".into(), ..Card::new(Kind::Chart) };
+        sc.chart = "Scatter".into();
+        let mut ar = Card { a: "DOSE".into(), ..Card::new(Kind::Chart) };
+        ar.chart = "Area".into();
+        let d = Dashboard { source: "logistic_data.csv".into(), cards: vec![sc.clone(), ar], ..Default::default() };
+        let p = d.to_program();
+        assert!(p.contains("GRAPH Y DOSE GRAPHTYPE=\"Scatter\""), "{p}");
+        let r = d.run(&dir()).unwrap();
+        assert!(r.cards.iter().all(|c| c.error.is_none() && c.graphs.len() == 1), "{:?}", r.cards.iter().map(|c| &c.error).collect::<Vec<_>>());
+        assert_eq!(Dashboard::from_program(&p).unwrap().cards, d.cards);
+        sc.b.clear();
+        assert!(sc.problem().unwrap().contains("second number"));
     }
 
     #[test]
