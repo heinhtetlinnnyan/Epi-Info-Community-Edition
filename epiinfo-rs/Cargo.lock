@@ -1029,6 +1029,7 @@ dependencies = [
  "epi-ui",
  "image",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

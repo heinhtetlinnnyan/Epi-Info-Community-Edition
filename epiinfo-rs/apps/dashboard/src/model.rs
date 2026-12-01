@@ -526,6 +526,32 @@ impl Dashboard {
         p
     }
 
+    /// Write only a program Dashboard can reopen. Keep the old file on any error.
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        use std::io::Write;
+        fn check_filter(label: &str, condition: &str) -> Result<(), String> {
+            if !condition.trim().is_empty() {
+                epi_analysis::program::parse_expr(condition).map_err(|e| format!("{label}: {}", e.message))?;
+                if condition.trim().lines().count() != 1 {
+                    return Err(format!("{label}: enter one condition on one line"));
+                }
+            }
+            Ok(())
+        }
+        check_filter("Dashboard filter", &self.filter)?;
+        for (i, card) in self.cards.iter().enumerate() {
+            check_filter(&format!("Card {} filter", i + 1), &card.filter)?;
+        }
+        let program = self.to_program();
+        Self::from_program(&program)?;
+        let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        let mut draft = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+        draft.write_all(program.as_bytes()).and_then(|_| draft.as_file().sync_all()).map_err(|e| e.to_string())?;
+        draft.persist(path).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
     /// Read a saved dashboard (or any program with READ and card commands).
     pub fn from_program(src: &str) -> Result<Dashboard, String> {
         let prog = parse(src).map_err(|e| e.to_string())?;
@@ -661,6 +687,24 @@ mod tests {
                 Card::new(Kind::Frequency), // not filled in yet
             ],
         }
+    }
+
+    #[test]
+    fn bad_filter_preserves_saved_dashboard_and_draft() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("dashboard.pgm");
+        let mut d = Dashboard { source: "cases.csv".into(), ..Default::default() };
+        d.save(&path).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        d.filter = "AGE >".into();
+        assert!(d.save(&path).unwrap_err().contains("Dashboard filter"));
+        assert_eq!(d.filter, "AGE >");
+        d.filter.clear();
+        let mut card = Card::new(Kind::Map);
+        card.filter = "AGE >".into();
+        d.cards.push(card);
+        assert!(d.save(&path).unwrap_err().contains("Card 1 filter"));
+        assert_eq!(std::fs::read(&path).unwrap(), before);
     }
 
     #[test]

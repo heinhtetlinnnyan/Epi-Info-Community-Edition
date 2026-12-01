@@ -185,10 +185,7 @@ impl App {
 
     fn save_file(&mut self) {
         let p = epi_data::resolve(&std::env::current_dir().unwrap_or_default(), self.file.trim());
-        if let Some(dir) = p.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        self.status = match std::fs::write(&p, self.dash.to_program()) {
+        self.status = match self.dash.save(&p) {
             Ok(()) => format!("Saved {} (it also runs in Analysis)", p.display()),
             Err(e) => format!("Could not save {}: {e}", p.display()),
         };
