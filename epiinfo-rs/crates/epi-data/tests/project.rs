@@ -334,3 +334,34 @@ fn several_people_at_once() {
     assert_eq!(keys, (1..=100).collect::<Vec<_>>());
     assert_eq!(epi_data::open(&path, Some("Cases")).unwrap().rows(), 100);
 }
+
+/// A form made in Epi Info 7 keeps its own check code when rules are added
+/// in our designer: ours go below the mark, theirs stay as written. A
+/// project made here (no mark) stays ours alone.
+#[test]
+fn epi_info_check_code_is_kept() {
+    use epi_data::project::{RuleKind, RULES_MARK};
+    let path = tmp("checkcode.db");
+    let (mut p, f) = outbreak(&path);
+    // ours alone: no mark
+    p.set_rule(&f, "Age", RuleKind::Check, Some(("Age < 130", "too old"))).unwrap();
+    let ours = p.check_code(&f).unwrap();
+    assert!(ours.contains("IF NOT (Age < 130)") && !ours.contains(RULES_MARK), "{ours}");
+    assert_eq!(p.foreign_check_code(&f).unwrap(), "");
+    p.set_rule(&f, "Age", RuleKind::Check, None).unwrap();
+    assert_eq!(p.check_code(&f).unwrap().trim(), "");
+
+    // as if made in Epi Info 7
+    let theirs = "Field Age\n\tAfter\n\t\tIF Age > 100 THEN\n\t\t\tDIALOG \"Check the age\"\n\t\tEND\n\tEnd-After\nEnd-Field";
+    let db = epi_data::db::Db::open(&path.display().to_string()).unwrap();
+    db.exec("UPDATE metaViews SET CheckCode = ?1 WHERE ViewId = ?2", &[epi_data::db::Val::Text(theirs.into()), epi_data::db::Val::Int(f.view_id)]).unwrap();
+    drop(db);
+    p.set_rule(&f, "Age", RuleKind::Check, Some(("Age < 130", "too old"))).unwrap();
+    let both = p.check_code(&f).unwrap();
+    assert!(both.starts_with(theirs), "{both}");
+    assert!(both.contains(RULES_MARK) && both.contains("IF NOT (Age < 130)"), "{both}");
+    assert_eq!(p.foreign_check_code(&f).unwrap(), theirs);
+    // our rule removed: theirs alone, as it was
+    p.set_rule(&f, "Age", RuleKind::Check, None).unwrap();
+    assert_eq!(p.check_code(&f).unwrap(), theirs);
+}

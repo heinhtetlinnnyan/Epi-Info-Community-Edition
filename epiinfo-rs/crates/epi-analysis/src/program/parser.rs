@@ -35,6 +35,8 @@ pub enum BinOp {
     Le,
     Gt,
     Ge,
+    /// Text matching a pattern: `*` any letters, `?` one (Epi Info's LIKE).
+    Like,
     And,
     Or,
     Xor,
@@ -1298,6 +1300,7 @@ impl Parser {
             Some(Tok::Op("<=")) => BinOp::Le,
             Some(Tok::Op(">")) => BinOp::Gt,
             Some(Tok::Op(">=")) => BinOp::Ge,
+            _ if self.is_kw("LIKE") => BinOp::Like,
             _ => return Ok(l),
         };
         self.pos += 1;

@@ -184,19 +184,58 @@ pub struct Entry {
     pub child_counts: Vec<usize>,
     /// Pictures in the record shown (field index → bytes).
     pub photos: std::collections::HashMap<usize, Vec<u8>>,
+    /// The form's own Epi Info check code (not our rules), and its state.
+    pub cc: crate::checkcode::Program,
+    pub cc_vars: Vec<(String, String)>,
+    /// Per field: disabled, hidden, highlighted by check code.
+    pub cc_disabled: Vec<bool>,
+    pub cc_hidden: Vec<bool>,
+    pub cc_high: Vec<bool>,
+    /// What runs left for the window to do: messages, GOTO, NEWRECORD…
+    pub cc_out: crate::checkcode::Effects,
 }
 
-/// Codes fields: the chosen row's other columns go into the fields they
-/// fill (cleared when nothing is chosen). True if anything changed.
+/// A field chosen from a list (Codes, legal values, coded list).
+fn is_list(k: FieldType) -> bool {
+    matches!(k, FieldType::Codes | FieldType::LegalValues | FieldType::CommentLegal)
+}
+
+/// The distinct values of column `k` in the code table's rows for `chosen`.
+fn matching(table: &[Vec<String>], chosen: &str, k: usize) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for r in table.iter().skip(1).filter(|r| r.first().is_some_and(|c| c.trim() == chosen)) {
+        if let Some(v) = r.get(k).map(|v| v.trim()).filter(|v| !v.is_empty()) {
+            if !out.iter().any(|x| x == v) {
+                out.push(v.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// Codes fields, as Epi Info: choosing a row fills the other fields its
+/// columns name, when there is one answer (a state's code); a field that
+/// is itself a list (a state's counties) is narrowed, not filled; nothing
+/// is made up when several rows match. Cleared when nothing is chosen.
+/// True if anything changed.
 pub fn fill_codes(form: &Form, buf: &mut [String]) -> bool {
     let mut changed = false;
     for (i, f) in form.fields.iter().enumerate().filter(|(_, f)| f.def.kind == FieldType::Codes) {
         let Some(head) = f.def.code_table.first() else { continue };
         let chosen = buf.get(i).map(|t| t.trim().to_string()).unwrap_or_default();
-        let row = f.def.code_table.iter().skip(1).find(|r| r.first().is_some_and(|c| c.trim() == chosen));
         for (k, target) in head.iter().enumerate().skip(1) {
             let Some(j) = form.fields.iter().position(|x| x.def.name.eq_ignore_ascii_case(target)) else { continue };
-            let v = if chosen.is_empty() { String::new() } else { row.and_then(|r| r.get(k)).cloned().unwrap_or_default() };
+            if is_list(form.fields[j].def.kind) {
+                continue;
+            }
+            let v = if chosen.is_empty() {
+                String::new()
+            } else {
+                match matching(&f.def.code_table, &chosen, k).as_slice() {
+                    [one] => one.clone(),
+                    _ => continue,
+                }
+            };
             if j < buf.len() && buf[j] != v {
                 buf[j] = v;
                 changed = true;
@@ -206,12 +245,27 @@ pub fn fill_codes(form: &Form, buf: &mut [String]) -> bool {
     changed
 }
 
+/// A list narrowed by another Codes field (a state's counties): the
+/// choices allowed now, or None when not narrowed.
+pub fn narrowed(form: &Form, buf: &[String], i: usize) -> Option<Vec<String>> {
+    let name = &form.fields.get(i)?.def.name;
+    for (p, f) in form.fields.iter().enumerate().filter(|(p, f)| *p != i && f.def.kind == FieldType::Codes) {
+        let Some(k) = f.def.code_table.first().and_then(|h| h.iter().skip(1).position(|t| t.eq_ignore_ascii_case(name))) else { continue };
+        let chosen = buf.get(p).map(|t| t.trim()).unwrap_or("");
+        if !chosen.is_empty() {
+            return Some(matching(&f.def.code_table, chosen, k + 1));
+        }
+    }
+    None
+}
+
 /// The fields a Codes field fills (by index), with the field filling them.
 pub fn filled_by(form: &Form) -> Vec<Option<usize>> {
     let mut by = vec![None; form.fields.len()];
     for (i, f) in form.fields.iter().enumerate().filter(|(_, f)| f.def.kind == FieldType::Codes) {
         for target in f.def.code_table.first().into_iter().flatten().skip(1) {
-            if let Some(j) = form.fields.iter().position(|x| x.def.name.eq_ignore_ascii_case(target)) {
+            // a list it narrows is still chosen by hand
+            if let Some(j) = form.fields.iter().position(|x| x.def.name.eq_ignore_ascii_case(target) && !is_list(x.def.kind)) {
                 by[j] = Some(i);
             }
         }
@@ -352,7 +406,7 @@ pub fn record_dataset(form: &Form, buf: &Buffer) -> Dataset {
 }
 
 /// A calculated value as the text its field shows.
-fn val_text(kind: FieldType, v: &Val) -> String {
+pub fn val_text(kind: FieldType, v: &Val) -> String {
     match v {
         Val::Missing => String::new(),
         Val::Num(x) if kind == FieldType::Number => {
@@ -392,6 +446,12 @@ impl Entry {
             parent,
             child_counts: Vec::new(),
             photos: Default::default(),
+            cc: Default::default(),
+            cc_vars: Vec::new(),
+            cc_disabled: Vec::new(),
+            cc_hidden: Vec::new(),
+            cc_high: Vec::new(),
+            cc_out: Default::default(),
         };
         e.load_rules()?;
         if e.records.is_empty() {
@@ -517,6 +577,15 @@ impl Entry {
     }
 
     fn load_rules(&mut self) -> Result<(), DataError> {
+        // the form's own check code, made in Epi Info 7
+        let code = self.project.foreign_check_code(&self.form)?;
+        self.cc = crate::checkcode::parse(&code, &self.form.name);
+        for d in &self.cc.defines {
+            if !self.cc_vars.iter().any(|(n, _)| n.eq_ignore_ascii_case(d)) {
+                self.cc_vars.push((d.clone(), String::new()));
+            }
+        }
+        self.cc_reset();
         self.rules.clear();
         self.rule_texts.clear();
         self.rule_problems.clear();
@@ -532,8 +601,67 @@ impl Entry {
     }
 
     /// Which fields show now (the "show only if" rules on what is typed).
+    /// Fields hidden by a rule are left empty when saved.
     pub fn shown(&self) -> Vec<bool> {
         shown_for(&self.form, &self.rules, &self.buf)
+    }
+
+    /// Which fields are drawn: the rules, and check code's HIDE (which,
+    /// as in Epi Info, keeps the value).
+    pub fn visible(&self) -> Vec<bool> {
+        let mut v = self.shown();
+        for (k, h) in self.cc_hidden.iter().enumerate() {
+            if *h && k < v.len() {
+                v[k] = false;
+            }
+        }
+        v
+    }
+
+    /// Every field enabled, shown, not highlighted (a record opens).
+    pub fn cc_reset(&mut self) {
+        let n = self.form.fields.len();
+        self.cc_disabled = vec![false; n];
+        self.cc_hidden = vec![false; n];
+        self.cc_high = vec![false; n];
+    }
+
+    /// Run a block of the form's check code on the record shown.
+    pub fn cc_run(&mut self, scope: &crate::checkcode::Scope, when: crate::checkcode::When) {
+        if self.cc.blocks.is_empty() {
+            return;
+        }
+        if self.cc_disabled.len() != self.form.fields.len() {
+            self.cc_reset();
+        }
+        let fx = crate::checkcode::run(&self.cc, scope, when, &mut crate::checkcode::Record { form: &self.form, buf: &mut self.buf, vars: &mut self.cc_vars });
+        let pos = |n: &str| self.form.fields.iter().position(|f| f.def.name.eq_ignore_ascii_case(n));
+        for (n, on) in &fx.enabled {
+            if let Some(i) = pos(n) {
+                self.cc_disabled[i] = !on;
+            }
+        }
+        for (n, on) in &fx.hidden {
+            if let Some(i) = pos(n) {
+                self.cc_hidden[i] = *on;
+            }
+        }
+        for (n, on) in &fx.highlighted {
+            if let Some(i) = pos(n) {
+                self.cc_high[i] = *on;
+            }
+        }
+        let out = &mut self.cc_out;
+        out.dialogs.extend(fx.dialogs);
+        out.problems.extend(fx.problems);
+        if fx.goto.is_some() {
+            out.goto = fx.goto;
+        }
+        out.new_record |= fx.new_record;
+        out.save_record |= fx.save_record;
+        if fx.goto_form.is_some() {
+            out.goto_form = fx.goto_form;
+        }
     }
 
     /// Work out calculated fields from what is typed; true if any changed.
@@ -669,6 +797,8 @@ impl Entry {
             self.errors.clear();
             return Ok(true);
         }
+        // Epi Info's Record After, before the record is saved
+        self.cc_run(&crate::checkcode::Scope::Record, crate::checkcode::When::After);
         let vals = match self.checked_values() {
             Ok(v) => v,
             Err(errs) => {
@@ -840,6 +970,80 @@ mod tests {
 
     fn get(e: &Entry, field: &str) -> String {
         e.buf[e.form.fields.iter().position(|f| f.def.name == field).unwrap()].clone()
+    }
+
+    /// Epi Info's cascading Codes (H1N1's state and county): a state fills
+    /// its code, narrows the county list, and never picks a county itself.
+    #[test]
+    fn codes_fill_only_one_answer_and_narrow_lists() {
+        use epi_data::project::{Page, StoredField};
+        let mut state = FieldDef::new("State", "State", FieldType::Codes);
+        state.code_table = vec![
+            vec!["State".into(), "StateFIPS".into(), "County".into()],
+            vec!["AL".into(), "01".into(), "Autauga".into()],
+            vec!["AL".into(), "01".into(), "Baldwin".into()],
+            vec!["AK".into(), "02".into(), "Aleutians".into()],
+        ];
+        let mut county = FieldDef::new("County", "County", FieldType::Codes);
+        county.code_table = vec![vec!["County".into(), "CountyFIPS".into()], vec!["Autauga".into(), "001".into()], vec!["Baldwin".into(), "003".into()], vec!["Aleutians".into(), "013".into()]];
+        let defs = [state, FieldDef::new("StateFIPS", "", FieldType::Text), county, FieldDef::new("CountyFIPS", "", FieldType::Text)];
+        let form = Form {
+            view_id: 1,
+            name: "F".into(),
+            pages: vec![Page { page_id: 1, name: "P".into(), position: 0 }],
+            fields: defs.into_iter().enumerate().map(|(k, d)| StoredField { field_id: k as i64, page_id: 1, tab_index: k as i64, def: d }).collect(),
+        };
+        let mut buf = vec![String::new(); 4];
+        assert_eq!(narrowed(&form, &buf, 2), None);
+        buf[0] = "AL".into();
+        assert!(fill_codes(&form, &mut buf));
+        assert_eq!(buf, ["AL", "01", "", ""]);
+        assert_eq!(narrowed(&form, &buf, 2), Some(vec!["Autauga".to_string(), "Baldwin".to_string()]));
+        buf[2] = "Baldwin".into();
+        fill_codes(&form, &mut buf);
+        assert_eq!(buf, ["AL", "01", "Baldwin", "003"]);
+        // the county is chosen by hand, not filled
+        assert_eq!(filled_by(&form), [None, Some(0), None, Some(2)]);
+        buf[0].clear();
+        fill_codes(&form, &mut buf);
+        assert_eq!(buf[1], "");
+    }
+
+    /// A form made in Epi Info 7 runs its own check code in Enter: Page
+    /// Before disables, Click assigns, Record After runs on save.
+    #[test]
+    fn epi_info_check_code_runs_in_enter() {
+        use crate::checkcode::{Scope, When};
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp-enter-tests");
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("cc-enter.db");
+        let _ = std::fs::remove_file(&p);
+        create_demo(&p).unwrap();
+        let code = "Page [Page 1]\n\tBefore\n\t\tIF Age < 15 THEN\n\t\t\tDISABLE Village\n\t\tELSE\n\t\t\tENABLE Village\n\t\tEND\n\t\tHIDE Name\n\tEnd-Before\nEnd-Page\nField Sex\n\tClick\n\t\tIF Sex = \"2\" THEN\n\t\t\tASSIGN Name = \"(female)\"\n\t\tEND\n\tEnd-Click\nEnd-Field\nRecord\n\tAfter\n\t\tIF Age > 100 THEN\n\t\t\tDIALOG \"Over 100: check\"\n\t\tEND\n\tEnd-After\nEnd-Record";
+        let db = epi_data::db::Db::open(&p.display().to_string()).unwrap();
+        db.exec("UPDATE metaViews SET CheckCode = ?1 WHERE Name = 'Outbreak'", &[epi_data::db::Val::Text(code.into())]).unwrap();
+        drop(db);
+        let mut e = Entry::open(Project::open(&p).unwrap(), "Outbreak").unwrap();
+        assert_eq!(e.cc.blocks.len(), 3);
+        let idx = |e: &Entry, n: &str| e.form.fields.iter().position(|f| f.def.name == n).unwrap();
+        let page = Scope::Page(e.form.pages[0].name.clone());
+        set(&mut e, "Age", "9");
+        e.cc_run(&page, When::Before);
+        assert!(e.cc_disabled[idx(&e, "Village")]);
+        assert!(e.cc_hidden[idx(&e, "Name")] && !e.visible()[idx(&e, "Name")]);
+        // HIDE keeps the value (unlike a show-only-if rule)
+        assert!(e.shown()[idx(&e, "Name")]);
+        set(&mut e, "Age", "30");
+        e.cc_run(&page, When::Before);
+        assert!(!e.cc_disabled[idx(&e, "Village")]);
+        set(&mut e, "Sex", "2- Female");
+        e.cc_run(&Scope::Field("Sex".into()), When::Click);
+        assert_eq!(get(&e, "Name"), "(female)");
+        // Record After on save
+        set(&mut e, "CaseID", "A1");
+        set(&mut e, "Age", "101");
+        assert!(e.save().unwrap(), "{:?}", e.errors);
+        assert_eq!(e.cc_out.dialogs, [(String::new(), "Over 100: check".to_string())]);
     }
 
     /// Find on a real project: values from both pages (two tables), a

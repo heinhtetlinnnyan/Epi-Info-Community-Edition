@@ -1,0 +1,736 @@
+//! Epi Info 7's check code, run during entry (user guide, ch. 3;
+//! `Epi.Core.EnterInterpreter`). Projects made in Epi Info carry it in
+//! `metaViews.CheckCode`; this reads it and runs it as Epi Info does:
+//!
+//! - `Record Before` when a record opens, `Record After` when it is saved;
+//! - `Page Before` / `After` when a page is shown / left;
+//! - `Field Before` / `After` when the cursor enters / leaves a field, and
+//!   `Click` when a box, option or list is chosen.
+//!
+//! Commands run: IF … THEN … ELSE … END(-IF), ASSIGN, CLEAR, ENABLE,
+//! DISABLE, HIDE, UNHIDE, HIGHLIGHT, UNHIGHLIGHT, GOTO, DIALOG (a message)
+//! and DEFINE. Anything else (GEOCODE, AUTOSEARCH, EXECUTE, …) is listed,
+//! not run, so the designer can say what is missing. Expressions are the
+//! Analysis language's (same functions, `(+)` `(-)` `(.)`).
+//!
+//! Rules made in our own designer are written to check code too
+//! (`Project::write_check_code`), but Enter runs them from `metaRules`;
+//! this module runs only code that is not ours.
+
+use epi_analysis::program::{eval, parse_expr, Expr, Val};
+use epi_data::{Column, ColumnData, Dataset};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum When {
+    Before,
+    After,
+    Click,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Scope {
+    /// The form, when it opens (`Form` / `View` Before).
+    Form,
+    Record,
+    /// A subroutine (`Sub name`), run by CALL.
+    Sub(String),
+    /// A page by name.
+    Page(String),
+    Field(String),
+}
+
+#[derive(Debug, Clone)]
+pub enum Stmt {
+    If { cond: Expr, then: Vec<Stmt>, otherwise: Vec<Stmt> },
+    Assign { field: String, expr: Expr },
+    Clear(Vec<String>),
+    Enable(Vec<String>, bool),
+    Hide(Vec<String>, bool),
+    Highlight(Vec<String>, bool),
+    /// A field, or a page (`[Page name]` or its number).
+    Goto(String),
+    Dialog { text: String, title: String },
+    /// Run a subroutine.
+    Call(String),
+    /// NEWRECORD, SAVE-RECORD, GOTOFORM name: done by Enter after the block.
+    NewRecord,
+    SaveRecord,
+    GotoForm(String),
+    /// A command this rebuild does not run yet (its first word).
+    Skipped(String),
+}
+
+#[derive(Debug, Clone)]
+pub struct Block {
+    pub scope: Scope,
+    pub when: When,
+    pub body: Vec<Stmt>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Program {
+    pub blocks: Vec<Block>,
+    /// Variables made by DEFINE (they hold values, not stored).
+    pub defines: Vec<String>,
+    /// Lines that could not be read (line, why).
+    pub problems: Vec<String>,
+}
+
+impl Program {
+    /// The commands not run, once each, e.g. ["GEOCODE", "AUTOSEARCH"].
+    pub fn skipped(&self) -> Vec<String> {
+        fn walk(b: &[Stmt], out: &mut Vec<String>) {
+            for s in b {
+                match s {
+                    Stmt::Skipped(w) if !out.contains(w) => out.push(w.clone()),
+                    Stmt::If { then, otherwise, .. } => {
+                        walk(then, out);
+                        walk(otherwise, out);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mut out = Vec::new();
+        for b in &self.blocks {
+            walk(&b.body, &mut out);
+        }
+        out
+    }
+
+    fn block(&self, scope: &Scope, when: When) -> Option<&Block> {
+        self.blocks.iter().find(|b| b.when == when && same_scope(&b.scope, scope))
+    }
+}
+
+fn same_scope(a: &Scope, b: &Scope) -> bool {
+    match (a, b) {
+        (Scope::Record, Scope::Record) | (Scope::Form, Scope::Form) => true,
+        (Scope::Page(x), Scope::Page(y)) | (Scope::Field(x), Scope::Field(y)) | (Scope::Sub(x), Scope::Sub(y)) => x.eq_ignore_ascii_case(y),
+        _ => false,
+    }
+}
+
+/// Drop a `//` comment (not inside quotes).
+fn strip_comment(line: &str) -> &str {
+    let mut quoted = false;
+    let b = line.as_bytes();
+    for k in 0..b.len() {
+        match b[k] {
+            b'"' => quoted = !quoted,
+            b'/' if !quoted && b.get(k + 1) == Some(&b'/') => return &line[..k],
+            _ => {}
+        }
+    }
+    line
+}
+
+/// `[Page name]` or `Name` → the name.
+fn unbracket(s: &str) -> String {
+    s.trim().trim_start_matches('[').trim_end_matches(']').trim().to_string()
+}
+
+/// Field names after a command: spaces or commas, brackets allowed.
+fn names(rest: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut in_br = false;
+    for ch in rest.chars() {
+        match ch {
+            '[' => in_br = true,
+            ']' => in_br = false,
+            ' ' | '\t' | ',' if !in_br => {
+                if !cur.trim().is_empty() {
+                    out.push(cur.trim().to_string());
+                }
+                cur.clear();
+            }
+            c => cur.push(c),
+        }
+    }
+    if !cur.trim().is_empty() {
+        out.push(cur.trim().to_string());
+    }
+    out
+}
+
+/// Epi Info writes dates bare (`DOB < 01/01/1898`) and names in brackets;
+/// make them the Analysis language's (quoted date, plain name).
+fn tidy_expr(src: &str) -> String {
+    let mut out = String::new();
+    let chars: Vec<char> = src.chars().collect();
+    let mut k = 0;
+    let mut quoted = false;
+    while k < chars.len() {
+        let c = chars[k];
+        if c == '"' {
+            quoted = !quoted;
+            out.push(c);
+            k += 1;
+            continue;
+        }
+        if !quoted && c.is_ascii_digit() && (k == 0 || !(chars[k - 1].is_alphanumeric() || chars[k - 1] == '_' || chars[k - 1] == '.')) {
+            // d{1,2}/d{1,2}/d{4}
+            let rest: String = chars[k..].iter().take(10).collect();
+            let parts: Vec<&str> = rest.splitn(3, '/').collect();
+            if parts.len() == 3 {
+                let y: String = parts[2].chars().take_while(|c| c.is_ascii_digit()).collect();
+                if (1..=2).contains(&parts[0].len()) && (1..=2).contains(&parts[1].len()) && parts[0].chars().all(|c| c.is_ascii_digit()) && parts[1].chars().all(|c| c.is_ascii_digit()) && y.len() == 4 {
+                    let lit = format!("{}/{}/{}", parts[0], parts[1], y);
+                    out.push_str(&format!("\"{lit}\""));
+                    k += lit.chars().count();
+                    continue;
+                }
+            }
+        }
+        if !quoted && c == '[' {
+            if let Some(end) = chars[k..].iter().position(|&x| x == ']') {
+                let inner: String = chars[k + 1..k + end].iter().collect();
+                out.push_str(&inner.replace(' ', "_"));
+                k += end + 1;
+                continue;
+            }
+        }
+        out.push(c);
+        k += 1;
+    }
+    out
+}
+
+/// `Form.Field` → `Field` when Form is this form; other forms' fields are
+/// left as they are (and so are not found, which skips the statement).
+fn own(name: &str, form: &str) -> String {
+    match name.split_once('.') {
+        Some((f, n)) if f.eq_ignore_ascii_case(form) => n.to_string(),
+        _ => name.to_string(),
+    }
+}
+
+/// Read a form's check code. `form`: its name, for `Form.Field`.
+pub fn parse(code: &str, form: &str) -> Program {
+    let mut p = Program::default();
+    // (scope, when, statements so far); IF nesting: stack of (cond, then, else, in_else)
+    let mut scope: Option<Scope> = None;
+    let mut when: Option<When> = None;
+    let mut stack: Vec<(Expr, Vec<Stmt>, Vec<Stmt>, bool)> = Vec::new();
+    let mut body: Vec<Stmt> = Vec::new();
+
+    fn push(stack: &mut [(Expr, Vec<Stmt>, Vec<Stmt>, bool)], body: &mut Vec<Stmt>, s: Stmt) {
+        match stack.last_mut() {
+            Some((_, t, e, in_else)) => {
+                if *in_else {
+                    e.push(s)
+                } else {
+                    t.push(s)
+                }
+            }
+            None => body.push(s),
+        }
+    }
+
+    let mut lines: Vec<String> = drop_block_comments(code).lines().map(|l| strip_comment(l).trim().to_string()).collect();
+    // "IF x THEN ASSIGN y = 1" on one line: split after THEN
+    let mut k = 0;
+    while k < lines.len() {
+        let up = lines[k].to_ascii_uppercase();
+        if up.starts_with("IF ") && then_at(&up).is_none() {
+            // "IF x THEN ASSIGN y = 1": THEN in the middle, a statement after
+            let mid = up.match_indices("THEN ").map(|(at, _)| at).find(|&at| at > 2 && !up[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_'));
+            if let Some(at) = mid {
+                let rest = lines[k][at + 4..].trim().to_string();
+                lines[k] = lines[k][..at + 4].to_string();
+                lines.insert(k + 1, rest);
+            }
+        }
+        k += 1;
+    }
+
+    for line in lines.iter().filter(|l| !l.is_empty()) {
+        let up = line.to_ascii_uppercase();
+        let word = up.split_whitespace().next().unwrap_or("").to_string();
+        let rest = line[word.len().min(line.len())..].trim();
+        match word.as_str() {
+            "FIELD" if when.is_none() => scope = Some(Scope::Field(own(&unbracket(rest), form))),
+            "PAGE" if when.is_none() => scope = Some(Scope::Page(unbracket(rest))),
+            "RECORD" if when.is_none() => scope = Some(Scope::Record),
+            "FORM" | "VIEW" if when.is_none() => scope = Some(Scope::Form),
+            // a subroutine: its body runs when CALLed
+            "SUB" if when.is_none() => {
+                scope = Some(Scope::Sub(rest.trim().to_string()));
+                when = Some(When::Before);
+            }
+            "END-SUB" => {
+                while let Some((c, t, e, _)) = stack.pop() {
+                    p.problems.push(format!("an IF in {} has no END", describe(&scope)));
+                    push(&mut stack, &mut body, Stmt::If { cond: c, then: t, otherwise: e });
+                }
+                if let Some(s) = scope.take() {
+                    p.blocks.push(Block { scope: s, when: When::Before, body: std::mem::take(&mut body) });
+                }
+                when = None;
+            }
+            "DEFINEVARIABLES" | "END-DEFINEVARIABLES" | "END-DEFINITIONS" | "DEFINITIONS" | "END-VIEW" | "END-FORM" if when.is_none() => {}
+            "END-FIELD" | "END-PAGE" | "END-RECORD" => scope = None,
+            "BEFORE" if scope.is_some() && when.is_none() => when = Some(When::Before),
+            "AFTER" if scope.is_some() && when.is_none() => when = Some(When::After),
+            "CLICK" if scope.is_some() && when.is_none() => when = Some(When::Click),
+            "END-BEFORE" | "END-AFTER" | "END-CLICK" => {
+                // close any IF left open, as Epi Info's reader forgives
+                while let Some((c, t, e, _)) = stack.pop() {
+                    p.problems.push(format!("an IF in {} has no END", describe(&scope)));
+                    push(&mut stack, &mut body, Stmt::If { cond: c, then: t, otherwise: e });
+                }
+                if let (Some(s), Some(w)) = (scope.clone(), when) {
+                    p.blocks.push(Block { scope: s, when: w, body: std::mem::take(&mut body) });
+                }
+                body.clear();
+                when = None;
+            }
+            "IF" => {
+                let cond_src = match then_at(&up) {
+                    Some(at) => line[2..at].trim(),
+                    None => rest,
+                };
+                match parse_expr(&tidy_expr(&own_all(cond_src, form))) {
+                    Ok(c) => stack.push((c, Vec::new(), Vec::new(), false)),
+                    Err(err) => {
+                        p.problems.push(format!("IF {cond_src}: {}", err.message));
+                        // keep the shape: an IF that is never true
+                        stack.push((Expr::No, Vec::new(), Vec::new(), false));
+                    }
+                }
+            }
+            "ELSE" => {
+                if let Some(top) = stack.last_mut() {
+                    top.3 = true;
+                }
+            }
+            "END" | "END-IF" | "ENDIF" => {
+                if let Some((c, t, e, _)) = stack.pop() {
+                    push(&mut stack, &mut body, Stmt::If { cond: c, then: t, otherwise: e });
+                }
+            }
+            "DEFINE" => {
+                if let Some(n) = names(rest).first() {
+                    if !p.defines.iter().any(|d| d.eq_ignore_ascii_case(n)) {
+                        p.defines.push(n.clone());
+                    }
+                }
+            }
+            _ if when.is_none() => {
+                if !line.is_empty() {
+                    p.problems.push(format!("outside a block: {line}"));
+                }
+            }
+            "ASSIGN" | "LET" => match rest.split_once('=') {
+                Some((f, e)) => match parse_expr(&tidy_expr(&own_all(e.trim(), form))) {
+                    Ok(x) => push(&mut stack, &mut body, Stmt::Assign { field: own(&unbracket(f), form), expr: x }),
+                    Err(err) => p.problems.push(format!("{line}: {}", err.message)),
+                },
+                None => p.problems.push(format!("{line}: no '='")),
+            },
+            "CLEAR" => push(&mut stack, &mut body, Stmt::Clear(names(rest).iter().map(|n| own(n, form)).collect())),
+            "ENABLE" | "DISABLE" => push(&mut stack, &mut body, Stmt::Enable(names(rest).iter().map(|n| own(n, form)).collect(), word == "ENABLE")),
+            "HIDE" | "UNHIDE" => push(&mut stack, &mut body, Stmt::Hide(names(rest).iter().map(|n| own(n, form)).collect(), word == "HIDE")),
+            "HIGHLIGHT" | "UNHIGHLIGHT" => push(&mut stack, &mut body, Stmt::Highlight(names(rest).iter().map(|n| own(n, form)).collect(), word == "HIGHLIGHT")),
+            "GOTO" => push(&mut stack, &mut body, Stmt::Goto(own(&unbracket(rest), form))),
+            "DIALOG" => match dialog(rest) {
+                Some((text, title)) => push(&mut stack, &mut body, Stmt::Dialog { text, title }),
+                None => push(&mut stack, &mut body, Stmt::Skipped("DIALOG (asking for a value)".into())),
+            },
+            "CALL" => push(&mut stack, &mut body, Stmt::Call(rest.trim().to_string())),
+            "NEWRECORD" => push(&mut stack, &mut body, Stmt::NewRecord),
+            "SAVE-RECORD" | "SAVERECORD" => push(&mut stack, &mut body, Stmt::SaveRecord),
+            "GOTOFORM" => push(&mut stack, &mut body, Stmt::GotoForm(unbracket(rest))),
+            // Epi Info also takes "Field = value" without ASSIGN
+            _ if implicit_assign(line) => {
+                let (f, e) = line.split_once('=').expect("checked");
+                match parse_expr(&tidy_expr(&own_all(e.trim(), form))) {
+                    Ok(x) => push(&mut stack, &mut body, Stmt::Assign { field: own(&unbracket(f), form), expr: x }),
+                    Err(err) => p.problems.push(format!("{line}: {}", err.message)),
+                }
+            }
+            _ => push(&mut stack, &mut body, Stmt::Skipped(word)),
+        }
+    }
+    p
+}
+
+/// Where THEN ends an IF line ("…= (+)THEN" has no space before it).
+fn then_at(up: &str) -> Option<usize> {
+    let t = up.trim_end();
+    if !t.ends_with("THEN") || t.len() < 4 {
+        return None;
+    }
+    let at = t.len() - 4;
+    match t[..at].chars().last() {
+        Some(c) if c.is_alphanumeric() || c == '_' => None,
+        _ => Some(at),
+    }
+}
+
+/// `Name = expr`: a field name, then '=' (not '==' or a comparison).
+fn implicit_assign(line: &str) -> bool {
+    let Some((f, _)) = line.split_once('=') else { return false };
+    let f = f.trim();
+    !f.is_empty() && !f.ends_with(['<', '>', '!']) && f.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '.' || c == '[' || c == ']' || c == ' ') && !f.contains(' ') || (f.starts_with('[') && f.ends_with(']'))
+}
+
+/// Drop `/* … */` comments (not inside quotes), keeping line breaks.
+fn drop_block_comments(code: &str) -> String {
+    let mut out = String::with_capacity(code.len());
+    let mut chars = code.chars().peekable();
+    let (mut quoted, mut inside) = (false, false);
+    while let Some(c) = chars.next() {
+        if inside {
+            if c == '*' && chars.peek() == Some(&'/') {
+                chars.next();
+                inside = false;
+            } else if c == '\n' {
+                out.push('\n');
+            }
+            continue;
+        }
+        if c == '"' {
+            quoted = !quoted;
+        } else if c == '\n' {
+            quoted = false;
+        } else if !quoted && c == '/' && chars.peek() == Some(&'*') {
+            chars.next();
+            inside = true;
+            continue;
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn describe(s: &Option<Scope>) -> String {
+    match s {
+        Some(Scope::Field(f)) => format!("field {f}"),
+        Some(Scope::Page(pg)) => format!("page {pg}"),
+        Some(Scope::Record) => "the record".into(),
+        Some(Scope::Form) => "the form".into(),
+        Some(Scope::Sub(n)) => format!("Sub {n}"),
+        None => "the code".into(),
+    }
+}
+
+/// Strip this form's `Form.` prefixes inside an expression.
+fn own_all(src: &str, form: &str) -> String {
+    let pre = format!("{form}.");
+    let mut out = String::new();
+    let mut k = 0;
+    while k < src.len() {
+        if src[k..].len() >= pre.len() && src[k..k + pre.len()].eq_ignore_ascii_case(&pre) && (k == 0 || !src[..k].ends_with(|c: char| c.is_alphanumeric() || c == '_')) {
+            k += pre.len();
+            continue;
+        }
+        let c = src[k..].chars().next().unwrap();
+        out.push(c);
+        k += c.len_utf8();
+    }
+    out
+}
+
+/// `DIALOG "text" TITLETEXT="title"`: a message. Other forms (asking for
+/// a value) → None.
+fn dialog(rest: &str) -> Option<(String, String)> {
+    let rest = rest.trim();
+    let r = rest.strip_prefix('"')?;
+    let end = r.find('"')?;
+    let text = r[..end].to_string();
+    let after = r[end + 1..].trim();
+    if after.is_empty() {
+        return Some((text, String::new()));
+    }
+    let up = after.to_ascii_uppercase();
+    let t = up.strip_prefix("TITLETEXT")?;
+    let t = t.trim_start().strip_prefix('=')?.trim();
+    let title = after[after.len() - t.len()..].trim().trim_matches('"').to_string();
+    Some((text, title))
+}
+
+/// What running a block changed, for Enter to show.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Effects {
+    /// Field name → enabled (true) or disabled (false), as last set.
+    pub enabled: Vec<(String, bool)>,
+    pub hidden: Vec<(String, bool)>,
+    pub highlighted: Vec<(String, bool)>,
+    /// Field or page to go to.
+    pub goto: Option<String>,
+    /// Messages to show (title, text).
+    pub dialogs: Vec<(String, String)>,
+    /// NEWRECORD, SAVE-RECORD, GOTOFORM: for Enter to do after the block.
+    pub new_record: bool,
+    pub save_record: bool,
+    pub goto_form: Option<String>,
+    /// Statements that could not run (why).
+    pub problems: Vec<String>,
+}
+
+/// The record being entered, as the runner sees it.
+pub struct Record<'a> {
+    pub form: &'a epi_data::project::Form,
+    pub buf: &'a mut Vec<String>,
+    /// DEFINE'd variables and their values (text).
+    pub vars: &'a mut Vec<(String, String)>,
+}
+
+impl Record<'_> {
+    fn field(&self, name: &str) -> Option<usize> {
+        self.form.fields.iter().position(|f| f.def.name.eq_ignore_ascii_case(name))
+    }
+
+    fn dataset(&self) -> Dataset {
+        let mut d = crate::model::record_dataset(self.form, self.buf);
+        for (n, v) in self.vars.iter() {
+            let col = match v.parse::<f64>() {
+                Ok(x) => ColumnData::Number(vec![Some(x)]),
+                Err(_) if v.is_empty() => ColumnData::Text(vec![None]),
+                Err(_) => ColumnData::Text(vec![Some(v.clone())]),
+            };
+            d.columns.push(Column::new(n.clone(), col));
+        }
+        d
+    }
+}
+
+/// Run the block for `scope` and `when`, if the form has one.
+pub fn run(p: &Program, scope: &Scope, when: When, rec: &mut Record) -> Effects {
+    let mut fx = Effects::default();
+    if let Some(b) = p.block(scope, when) {
+        exec(p, &b.body, rec, &mut fx, 0);
+    }
+    fx
+}
+
+fn set(list: &mut Vec<(String, bool)>, names: &[String], on: bool) {
+    for n in names {
+        list.retain(|(x, _)| !x.eq_ignore_ascii_case(n));
+        list.push((n.clone(), on));
+    }
+}
+
+fn exec(p: &Program, body: &[Stmt], rec: &mut Record, fx: &mut Effects, depth: usize) {
+    if depth > 32 {
+        return;
+    }
+    for s in body {
+        match s {
+            Stmt::If { cond, then, otherwise } => {
+                let d = rec.dataset();
+                let yes = match eval(cond, &d, 0) {
+                    Ok(Val::Bool(b)) => b,
+                    Ok(Val::Num(x)) => x != 0.0,
+                    Ok(_) => false,
+                    Err(e) => {
+                        fx.problems.push(e);
+                        false
+                    }
+                };
+                exec(p, if yes { then } else { otherwise }, rec, fx, depth + 1);
+            }
+            Stmt::Assign { field, expr } => {
+                let d = rec.dataset();
+                match eval(expr, &d, 0) {
+                    Ok(v) => {
+                        if let Some(i) = rec.field(field) {
+                            let kind = rec.form.fields[i].def.kind;
+                            rec.buf[i] = crate::model::val_text(kind, &v);
+                        } else if let Some(slot) = rec.vars.iter_mut().find(|(n, _)| n.eq_ignore_ascii_case(field)) {
+                            slot.1 = crate::model::val_text(epi_data::project::FieldType::Text, &v);
+                        } else {
+                            fx.problems.push(format!("ASSIGN {field}: no such field on this form"));
+                        }
+                    }
+                    Err(e) => fx.problems.push(format!("ASSIGN {field}: {e}")),
+                }
+            }
+            Stmt::Clear(ns) => {
+                for n in ns {
+                    if let Some(i) = rec.field(n) {
+                        rec.buf[i].clear();
+                    }
+                }
+            }
+            Stmt::Enable(ns, on) => set(&mut fx.enabled, ns, *on),
+            Stmt::Hide(ns, on) => set(&mut fx.hidden, ns, *on),
+            Stmt::Highlight(ns, on) => set(&mut fx.highlighted, ns, *on),
+            Stmt::Goto(t) => fx.goto = Some(t.clone()),
+            Stmt::Dialog { text, title } => fx.dialogs.push((title.clone(), text.clone())),
+            Stmt::Call(name) => match p.block(&Scope::Sub(name.clone()), When::Before) {
+                Some(b) => exec(p, &b.body, rec, fx, depth + 1),
+                None => fx.problems.push(format!("CALL {name}: no Sub {name}")),
+            },
+            Stmt::NewRecord => fx.new_record = true,
+            Stmt::SaveRecord => fx.save_record = true,
+            Stmt::GotoForm(f) => fx.goto_form = Some(f.clone()),
+            Stmt::Skipped(_) => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use epi_data::project::{FieldDef, FieldType, Form, Page, StoredField};
+
+    fn form(fields: &[(&str, FieldType)]) -> Form {
+        Form {
+            view_id: 1,
+            name: "Case".into(),
+            pages: vec![Page { page_id: 1, name: "One".into(), position: 0 }],
+            fields: fields
+                .iter()
+                .enumerate()
+                .map(|(k, (n, t))| StoredField { field_id: k as i64 + 1, page_id: 1, tab_index: k as i64, def: FieldDef::new(n, n, *t) })
+                .collect(),
+        }
+    }
+
+    const CODE: &str = r#"
+Page [General Demographics]
+	Before
+		IF Sex = "2" THEN
+			ENABLE Pregnant PregWeeks
+		ELSE
+			DISABLE Pregnant PregWeeks
+		END-IF
+		HIDE CountyFIPS
+	End-Before
+End-Page
+
+Field DOB
+	After
+		// the age from the dates
+		ASSIGN Case.AGE = YEARS(DOB, Interview)
+		IF DOB< 01/01/1898 THEN
+		      DIALOG "Date of Birth cannot be before 1898."  TITLETEXT="Verify Answer"
+		GOTO DOB
+		END
+	End-After
+End-Field
+
+Field Ill
+	Click
+	If Ill=(+) THEN
+		ASSIGN Well=(-)
+	END
+	End-Click
+End-Field
+
+Field Address
+	After
+		GEOCODE Address, Lat, Lon
+		autosearch Address
+	End-After
+End-Field
+"#;
+
+    #[test]
+    fn reads_and_runs_epi_info_check_code() {
+        let f = form(&[
+            ("Sex", FieldType::Text),
+            ("Pregnant", FieldType::YesNo),
+            ("PregWeeks", FieldType::Number),
+            ("CountyFIPS", FieldType::Text),
+            ("DOB", FieldType::Date),
+            ("Interview", FieldType::Date),
+            ("AGE", FieldType::Number),
+            ("Ill", FieldType::YesNo),
+            ("Well", FieldType::YesNo),
+            ("Address", FieldType::Text),
+        ]);
+        let p = parse(CODE, "Case");
+        assert!(p.problems.is_empty(), "{:?}", p.problems);
+        assert_eq!(p.blocks.len(), 4);
+        assert_eq!(p.skipped(), ["GEOCODE", "AUTOSEARCH"]);
+
+        let mut buf = vec![String::new(); f.fields.len()];
+        let mut vars = Vec::new();
+        let page = Scope::Page("General Demographics".into());
+        buf[0] = "1".into();
+        let fx = run(&p, &page, When::Before, &mut Record { form: &f, buf: &mut buf, vars: &mut vars });
+        assert_eq!(fx.enabled, [("Pregnant".to_string(), false), ("PregWeeks".to_string(), false)]);
+        assert_eq!(fx.hidden, [("CountyFIPS".to_string(), true)]);
+        buf[0] = "2".into();
+        let fx = run(&p, &page, When::Before, &mut Record { form: &f, buf: &mut buf, vars: &mut vars });
+        assert_eq!(fx.enabled[0], ("Pregnant".to_string(), true));
+
+        // ASSIGN with a function, the form's own prefix; a bare old date
+        buf[4] = "1990-06-15".into();
+        buf[5] = "2026-12-01".into();
+        let dob = Scope::Field("dob".into());
+        let fx = run(&p, &dob, When::After, &mut Record { form: &f, buf: &mut buf, vars: &mut vars });
+        assert_eq!(buf[6], "36");
+        assert!(fx.dialogs.is_empty() && fx.goto.is_none(), "{fx:?}");
+        buf[4] = "1890-01-01".into();
+        let fx = run(&p, &dob, When::After, &mut Record { form: &f, buf: &mut buf, vars: &mut vars });
+        assert_eq!(fx.dialogs, [("Verify Answer".to_string(), "Date of Birth cannot be before 1898.".to_string())]);
+        assert_eq!(fx.goto.as_deref(), Some("DOB"));
+
+        // Click with (+) (-)
+        buf[7] = "Yes".into();
+        buf[8] = "Yes".into();
+        run(&p, &Scope::Field("Ill".into()), When::Click, &mut Record { form: &f, buf: &mut buf, vars: &mut vars });
+        assert_eq!(buf[8], "No");
+
+        // no block: nothing happens
+        let fx = run(&p, &Scope::Record, When::Before, &mut Record { form: &f, buf: &mut buf, vars: &mut vars });
+        assert_eq!(fx, Effects::default());
+    }
+
+    /// Every form in CDC's sample projects (EPI_SAMPLES): its check code
+    /// reads, and each statement either runs here or is listed as not run.
+    #[test]
+    fn cdc_samples_check_code() {
+        let Some(dir) = std::env::var_os("EPI_SAMPLES").map(std::path::PathBuf::from) else { return };
+        let out = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp-enter-tests/cc");
+        std::fs::create_dir_all(&out).unwrap();
+        let (mut forms, mut blocks, mut problems) = (0, 0, Vec::new());
+        let mut skipped: Vec<String> = Vec::new();
+        let mut mdbs: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().flat_map(|d| std::fs::read_dir(d.path()).into_iter().flatten().flatten()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("mdb"))).collect();
+        mdbs.sort();
+        for m in mdbs {
+            let db = out.join(format!("{}.db", m.file_stem().unwrap().to_string_lossy()));
+            let _ = std::fs::remove_file(&db);
+            let Ok(pr) = epi_data::project::Project::import_mdb(&m, &db) else { continue };
+            for name in pr.form_names().unwrap() {
+                let f = pr.form(&name).unwrap();
+                let code = pr.foreign_check_code(&f).unwrap();
+                if code.trim().is_empty() {
+                    continue;
+                }
+                forms += 1;
+                let prog = parse(&code, &f.name);
+                blocks += prog.blocks.len();
+                problems.extend(prog.problems.iter().map(|x| format!("{name}: {x}")));
+                for w in prog.skipped() {
+                    if !skipped.contains(&w) {
+                        skipped.push(w);
+                    }
+                }
+            }
+        }
+        eprintln!("{forms} forms, {blocks} blocks; not run: {skipped:?}; unreadable: {}", problems.len());
+        for x in &problems {
+            eprintln!("  {x}");
+        }
+        assert!(forms >= 20, "{forms}");
+    }
+
+    #[test]
+    fn small_syntax_points() {
+        assert_eq!(tidy_expr("DOB < 01/01/1898 AND X = \"1/2/2000\""), "DOB < \"01/01/1898\" AND X = \"1/2/2000\"");
+        assert_eq!(tidy_expr("[Date of Onset] > 3"), "Date_of_Onset > 3");
+        assert_eq!(names("Pregnant, PregWeeks  [Other One]"), ["Pregnant", "PregWeeks", "Other One"]);
+        assert_eq!(dialog("\"Check it\"  TITLETEXT=\"Verify\""), Some(("Check it".into(), "Verify".into())));
+        assert_eq!(dialog("\"Age?\" Age"), None);
+        assert_eq!(strip_comment("ASSIGN A = \"http://x\" // note"), "ASSIGN A = \"http://x\" ");
+        let p = parse("Field A\nAfter\nIF A = 1 THEN ASSIGN B = 2\nEND\nEnd-After\nEnd-Field", "F");
+        assert!(p.problems.is_empty(), "{:?}", p.problems);
+        assert!(matches!(&p.blocks[0].body[0], Stmt::If { then, .. } if then.len() == 1));
+    }
+}

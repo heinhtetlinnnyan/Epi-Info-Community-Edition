@@ -343,6 +343,10 @@ pub struct RecordId {
     pub fkey: Option<String>,
 }
 
+/// The line above our designer's rules in a form's check code; what is
+/// above it is Epi Info's own code, kept as it was.
+pub const RULES_MARK: &str = "// Rules from the Epi Info Sieben designer (below this line; edit them there)";
+
 /// A stored cell as the field's value (shared by load and load_all).
 fn stored_value(kind: FieldType, v: Val) -> FieldValue {
     match (kind, v) {
@@ -1352,6 +1356,7 @@ impl Project {
         tx.commit()?;
         self.store_fills(&form.name, field_id, def)?;
         if renamed {
+            let foreign = self.foreign_check_code(form)?;
             for r in self.rules(form)? {
                 let f2 = if r.field.eq_ignore_ascii_case(&old.def.name) { def.name.clone() } else { r.field.clone() };
                 let e2 = rename_in(&r.expression, &old.def.name, &def.name);
@@ -1361,7 +1366,7 @@ impl Project {
                 }
             }
             let fresh = self.form(&form.name)?;
-            self.write_check_code(&fresh)?;
+            self.write_check_code(&fresh, &foreign)?;
         }
         Ok(())
     }
@@ -1379,6 +1384,7 @@ impl Project {
                 return Err(DataError::Format(format!("{} has data in {used} record(s), so it stays; you can hide it later with check code", f.def.name)));
             }
         }
+        let foreign = self.foreign_check_code(form)?;
         let tx = self.db.begin()?;
         if f.def.kind.has_data() {
             self.db.batch(&format!("ALTER TABLE {} DROP COLUMN {};", q(&table), q(&f.def.name)))?;
@@ -1396,7 +1402,7 @@ impl Project {
         self.ensure_rules()?;
         self.db.exec("DELETE FROM metaRules WHERE ViewId = ?1 AND FieldName = ?2", &vals![form.view_id, &f.def.name])?;
         let fresh = self.form(&form.name)?;
-        self.write_check_code(&fresh)?;
+        self.write_check_code(&fresh, &foreign)?;
         Ok(())
     }
 
@@ -1557,13 +1563,14 @@ impl Project {
         if form.field(field).is_none() {
             return Err(DataError::Format(format!("no field called \"{field}\" in {}", form.name)));
         }
+        let foreign = self.foreign_check_code(form)?;
         match rule.filter(|(e, _)| !e.trim().is_empty()) {
             Some((e, m)) => self.put_rule(form.view_id, field, kind, e.trim(), m.trim())?,
             None => {
                 self.db.exec("DELETE FROM metaRules WHERE ViewId = ?1 AND lower(FieldName) = lower(?2) AND Kind = ?3", &vals![form.view_id, field, kind.name()])?;
             }
         }
-        self.write_check_code(form)
+        self.write_check_code(form, &foreign)
     }
 
     /// The form's "show only if" rules: (field, condition), in field order.
@@ -1576,10 +1583,43 @@ impl Project {
         self.set_rule(form, field, RuleKind::ShowIf, condition.map(|c| (c, "")))
     }
 
+    /// The form's check code as stored (Epi Info's, ours, or both).
+    pub fn check_code(&self, form: &Form) -> Result<String, DataError> {
+        Ok(self.db.value("SELECT CheckCode FROM metaViews WHERE ViewId = ?1", &vals![form.view_id])?.text().unwrap_or_default())
+    }
+
+    /// The part of the form's check code that our designer did not write:
+    /// a form made in Epi Info 7 keeps its own code, and our rules go below
+    /// [`RULES_MARK`]. Code with no mark is ours if it is exactly what our
+    /// rules make (projects made here before the mark existed). Call it
+    /// before changing rules or fields.
+    pub fn foreign_check_code(&self, form: &Form) -> Result<String, DataError> {
+        let stored = self.check_code(form)?;
+        if let Some(at) = stored.find(RULES_MARK) {
+            return Ok(stored[..at].trim_end().to_string());
+        }
+        if stored.trim().is_empty() || stored.trim() == self.generated_check_code(form)?.trim() {
+            return Ok(String::new());
+        }
+        Ok(stored)
+    }
+
     /// Epi Info check code for the rules: defaults before a new record;
     /// after each field others depend on, show/hide and calculate them;
-    /// checks after their own field.
-    fn write_check_code(&self, form: &Form) -> Result<(), DataError> {
+    /// checks after their own field. `foreign`: Epi Info's own code, kept
+    /// first.
+    fn write_check_code(&self, form: &Form, foreign: &str) -> Result<(), DataError> {
+        let ours = self.generated_check_code(form)?;
+        let code = match (foreign.trim().is_empty(), ours.is_empty()) {
+            (true, _) => ours,
+            (false, true) => foreign.to_string(),
+            (false, false) => format!("{}\n\n{RULES_MARK}\n{ours}", foreign.trim_end()),
+        };
+        self.db.exec("UPDATE metaViews SET CheckCode = ?1 WHERE ViewId = ?2", &vals![code, form.view_id])?;
+        Ok(())
+    }
+
+    fn generated_check_code(&self, form: &Form) -> Result<String, DataError> {
         let rules = self.rules(form)?;
         let mut code = String::new();
         let defaults: Vec<&Rule> = rules.iter().filter(|r| r.kind == RuleKind::Default).collect();
@@ -1614,8 +1654,7 @@ impl Project {
                 code.push_str(&format!("Field {name}\n    After\n{body}    End-After\nEnd-Field\n"));
             }
         }
-        self.db.exec("UPDATE metaViews SET CheckCode = ?1 WHERE ViewId = ?2", &vals![code, form.view_id])?;
-        Ok(())
+        Ok(code)
     }
 
     /// The ViewId a related-form field opens (checked: another form of

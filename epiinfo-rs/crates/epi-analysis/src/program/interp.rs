@@ -1297,6 +1297,46 @@ fn equal(a: &Val, b: &Val) -> Option<bool> {
     }
 }
 
+/// A value as text, for LIKE.
+fn show_text(v: &Val) -> String {
+    match v {
+        Val::Text(t) => t.clone(),
+        Val::Num(x) if x.fract() == 0.0 && x.abs() < 1e15 => format!("{}", *x as i64),
+        Val::Num(x) => format!("{x}"),
+        Val::Bool(b) => if *b { "Yes" } else { "No" }.into(),
+        Val::Date(d) => d.to_string(),
+        Val::DateTime(d) => d.to_string(),
+        Val::Missing => String::new(),
+    }
+}
+
+/// `*` any letters (none too), `?` exactly one.
+fn like(text: &str, pat: &str) -> bool {
+    let (t, p): (Vec<char>, Vec<char>) = (text.chars().collect(), pat.chars().collect());
+    // classic two-pointer match with backtracking on the last '*'
+    let (mut i, mut j, mut star, mut mark) = (0, 0, None, 0);
+    while i < t.len() {
+        if j < p.len() && (p[j] == '?' || p[j] == t[i]) {
+            i += 1;
+            j += 1;
+        } else if j < p.len() && p[j] == '*' {
+            star = Some(j);
+            mark = i;
+            j += 1;
+        } else if let Some(s) = star {
+            j = s + 1;
+            mark += 1;
+            i = mark;
+        } else {
+            return false;
+        }
+    }
+    while j < p.len() && p[j] == '*' {
+        j += 1;
+    }
+    j == p.len()
+}
+
 /// Evaluate an expression for record `i`.
 pub fn eval(e: &Expr, d: &Dataset, i: usize) -> Result<Val, String> {
     Ok(match e {
@@ -1336,6 +1376,10 @@ fn binary(op: BinOp, a: Val, b: Val) -> Result<Val, String> {
     Ok(match op {
         Eq => Val::Bool(equal(&a, &b).unwrap_or(false)),
         Ne => Val::Bool(!equal(&a, &b).unwrap_or(false)),
+        Like => match (&a, &b) {
+            (Val::Missing, _) | (_, Val::Missing) => Val::Bool(false),
+            _ => Val::Bool(like(&show_text(&a).to_lowercase(), &show_text(&b).to_lowercase())),
+        },
         Lt | Le | Gt | Ge => {
             if matches!(a, Val::Missing) || matches!(b, Val::Missing) {
                 return Ok(Val::Bool(false));
@@ -1487,4 +1531,25 @@ fn call(f: &str, a: &[Val]) -> Result<Val, String> {
         }
         other => return Err(format!("{other}() is not a function this version knows")),
     })
+}
+
+#[cfg(test)]
+mod like_tests {
+    use super::*;
+
+    #[test]
+    fn like_matches_as_epi_info() {
+        assert!(like("hepatitis a", "hep*"));
+        assert!(like("hep", "hep*"));
+        assert!(!like("chep", "hep*"));
+        assert!(like("chronic heart failure", "*heart*"));
+        assert!(like("a1", "a?"));
+        assert!(!like("a12", "a?"));
+        assert!(like("abcbc", "*bc"));
+        let d = Dataset { columns: vec![epi_data::Column::new("Disease", epi_data::ColumnData::Text(vec![Some("Hepatitis B".to_string())]))] };
+        let e = crate::program::parse_expr("Disease LIKE \"HEP*\"").unwrap();
+        assert_eq!(eval(&e, &d, 0), Ok(Val::Bool(true)));
+        let e = crate::program::parse_expr("NOT Disease LIKE \"MEAS*\"").unwrap();
+        assert_eq!(eval(&e, &d, 0), Ok(Val::Bool(true)));
+    }
 }

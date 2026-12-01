@@ -1081,6 +1081,18 @@ pub fn editor(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer) {
             d.ask = Some(Ask::DeleteForm(form.name.clone()));
         }
     });
+    // a form made in Epi Info 7: its own check code, kept and run
+    if !e.cc.blocks.is_empty() {
+        let skipped = e.cc.skipped();
+        let mut note = format!("This form has Epi Info check code ({} blocks). It runs in Enter and is kept as written when you add rules here.", e.cc.blocks.len());
+        if !skipped.is_empty() {
+            note.push_str(&format!(" Not run here yet: {}.", skipped.join(", ")));
+        }
+        if !e.cc.problems.is_empty() {
+            note.push_str(&format!(" {} line(s) could not be read.", e.cc.problems.len()));
+        }
+        ui.label(egui::RichText::new(note).small().weak());
+    }
     ui.add_space(8.0);
     ui.label(egui::RichText::new("Another form in this project").strong());
     ui.horizontal(|ui| {
