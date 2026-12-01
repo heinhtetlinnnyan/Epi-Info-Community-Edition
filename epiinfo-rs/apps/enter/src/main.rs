@@ -348,6 +348,11 @@ impl App {
 
     /// Run a move/save and report.
     fn act(&mut self, what: &str, f: impl FnOnce(&mut Entry) -> Result<bool, epi_data::DataError>) {
+        // the field being typed in is finished first (its After block), as
+        // Epi Info leaves the field before it saves or moves
+        if !self.cc_flush() {
+            return;
+        }
         let Some(e) = &mut self.entry else { return };
         self.status = match f(e) {
             Ok(true) => format!("{what}. {}", e.position_text()),
@@ -753,7 +758,10 @@ impl App {
             }
             // a box, option or list chosen
             if self.cc_last.len() == n {
-                let chosen: Vec<usize> = (0..n).filter(|&i| click_kind(e.form.fields[i].def.kind) && e.buf[i] != self.cc_last[i]).collect();
+                // only what a person chose: not what a rule or a Codes
+                // field filled in
+                let worked_out = calculated(&e.form, &e.rules);
+                let chosen: Vec<usize> = (0..n).filter(|&i| click_kind(e.form.fields[i].def.kind) && !worked_out[i] && e.buf[i] != self.cc_last[i]).collect();
                 for i in chosen {
                     let name = e.form.fields[i].def.name.clone();
                     e.cc_run(&Scope::Field(name.clone()), When::Click);
@@ -798,6 +806,23 @@ impl App {
                 self.status = format!("Check code: no form called {f} in this project");
             }
         }
+    }
+
+    /// Run the After block of the field with the cursor, now (before a
+    /// save or a move). false: the block asked to stay (a message or a
+    /// GOTO), so the save or move waits.
+    fn cc_flush(&mut self) -> bool {
+        let Some(a) = self.cc_focus.take() else { return true };
+        let Some(e) = self.entry.as_mut().filter(|e| self.mode == Mode::Enter && !e.cc.blocks.is_empty() && a < e.form.fields.len()) else { return true };
+        e.cc_run(&checkcode::Scope::Field(e.form.fields[a].def.name.clone()), checkcode::When::After);
+        let stay = !e.cc_out.dialogs.is_empty() || e.cc_out.goto.is_some();
+        // the values it set are already seen: no Click from them
+        self.cc_last = e.buf.clone();
+        if stay {
+            // shown and acted on by the next frame's events
+            self.status = "Check the message, then try again.".into();
+        }
+        !stay
     }
 
     /// Check code's DIALOG messages, one at a time.
@@ -1767,6 +1792,42 @@ fn main() -> eframe::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Save right after typing: the field's After block runs first, so its
+    /// value is saved with the record; a block that shows a message keeps
+    /// the record where it is.
+    #[test]
+    fn field_after_runs_before_save() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp-enter-tests");
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("flush.db");
+        let _ = std::fs::remove_file(&p);
+        model::create_demo(&p).unwrap();
+        let code = "Field Age\n\tAfter\n\t\tIF Age > 100 THEN\n\t\t\tDIALOG \"Check the age\"\n\t\tELSE\n\t\t\tASSIGN Name = \"aged \" & Age\n\t\tEND\n\tEnd-After\nEnd-Field";
+        let db = epi_data::db::Db::open(&p.display().to_string()).unwrap();
+        db.exec("UPDATE metaViews SET CheckCode = ?1 WHERE Name = 'Outbreak'", &[epi_data::db::Val::Text(code.into())]).unwrap();
+        drop(db);
+        let mut app = App::new(Some(p.display().to_string()), Some("Outbreak".into()), None);
+        let idx = |app: &App, n: &str| app.entry.as_ref().unwrap().form.fields.iter().position(|f| f.def.name == n).unwrap();
+        let (age, name, id) = (idx(&app, "Age"), idx(&app, "Name"), idx(&app, "CaseID"));
+        let e = app.entry.as_mut().unwrap();
+        e.buf[id] = "A1".into();
+        e.buf[age] = "40".into();
+        app.cc_focus = Some(age); // the cursor is still in Age
+        app.act("Saved", Entry::save);
+        let e = app.entry.as_ref().unwrap();
+        assert_eq!(e.records.len(), 1, "{}", app.status);
+        let stored = model::load(&e.project, &e.form, &e.records[0].global_id).unwrap();
+        assert_eq!(stored[name], "aged 40");
+        // a message: the save waits
+        let e = app.entry.as_mut().unwrap();
+        e.buf[age] = "101".into();
+        app.cc_focus = Some(age);
+        app.act("Saved", Entry::save);
+        let e = app.entry.as_ref().unwrap();
+        assert_eq!(model::load(&e.project, &e.form, &e.records[0].global_id).unwrap()[age], "40");
+        assert_eq!(e.cc_out.dialogs.len(), 1);
+    }
 
     #[test]
     fn invalid_record_survives_form_switch_and_find() {
