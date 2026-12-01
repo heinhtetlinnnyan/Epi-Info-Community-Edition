@@ -15,6 +15,8 @@ Same forms, same files, same commands. Every number is checked against CDC's
 own code, R and CDC's sample projects.
 
 - **Download:** the [Releases](../../releases) page.
+- **How to use it:** the short guide behind Help in the start window
+  ([guide.html](apps/launcher/src/guide.html); download it to read).
 - **Work on it:** [DEVELOPING.md](DEVELOPING.md), and
   [HOW_WE_BUILT.md](HOW_WE_BUILT.md) for how it was made, measured against
   the Epi Info 7 user guide, and what to build next.
@@ -25,6 +27,7 @@ own code, R and CDC's sample projects.
 
 - One button for each tool, as in Epi Info 7, and your recent projects:
   open one straight into Enter, Analysis or the Dashboard.
+- Help: a short guide to every tool, built in, offline.
 
 **Enter and the Form Designer** (`epi-enter`)
 

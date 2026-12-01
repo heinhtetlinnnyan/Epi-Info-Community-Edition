@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Epi Info Sieben — a short guide</title>
+<style>
+body { font-family: Lato, 'Noto Sans', 'Noto Sans Myanmar', sans-serif; color: #141413; background: #fcfcfb; max-width: 760px; margin: 32px auto; padding: 0 18px; line-height: 1.55; font-size: 16px; }
+h1 { font-family: Poppins, Lato, sans-serif; font-size: 28px; margin-bottom: 4px; }
+h2 { font-family: Poppins, Lato, sans-serif; font-size: 19px; margin-top: 34px; border-bottom: 1px solid #e1e0d9; padding-bottom: 4px; }
+h3 { font-size: 16px; margin: 20px 0 4px; }
+code { background: #f0efea; padding: 1px 5px; border-radius: 4px; font-size: 14px; }
+pre { background: #f0efea; padding: 10px 12px; border-radius: 6px; font-size: 14px; overflow-x: auto; }
+.note { background: #f4f3ee; border-left: 3px solid #b0aea5; padding: 8px 12px; font-size: 14px; }
+nav a { margin-right: 12px; white-space: nowrap; }
+table { border-collapse: collapse; } td, th { border: 1px solid #ddd; padding: 4px 8px; text-align: left; font-size: 14px; }
+</style></head><body>
+
+<h1>Epi Info Sieben — a short guide</h1>
+<p class="note">An independent rebuild of Epi Info 7 in Rust. It is not made, endorsed or supported by the U.S. Centers for Disease Control and Prevention (CDC); please do not contact CDC about it. Epi Info™ is CDC's trademark. CDC's official program and its full user guide are at <a href="https://www.cdc.gov/epiinfo">cdc.gov/epiinfo</a>.</p>
+
+<nav><a href="#start">Start</a><a href="#forms">Forms</a><a href="#enter">Enter data</a><a href="#analysis">Analysis</a><a href="#dashboard">Dashboard</a><a href="#maps">Maps</a><a href="#statcalc">StatCalc</a><a href="#files">Your files</a></nav>
+
+<h2 id="start">Start</h2>
+<p>The start window has a button for each tool. Below them are your recent projects: open one straight into Enter, Analysis or the Dashboard.</p>
+<p>Everything works offline. Only two things use the internet, and only if you ask: street maps under a map, and a shared project on a PostgreSQL server.</p>
+
+<h2 id="forms">Make a form</h2>
+<p>Press <b>Create forms and enter data</b>, then <b>New project</b>. Give the file a name and the first form a name, such as <code>Cases</code>. Press <b>Create</b>.</p>
+<p>The Form Designer opens. Type a question and press Enter: the field's name is made from it, and the cursor is ready for the next question. Choose the type first if it is not text — a number, a date, yes/no, a list.</p>
+<h3>There is no "save the form"</h3>
+<p>As in Epi Info 7, the project saves as you go. A new question is saved when it is added; a changed field is saved when you move to another field, to Enter data, or close. If a change cannot be saved yet, the designer says why and asks before you lose it.</p>
+<h3>Rules</h3>
+<p>Open <b>Rules</b> under a field: <i>show only if</i> (skip questions that do not apply), <i>calculated as</i>, <i>check</i> (with a message), and <i>starts as</i> (a value for new records).</p>
+<p>Forms made in Epi Info 7 keep and run their own check code. The designer says which commands are not run here yet.</p>
+<h3>Other ways to make a form</h3>
+<ul>
+<li><b>Templates</b>: blocks of questions saved once and added to any form.</li>
+<li><b>From a spreadsheet</b>: a list of questions, or a line list whose columns become fields.</li>
+<li><b>Import</b> an Epi Info 7 project (<code>.mdb</code>): its forms, fields and records are copied into a new project.</li>
+</ul>
+<p><b>Print blank form</b> gives the form on paper, with boxes for choices and the skip rules written out. <b>Data dictionary</b> lists every field.</p>
+
+<h2 id="enter">Enter data</h2>
+<p>Type, then Tab to the next field. Moving to another record saves this one.</p>
+<table>
+<tr><th>Key</th><th>Does</th></tr>
+<tr><td>Ctrl+S</td><td>Save</td></tr>
+<tr><td>Ctrl+N</td><td>New record</td></tr>
+<tr><td>Page Down / Page Up</td><td>Next / previous record</td></tr>
+<tr><td>Ctrl+F</td><td>Find records</td></tr>
+</table>
+<p>Errors show in red beside the field; nothing is saved half-way.</p>
+<h3>Find</h3>
+<p>Pick fields, type what to look for, press Enter. All the fields must match. In one field:</p>
+<pre>Smith OR Doe        either one
+*heart*             contains "heart"
+&lt;10   &gt;4/1/2009     numbers and dates
+(+)  (-)  (.)       yes, no, missing</pre>
+<h3>From the toolbar</h3>
+<p><b>Dashboard</b>, <b>Map</b> and <b>Line list</b> open this form in the Dashboard. <b>Print</b> gives this record, or all records, on paper.</p>
+<h3>Nothing typed is lost</h3>
+<p>If Enter closes before a record is saved, it offers the record back the next time it opens. If a program stops on a bug, it writes what happened to a log in its settings folder.</p>
+<h3>Several people at once</h3>
+<p>Put the project on a PostgreSQL server (Enter's first screen) and everyone enters into it from their own computer.</p>
+
+<h2 id="analysis">Classic Analysis</h2>
+<p>Pick a command on the left; its dialog writes the line for you. Or type commands in the program box and press Ctrl+Enter.</p>
+<pre>READ {survey.db}:Cases
+FREQ SEX
+TABLES VANILLA ILL
+MEANS AGE ILL
+GRAPH ONSET GRAPHTYPE="Epi Curve" INTERVAL="1 day"</pre>
+<p>A program can be saved, run again on new data, and shared. <b>Save as web page</b> keeps the results as one page to read, print or send.</p>
+<p>Results are checked against CDC's code and R. Where they differ from Epi Info 7, the README lists both numbers and the reason.</p>
+
+<h2 id="dashboard">Visual Dashboard</h2>
+<p>Open the data, then add cards: frequency, table, means, chart, map, line list, logistic and linear regression. The filter at the top applies to all cards; <b>Only where</b> in a card's settings adds one for that card.</p>
+<p><b>Recode…</b> makes new variables: age groups from ranges (Fill ranges makes 0-4, 5-9, …), a formula such as <code>AGE * 12</code>, or values by condition.</p>
+<p>Tick <b>every 30 s</b> to follow data entry live. A saved dashboard is an Analysis program: Analysis can run it too.</p>
+
+<h2 id="maps">Maps</h2>
+<p><b>Create maps</b> opens the Dashboard with a map card. Shade areas (a <code>.kml</code>, <code>.geojson</code> or <code>.shp</code> file of boundaries, and a variable naming each area), or put records as points from latitude and longitude. A street map can go underneath; it needs the internet once and is then kept for 30 days.</p>
+
+<h2 id="statcalc">StatCalc</h2>
+<p>Calculators for summary numbers: sample size for a survey, a cohort or a case-control study; 2×2 tables with strata; chi-square for trend; Poisson; binomial; matched pairs. Results change as you type.</p>
+
+<h2 id="files">Your files</h2>
+<p>Projects and output go in <code>Documents/EpiInfo</code>. In the portable Windows copy (with <code>portable.txt</code> beside the programs), everything goes in its <code>Data</code> folder instead, and nothing is written elsewhere on the computer: copy the whole folder to move it.</p>
+<p>A project is one <code>.db</code> file in Epi Info 7's layout. Back it up like any file.</p>
+
+<p style="margin-top:40px;color:#6b6a64;font-size:13px">Source, downloads and notes for developers: github.com/jiraiya-hh/epi-info-sieben-rust-rebuild</p>
+</body></html>

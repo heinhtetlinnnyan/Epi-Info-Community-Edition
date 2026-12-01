@@ -29,6 +29,20 @@ const TOOLS: [Tool; 5] = [
     Tool { title: "StatCalc", what: "Sample sizes and summary-data calculators", exe: "epi-statcalc", mac_app: "Epi Info StatCalc", args: &[] },
 ];
 
+/// The short guide, built into the program so it works offline.
+const GUIDE: &str = include_str!("guide.html");
+
+/// Write the guide to the settings folder and open it in the browser.
+fn open_guide() -> String {
+    let dir = epi_ui::settings::dir().unwrap_or_else(std::env::temp_dir);
+    let path = dir.join("guide.html");
+    let _ = std::fs::create_dir_all(&dir);
+    match std::fs::write(&path, GUIDE) {
+        Ok(()) => epi_ui::files::open_with_desktop(&path),
+        Err(e) => format!("Could not write the guide: {e}"),
+    }
+}
+
 struct App {
     recent: Vec<PathBuf>,
     status: String,
@@ -133,6 +147,10 @@ impl eframe::App for App {
                 ui.label(egui::RichText::new(if self.status.is_empty() { "Independent rebuild — not made or supported by CDC." } else { &self.status }).weak());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     egui::widgets::global_theme_preference_buttons(ui);
+                    ui.separator();
+                    if ui.button("Help").on_hover_text("A short guide to every tool (opens in your browser; works offline)").clicked() {
+                        self.status = open_guide();
+                    }
                 });
             });
         });
