@@ -200,6 +200,9 @@ pub struct Entry {
     pub shown: u64,
     /// When this form was opened (a `shown` number), for Form Before.
     pub opened: u64,
+    /// The values when Codes fields were last looked at: their targets
+    /// change only when a choice changes, not when a record is opened.
+    pub codes_seen: Vec<String>,
 }
 
 /// The next `Entry::shown` number.
@@ -226,34 +229,59 @@ fn matching(table: &[Vec<String>], chosen: &str, k: usize) -> Vec<String> {
     out
 }
 
-/// Codes fields, as Epi Info: choosing a row fills the other fields its
-/// columns name, when there is one answer (a state's code); a field that
-/// is itself a list (a state's counties) is narrowed, not filled; nothing
-/// is made up when several rows match. Cleared when nothing is chosen.
-/// True if anything changed.
-pub fn fill_codes(form: &Form, buf: &mut [String]) -> bool {
+/// Codes fields, as Epi Info, when a choice changes (compared with
+/// `before`; a record just opened is left as stored):
+///
+/// - a plain field it fills gets the value when exactly one row matches,
+///   and is cleared otherwise — never left from an earlier choice;
+/// - a field that is itself a list (a state's counties) is narrowed, not
+///   filled; its choice is cleared if the new parent no longer allows it.
+///
+/// Changes cascade (a county cleared clears its code). True if anything
+/// changed.
+pub fn fill_codes(form: &Form, buf: &mut [String], before: &[String]) -> bool {
     let mut changed = false;
-    for (i, f) in form.fields.iter().enumerate().filter(|(_, f)| f.def.kind == FieldType::Codes) {
-        let Some(head) = f.def.code_table.first() else { continue };
-        let chosen = buf.get(i).map(|t| t.trim().to_string()).unwrap_or_default();
-        for (k, target) in head.iter().enumerate().skip(1) {
-            let Some(j) = form.fields.iter().position(|x| x.def.name.eq_ignore_ascii_case(target)) else { continue };
-            if is_list(form.fields[j].def.kind) {
+    // what each round compares with: first the values before, then the
+    // values at the start of the round before (so a field changed in one
+    // round has its own targets handled in the next: State → County → code)
+    let mut prev: Vec<String> = before.to_vec();
+    for _ in 0..4 {
+        let start = buf.to_vec();
+        let mut round = false;
+        for (i, f) in form.fields.iter().enumerate().filter(|(_, f)| f.def.kind == FieldType::Codes) {
+            let now = buf.get(i).map(|t| t.trim().to_string()).unwrap_or_default();
+            if prev.get(i).map(|t| t.trim()) == Some(now.as_str()) {
                 continue;
             }
-            let v = if chosen.is_empty() {
-                String::new()
-            } else {
-                match matching(&f.def.code_table, &chosen, k).as_slice() {
-                    [one] => one.clone(),
-                    _ => continue,
+            let Some(head) = f.def.code_table.first() else { continue };
+            for (k, target) in head.iter().enumerate().skip(1) {
+                let Some(j) = form.fields.iter().position(|x| x.def.name.eq_ignore_ascii_case(target)) else { continue };
+                if j >= buf.len() {
+                    continue;
                 }
-            };
-            if j < buf.len() && buf[j] != v {
-                buf[j] = v;
-                changed = true;
+                let v = if is_list(form.fields[j].def.kind) {
+                    // keep the child's choice only if the new parent allows it
+                    let allowed = matching(&f.def.code_table, &now, k);
+                    if now.is_empty() || !allowed.iter().any(|a| a == buf[j].trim()) { String::new() } else { buf[j].clone() }
+                } else if now.is_empty() {
+                    String::new()
+                } else {
+                    match matching(&f.def.code_table, &now, k).as_slice() {
+                        [one] => one.clone(),
+                        _ => String::new(),
+                    }
+                };
+                if buf[j] != v {
+                    buf[j] = v;
+                    changed = true;
+                    round = true;
+                }
             }
         }
+        if !round {
+            break;
+        }
+        prev = start;
     }
     changed
 }
@@ -467,6 +495,7 @@ impl Entry {
             cc_out: Default::default(),
             shown: next_shown(),
             opened: next_shown(),
+            codes_seen: Vec::new(),
         };
         e.load_rules()?;
         if e.records.is_empty() {
@@ -673,7 +702,11 @@ impl Entry {
 
     /// Work out calculated fields from what is typed; true if any changed.
     pub fn calculate(&mut self) -> bool {
-        let mut changed = fill_codes(&self.form, &mut self.buf);
+        if self.codes_seen.len() != self.buf.len() {
+            self.codes_seen = self.buf.clone();
+        }
+        let mut changed = fill_codes(&self.form, &mut self.buf, &self.codes_seen);
+        self.codes_seen = self.buf.clone();
         for (i, k, e, _) in &self.rules {
             if *k != RuleKind::Calculate {
                 continue;
@@ -854,6 +887,8 @@ impl Entry {
             Position::New => blank(&self.form),
         };
         self.saved = if to == Position::New { blank(&self.form) } else { self.buf.clone() };
+        // a record just shown: its Codes values are as stored, not choices
+        self.codes_seen = self.buf.clone();
         self.page = 0;
         if to == Position::New {
             self.apply_defaults();
@@ -1007,19 +1042,33 @@ mod tests {
             fields: defs.into_iter().enumerate().map(|(k, d)| StoredField { field_id: k as i64, page_id: 1, tab_index: k as i64, def: d }).collect(),
         };
         let mut buf = vec![String::new(); 4];
+        // each step: what was there before, then the change
+        let step = |buf: &mut Vec<String>, k: usize, v: &str| {
+            let before = buf.clone();
+            buf[k] = v.into();
+            fill_codes(&form, buf, &before)
+        };
         assert_eq!(narrowed(&form, &buf, 2), None);
-        buf[0] = "AL".into();
-        assert!(fill_codes(&form, &mut buf));
+        assert!(step(&mut buf, 0, "AL"));
         assert_eq!(buf, ["AL", "01", "", ""]);
         assert_eq!(narrowed(&form, &buf, 2), Some(vec!["Autauga".to_string(), "Baldwin".to_string()]));
-        buf[2] = "Baldwin".into();
-        fill_codes(&form, &mut buf);
+        step(&mut buf, 2, "Baldwin");
         assert_eq!(buf, ["AL", "01", "Baldwin", "003"]);
         // the county is chosen by hand, not filled
         assert_eq!(filled_by(&form), [None, Some(0), None, Some(2)]);
-        buf[0].clear();
-        fill_codes(&form, &mut buf);
-        assert_eq!(buf[1], "");
+        // another state: Baldwin is not in it, so the county and its code go
+        step(&mut buf, 0, "AK");
+        assert_eq!(buf, ["AK", "02", "", ""]);
+        // a county in the new state: its own code is filled
+        step(&mut buf, 2, "Aleutians");
+        assert_eq!(buf[3], "013");
+        step(&mut buf, 0, "");
+        assert_eq!(buf, ["", "", "", ""]);
+        // a record as stored, inconsistent or not, is left alone when opened
+        let mut old = vec!["AK".to_string(), "99".into(), "Autauga".into(), "777".into()];
+        let same = old.clone();
+        assert!(!fill_codes(&form, &mut old, &same));
+        assert_eq!(old, same);
     }
 
     /// A form made in Epi Info 7 runs its own check code in Enter: Page
