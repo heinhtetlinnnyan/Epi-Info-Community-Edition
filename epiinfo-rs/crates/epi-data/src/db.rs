@@ -407,8 +407,9 @@ pub struct Tx<'a> {
 
 impl Tx<'_> {
     pub fn commit(mut self) -> Result<(), DataError> {
+        self.db.batch("COMMIT")?;
         self.done = true;
-        self.db.batch("COMMIT")
+        Ok(())
     }
 }
 

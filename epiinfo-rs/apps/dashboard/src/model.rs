@@ -82,7 +82,7 @@ impl Card {
             Kind::Map => "Shaded areas",
             _ => "",
         };
-        Card { kind, a: String::new(), b: String::new(), chart: chart.into(), interval: String::new(), file: String::new(), c: String::new(), agg: if kind == Kind::Map { "COUNT".into() } else { String::new() }, background: kind == Kind::Map, filter: String::new(), cluster: false, lat: String::new(), lon: String::new() }
+        Card { kind, a: String::new(), b: String::new(), chart: chart.into(), interval: String::new(), file: String::new(), c: String::new(), agg: if kind == Kind::Map { "COUNT".into() } else { String::new() }, background: false, filter: String::new(), cluster: false, lat: String::new(), lon: String::new() }
     }
 
     /// The card's heading.
@@ -436,21 +436,35 @@ impl Recode {
     /// named "0-4", "5-9", … (whole numbers) or "0 to < 2.5" otherwise,
     /// and a last row for the rest ("65+").
     pub fn fill_ranges(&mut self, start: f64, end: f64, step: f64) -> Result<(), String> {
-        if !(step > 0.0) || !(end > start) || (end - start) / step > 200.0 {
+        if !start.is_finite() || !end.is_finite() || !step.is_finite() || step <= 0.0 || end <= start || (end - start) / step > 200.0 {
             return Err("ranges need start < end and a step that makes at most 200 rows".into());
         }
-        let whole = |x: f64| x.fract() == 0.0;
-        let num = |x: f64| if whole(x) { format!("{}", x as i64) } else { format!("{x}") };
-        self.rows.clear();
+        // Retain the decimal precision of the inputs when emitting each boundary.
+        let precision = [start, step, end].iter().filter_map(|n| n.to_string().split_once('.').map(|(_, f)| f.len())).max().unwrap_or(0);
+        let mut rows = Vec::new();
         let mut a = start;
-        while a < end - 1e-9 {
-            let b = (a + step).min(end);
-            let label = if whole(a) && whole(b) { format!("{}-{}", num(a), num(b - 1.0)) } else { format!("{} to < {}", num(a), num(b)) };
-            self.rows.push((num(a), num(b), label));
+        for index in 1..=200 {
+            let computed = step.mul_add(f64::from(index), start);
+            let b: f64 = format!("{computed:.precision$}").parse::<f64>().map_err(|e| e.to_string())?.min(end);
+            if b <= a {
+                return Err("step is too small to distinguish adjacent boundaries".into());
+            }
+            let label = if a.fract() == 0.0 && b.fract() == 0.0 {
+                format!("{a}-{}", b - 1.0)
+            } else {
+                format!("{a} to < {b}")
+            };
+            rows.push((a.to_string(), b.to_string(), label));
             a = b;
+            if a == end {
+                break;
+            }
         }
-        // the rest: end and above
-        self.rows.push((num(end), "HIVALUE".into(), format!("{}+", num(end))));
+        if a != end {
+            return Err("ranges need at most 200 rows".into());
+        }
+        rows.push((end.to_string(), "HIVALUE".into(), format!("{end}+")));
+        self.rows = rows;
         self.numeric = false;
         Ok(())
     }
@@ -526,6 +540,32 @@ impl Dashboard {
         p
     }
 
+    /// Write only a program Dashboard can reopen. Keep the old file on any error.
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        use std::io::Write;
+        fn check_filter(label: &str, condition: &str) -> Result<(), String> {
+            if !condition.trim().is_empty() {
+                epi_analysis::program::parse_expr(condition).map_err(|e| format!("{label}: {}", e.message))?;
+                if condition.trim().lines().count() != 1 {
+                    return Err(format!("{label}: enter one condition on one line"));
+                }
+            }
+            Ok(())
+        }
+        check_filter("Dashboard filter", &self.filter)?;
+        for (i, card) in self.cards.iter().enumerate() {
+            check_filter(&format!("Card {} filter", i + 1), &card.filter)?;
+        }
+        let program = self.to_program();
+        Self::from_program(&program)?;
+        let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        let mut draft = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+        draft.write_all(program.as_bytes()).and_then(|_| draft.as_file().sync_all()).map_err(|e| e.to_string())?;
+        draft.persist(path).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
     /// Read a saved dashboard (or any program with READ and card commands).
     pub fn from_program(src: &str) -> Result<Dashboard, String> {
         let prog = parse(src).map_err(|e| e.to_string())?;
@@ -540,6 +580,7 @@ impl Dashboard {
         // is the dashboard's filter (set once, then restored after cards)
         let mut pending: Option<String> = None;
         for s in &prog {
+            let card_filter = pending.take();
             match &s.stmt {
                 Stmt::Read { path, what, .. } => {
                     d.source = path.clone();
@@ -557,7 +598,7 @@ impl Dashboard {
                 }
                 st => {
                     if let Some(mut c) = Card::from_stmt(st) {
-                        c.filter = pending.take().unwrap_or_default();
+                        c.filter = card_filter.unwrap_or_default();
                         d.cards.push(c);
                     }
                 }
@@ -661,6 +702,56 @@ mod tests {
                 Card::new(Kind::Frequency), // not filled in yet
             ],
         }
+    }
+
+    #[test]
+    fn fractional_ranges_classify_decimal_boundaries() {
+        let mut r = Recode { source: "Value".into(), name: "Bucket".into(), ..Default::default() };
+        r.fill_ranges(0.0, 0.4, 0.1).unwrap();
+        assert_eq!(r.rows[2].1, "0.3");
+        assert_eq!(r.rows[3], ("0.3".into(), "0.4".into(), "0.3 to < 0.4".into()));
+        // CDC Rule_Recode.cs visits every matching numeric row; the last wins.
+        r.rows.push(("0.35".into(), "0.4".into(), "overlap".into()));
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("edges.csv"), "Value\n0.299999999999\n0.3\n0.36\n0.4\n").unwrap();
+        let d = Dashboard { source: "edges.csv".into(), recodes: vec![r], ..Default::default() };
+        let mut session = Session::new(dir.path().to_owned());
+        session.run(&parse(&d.to_program()).unwrap()).unwrap();
+        let data = session.data.unwrap();
+        let bucket = &data.column("Bucket").unwrap().data;
+        for (i, expected) in ["0.2 to < 0.3", "0.3 to < 0.4", "overlap", "0.4+"].iter().enumerate() {
+            assert_eq!(bucket.display(i).as_deref(), Some(*expected));
+        }
+    }
+
+    #[test]
+    fn unused_marked_filter_expires_after_one_command() {
+        for command in ["SELECT", "DEFINE EXTRA NUMERIC"] {
+            let p = format!("READ {{cases.csv}}\n{CARD_FILTER_MARK}\nSELECT AGE > 50\n{command}\nFREQ ILL\n");
+            let d = Dashboard::from_program(&p).unwrap();
+            assert_eq!(d.cards.len(), 1);
+            assert!(d.cards[0].filter.is_empty());
+            let results = d.run(&tests_dir()).unwrap();
+            assert!(results.cards[0].text.contains("Total          4"), "{}", results.cards[0].text);
+        }
+    }
+
+    #[test]
+    fn bad_filter_preserves_saved_dashboard_and_draft() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("dashboard.pgm");
+        let mut d = Dashboard { source: "cases.csv".into(), ..Default::default() };
+        d.save(&path).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        d.filter = "AGE >".into();
+        assert!(d.save(&path).unwrap_err().contains("Dashboard filter"));
+        assert_eq!(d.filter, "AGE >");
+        d.filter.clear();
+        let mut card = Card::new(Kind::Map);
+        card.filter = "AGE >".into();
+        d.cards.push(card);
+        assert!(d.save(&path).unwrap_err().contains("Card 1 filter"));
+        assert_eq!(std::fs::read(&path).unwrap(), before);
     }
 
     #[test]
@@ -854,7 +945,8 @@ mod map_tests {
         (areas.a, areas.b, areas.file, areas.c, areas.background) = ("ID".into(), "VILLAGE".into(), "villages.geojson".into(), "name".into(), false);
         let mut pts = Card::new(Kind::Map);
         (pts.chart, pts.a, pts.b, pts.c) = ("Points".into(), "LAT".into(), "LON".into(), "ILL".into());
-        assert!(pts.background); // new map cards show the street map
+        assert!(!pts.background);
+        pts.background = true; // the user enables tiles
         assert!(pts.command().ends_with(" BACKGROUND=STREETS"));
         pts.background = false; // tests stay offline
         let d = Dashboard { source: "cases_gps.csv".into(), cards: vec![areas.clone(), pts.clone()], ..Default::default() };

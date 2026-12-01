@@ -343,10 +343,10 @@ fn epi_info_check_code_is_kept() {
     use epi_data::project::{RuleKind, RULES_MARK};
     let path = tmp("checkcode.db");
     let (mut p, f) = outbreak(&path);
-    // ours alone: no mark
+    // ours alone: under the mark, so it is never taken for Epi Info's
     p.set_rule(&f, "Age", RuleKind::Check, Some(("Age < 130", "too old"))).unwrap();
     let ours = p.check_code(&f).unwrap();
-    assert!(ours.contains("IF NOT (Age < 130)") && !ours.contains(RULES_MARK), "{ours}");
+    assert!(ours.contains("IF NOT (Age < 130)") && ours.starts_with(RULES_MARK), "{ours}");
     assert_eq!(p.foreign_check_code(&f).unwrap(), "");
     p.set_rule(&f, "Age", RuleKind::Check, None).unwrap();
     assert_eq!(p.check_code(&f).unwrap().trim(), "");
@@ -364,4 +364,47 @@ fn epi_info_check_code_is_kept() {
     // our rule removed: theirs alone, as it was
     p.set_rule(&f, "Age", RuleKind::Check, None).unwrap();
     assert_eq!(p.check_code(&f).unwrap(), theirs);
+}
+
+#[test]
+fn failed_grid_write_rolls_back_record_and_link() {
+    let path = tmp("atomic-save.db");
+    let (mut project, form) = outbreak(&path);
+    let values = vec![("Name".into(), FieldValue::Text("draft".into()))];
+    let missing_grid = vec![("missing grid".into(), vec![])];
+    assert!(project.save_with_details(&form, None, &values, &missing_grid, Some("parent")).is_err());
+    drop(project);
+    let mut project = Project::open(&path).unwrap();
+    assert!(project.records(&form).unwrap().is_empty());
+    let (gid, _) = project.save_with_details(&form, None, &values, &[], Some("parent")).unwrap();
+    let records = project.records(&form).unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].global_id, gid);
+    assert_eq!(records[0].fkey.as_deref(), Some("parent"));
+}
+
+/// Older projects saved our rules without the mark. Moving a field reorders
+/// the blocks; they are still ours, so they are not run as Epi Info code,
+/// and the next rule edit leaves one copy, not two.
+#[test]
+fn unmarked_rules_are_still_ours_after_a_move() {
+    use epi_data::project::{RuleKind, RULES_MARK};
+    let path = tmp("unmarked.db");
+    let (mut p, f) = outbreak(&path);
+    p.set_rule(&f, "Age", RuleKind::Check, Some(("Age < 130", "too old"))).unwrap();
+    p.set_rule(&f, "Name", RuleKind::Check, Some(("Name <> \"x\"", "not x"))).unwrap();
+    // as an older version stored it: no mark, blocks in another order
+    let ours = p.check_code(&f).unwrap().replace(&format!("{RULES_MARK}\n"), "");
+    let mut blocks: Vec<&str> = ours.split_inclusive("End-Field\n").collect();
+    blocks.reverse();
+    let old = blocks.concat();
+    assert_ne!(old, ours, "the test needs a different order");
+    let db = epi_data::db::Db::open(&path.display().to_string()).unwrap();
+    db.exec("UPDATE metaViews SET CheckCode = ?1 WHERE ViewId = ?2", &[epi_data::db::Val::Text(old), epi_data::db::Val::Int(f.view_id)]).unwrap();
+    drop(db);
+    assert_eq!(p.foreign_check_code(&f).unwrap(), "", "still ours");
+    p.set_rule(&f, "Age", RuleKind::Check, Some(("Age < 120", "too old"))).unwrap();
+    let now = p.check_code(&f).unwrap();
+    assert_eq!(now.matches("IF NOT").count(), 2, "{now}"); // Age and Name, once each
+    assert!(now.starts_with(RULES_MARK) && now.contains("Age < 120"), "{now}");
 }

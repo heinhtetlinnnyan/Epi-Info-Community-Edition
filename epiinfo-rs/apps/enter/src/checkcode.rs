@@ -213,6 +213,7 @@ pub fn parse(code: &str, form: &str) -> Program {
     let mut scope: Option<Scope> = None;
     let mut when: Option<When> = None;
     let mut stack: Vec<(Expr, Vec<Stmt>, Vec<Stmt>, bool)> = Vec::new();
+    let mut problem_start = 0;
     let mut body: Vec<Stmt> = Vec::new();
 
     fn push(stack: &mut [(Expr, Vec<Stmt>, Vec<Stmt>, bool)], body: &mut Vec<Stmt>, s: Stmt) {
@@ -228,22 +229,8 @@ pub fn parse(code: &str, form: &str) -> Program {
         }
     }
 
-    let mut lines: Vec<String> = drop_block_comments(code).lines().map(|l| strip_comment(l).trim().to_string()).collect();
-    // "IF x THEN ASSIGN y = 1" on one line: split after THEN
-    let mut k = 0;
-    while k < lines.len() {
-        let up = lines[k].to_ascii_uppercase();
-        if up.starts_with("IF ") && then_at(&up).is_none() {
-            // "IF x THEN ASSIGN y = 1": THEN in the middle, a statement after
-            let mid = up.match_indices("THEN ").map(|(at, _)| at).find(|&at| at > 2 && !up[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_'));
-            if let Some(at) = mid {
-                let rest = lines[k][at + 4..].trim().to_string();
-                lines[k] = lines[k][..at + 4].to_string();
-                lines.insert(k + 1, rest);
-            }
-        }
-        k += 1;
-    }
+    let raw: Vec<String> = drop_block_comments(code).lines().map(|l| strip_comment(l).trim().to_string()).collect();
+    let lines = one_per_line(&raw);
 
     for line in lines.iter().filter(|l| !l.is_empty()) {
         let up = line.to_ascii_uppercase();
@@ -257,12 +244,16 @@ pub fn parse(code: &str, form: &str) -> Program {
             // a subroutine: its body runs when CALLed
             "SUB" if when.is_none() => {
                 scope = Some(Scope::Sub(rest.trim().to_string()));
+                problem_start = p.problems.len();
                 when = Some(When::Before);
             }
             "END-SUB" => {
                 while let Some((c, t, e, _)) = stack.pop() {
                     p.problems.push(format!("an IF in {} has no END", describe(&scope)));
                     push(&mut stack, &mut body, Stmt::If { cond: c, then: t, otherwise: e });
+                }
+                if let Some(problem) = p.problems.get(problem_start) {
+                    body = vec![Stmt::Skipped(format!("{} block: {problem}", describe(&scope)))];
                 }
                 if let Some(s) = scope.take() {
                     p.blocks.push(Block { scope: s, when: When::Before, body: std::mem::take(&mut body) });
@@ -271,14 +262,26 @@ pub fn parse(code: &str, form: &str) -> Program {
             }
             "DEFINEVARIABLES" | "END-DEFINEVARIABLES" | "END-DEFINITIONS" | "DEFINITIONS" | "END-VIEW" | "END-FORM" if when.is_none() => {}
             "END-FIELD" | "END-PAGE" | "END-RECORD" => scope = None,
-            "BEFORE" if scope.is_some() && when.is_none() => when = Some(When::Before),
-            "AFTER" if scope.is_some() && when.is_none() => when = Some(When::After),
-            "CLICK" if scope.is_some() && when.is_none() => when = Some(When::Click),
+            "BEFORE" if scope.is_some() && when.is_none() => {
+                problem_start = p.problems.len();
+                when = Some(When::Before);
+            }
+            "AFTER" if scope.is_some() && when.is_none() => {
+                problem_start = p.problems.len();
+                when = Some(When::After);
+            }
+            "CLICK" if scope.is_some() && when.is_none() => {
+                problem_start = p.problems.len();
+                when = Some(When::Click);
+            }
             "END-BEFORE" | "END-AFTER" | "END-CLICK" => {
                 // close any IF left open, as Epi Info's reader forgives
                 while let Some((c, t, e, _)) = stack.pop() {
                     p.problems.push(format!("an IF in {} has no END", describe(&scope)));
                     push(&mut stack, &mut body, Stmt::If { cond: c, then: t, otherwise: e });
+                }
+                if let Some(problem) = p.problems.get(problem_start) {
+                    body = vec![Stmt::Skipped(format!("{} block: {problem}", describe(&scope)))];
                 }
                 if let (Some(s), Some(w)) = (scope.clone(), when) {
                     p.blocks.push(Block { scope: s, when: w, body: std::mem::take(&mut body) });
@@ -354,6 +357,84 @@ pub fn parse(code: &str, form: &str) -> Program {
         }
     }
     p
+}
+
+/// Epi Info does not need line breaks between IF, THEN, ELSE and END:
+/// `IF a THEN ASSIGN b = 1 END`, `ELSE ASSIGN c = 2`, and THEN alone on
+/// the next line are all valid. Split (and join) so each line holds one
+/// part: `IF … THEN`, a statement, `ELSE`, or `END`.
+fn one_per_line(raw: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for line in raw {
+        let mut rest = line.trim().to_string();
+        // THEN alone (or starting a line) belongs to the IF above
+        if word_at(&rest, 0, "THEN") {
+            let after = rest[4..].trim().to_string();
+            if let Some(last) = out.last_mut().filter(|l| l.to_ascii_uppercase().starts_with("IF ")) {
+                last.push_str(" THEN");
+                rest = after;
+            }
+        }
+        while !rest.is_empty() {
+            let up = rest.to_ascii_uppercase();
+            // ELSE first on the line, with a statement after it
+            if word_at(&rest, 0, "ELSE") && rest.len() > 4 {
+                out.push("ELSE".into());
+                rest = rest[4..].trim().to_string();
+                continue;
+            }
+            // IF … THEN statement…: split after THEN
+            if up.starts_with("IF ") {
+                if let Some(at) = find_word(&rest, "THEN", 3) {
+                    let after = rest[at + 4..].trim().to_string();
+                    out.push(rest[..at + 4].trim().to_string());
+                    rest = after;
+                    continue;
+                }
+            }
+            // a statement followed by ELSE / END / END-IF on the same line
+            let cut = ["END-IF", "ENDIF", "ELSE", "END"].iter().filter_map(|w| find_word(&rest, w, 1).map(|at| (at, *w))).min();
+            let is_block_end = ["END-FIELD", "END-PAGE", "END-RECORD", "END-BEFORE", "END-AFTER", "END-CLICK", "END-SUB", "END-VIEW", "END-FORM", "END-DEFINEVARIABLES"].iter().any(|w| up.starts_with(w));
+            match cut {
+                Some((at, _)) if !is_block_end => {
+                    out.push(rest[..at].trim().to_string());
+                    rest = rest[at..].trim().to_string();
+                }
+                _ => {
+                    out.push(rest);
+                    rest = String::new();
+                }
+            }
+        }
+    }
+    out.into_iter().filter(|l| !l.is_empty()).collect()
+}
+
+/// `word` (any case) as a whole word at byte `at`, outside nothing else.
+fn word_at(s: &str, at: usize, word: &str) -> bool {
+    let end = at + word.len();
+    s.get(at..end).is_some_and(|w| w.eq_ignore_ascii_case(word))
+        && (at == 0 || !s[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == '-'))
+        && !s[end..].starts_with(|c: char| c.is_alphanumeric() || c == '_' || c == '-')
+}
+
+/// The first whole-word `word` at or after byte `from`, outside quotes.
+fn find_word(s: &str, word: &str, from: usize) -> Option<usize> {
+    let mut closing = None;
+    for (at, c) in s.char_indices() {
+        if let Some(end) = closing {
+            if c == end { closing = None; }
+            continue;
+        }
+        if matches!(c, '"' | '[') {
+            closing = Some(if c == '[' { ']' } else { '"' });
+            continue;
+        }
+        if at >= from && word_at(s, at, word) {
+            return Some(at);
+        }
+    }
+    None
 }
 
 /// Where THEN ends an IF line ("…= (+)THEN" has no space before it).
@@ -633,6 +714,15 @@ End-Field
 "#;
 
     #[test]
+    fn malformed_if_disables_its_block_only() {
+        let p = parse("Field Age\nAfter\nASSIGN A = 10\nIF Age > 1 THEN ASSIGN A = 20\nEnd-After\nEnd-Field\nField B\nAfter\nASSIGN C = 1\nEnd-After\nEnd-Field", "F");
+        assert_eq!(p.problems.len(), 1);
+        assert!(matches!(p.blocks[0].body.as_slice(), [Stmt::Skipped(_)]));
+        assert!(matches!(p.blocks[1].body.as_slice(), [Stmt::Assign { .. }]));
+        assert_eq!(one_per_line(&["ASSIGN [Week End] = 1".into()]), ["ASSIGN [Week End] = 1"]);
+    }
+
+    #[test]
     fn reads_and_runs_epi_info_check_code() {
         let f = form(&[
             ("Sex", FieldType::Text),
@@ -780,6 +870,34 @@ End-Field
             eprintln!("  {x}");
         }
         assert!(forms >= 20, "{forms}");
+    }
+
+    /// IF, THEN, ELSE and END need no line breaks between them.
+    #[test]
+    fn if_parts_on_any_line() {
+        let f = form(&[("A", FieldType::Number), ("B", FieldType::Number), ("C", FieldType::Number), ("Note", FieldType::Text)]);
+        let run_a = |code: &str, a: &str| {
+            let p = parse(code, "Case");
+            assert!(p.problems.is_empty() && p.skipped().is_empty(), "{code}: {:?} {:?}", p.problems, p.skipped());
+            let mut buf = vec![a.to_string(), String::new(), String::new(), String::new()];
+            let mut vars = Vec::new();
+            run(&p, &Scope::Field("A".into()), When::After, &mut Record { form: &f, buf: &mut buf, vars: &mut vars });
+            buf
+        };
+        let wrap = |body: &str| format!("Field A\nAfter\n{body}\nEnd-After\nEnd-Field");
+        // all on one line
+        assert_eq!(run_a(&wrap("IF A = 1 THEN ASSIGN B = 2 END"), "1")[1], "2");
+        assert_eq!(run_a(&wrap("IF A = 1 THEN ASSIGN B = 2 ELSE ASSIGN B = 3 END-IF"), "5")[1], "3");
+        // ELSE with its statement
+        let code = wrap("IF A = 1 THEN\nASSIGN B = 2\nELSE ASSIGN B = 3\nASSIGN C = 4\nEND");
+        let b = run_a(&code, "9");
+        assert_eq!((b[1].as_str(), b[2].as_str()), ("3", "4"));
+        // THEN on its own line
+        assert_eq!(run_a(&wrap("IF A = 1\nTHEN\nASSIGN B = 2\nEND"), "1")[1], "2");
+        // the words inside quotes stay text
+        assert_eq!(run_a(&wrap("IF A = 1 THEN ASSIGN Note = \"IF THEN ELSE END\" END"), "1")[3], "IF THEN ELSE END");
+        // nested, one line each
+        assert_eq!(run_a(&wrap("IF A > 0 THEN IF A > 5 THEN ASSIGN B = 2 ELSE ASSIGN B = 1 END END"), "3")[1], "1");
     }
 
     #[test]

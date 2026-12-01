@@ -193,6 +193,22 @@ pub struct Entry {
     pub cc_high: Vec<bool>,
     /// What runs left for the window to do: messages, GOTO, NEWRECORD…
     pub cc_out: crate::checkcode::Effects,
+    /// Which record is on screen: a new number each time another record
+    /// (or a fresh new one) is shown, unique across forms and projects.
+    /// Saving in place keeps it, so check code's record blocks run once
+    /// per record shown.
+    pub shown: u64,
+    /// When this form was opened (a `shown` number), for Form Before.
+    pub opened: u64,
+    /// The values when Codes fields were last looked at: their targets
+    /// change only when a choice changes, not when a record is opened.
+    pub codes_seen: Vec<String>,
+}
+
+/// The next `Entry::shown` number.
+fn next_shown() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 /// A field chosen from a list (Codes, legal values, coded list).
@@ -213,34 +229,59 @@ fn matching(table: &[Vec<String>], chosen: &str, k: usize) -> Vec<String> {
     out
 }
 
-/// Codes fields, as Epi Info: choosing a row fills the other fields its
-/// columns name, when there is one answer (a state's code); a field that
-/// is itself a list (a state's counties) is narrowed, not filled; nothing
-/// is made up when several rows match. Cleared when nothing is chosen.
-/// True if anything changed.
-pub fn fill_codes(form: &Form, buf: &mut [String]) -> bool {
+/// Codes fields, as Epi Info, when a choice changes (compared with
+/// `before`; a record just opened is left as stored):
+///
+/// - a plain field it fills gets the value when exactly one row matches,
+///   and is cleared otherwise — never left from an earlier choice;
+/// - a field that is itself a list (a state's counties) is narrowed, not
+///   filled; its choice is cleared if the new parent no longer allows it.
+///
+/// Changes cascade (a county cleared clears its code). True if anything
+/// changed.
+pub fn fill_codes(form: &Form, buf: &mut [String], before: &[String]) -> bool {
     let mut changed = false;
-    for (i, f) in form.fields.iter().enumerate().filter(|(_, f)| f.def.kind == FieldType::Codes) {
-        let Some(head) = f.def.code_table.first() else { continue };
-        let chosen = buf.get(i).map(|t| t.trim().to_string()).unwrap_or_default();
-        for (k, target) in head.iter().enumerate().skip(1) {
-            let Some(j) = form.fields.iter().position(|x| x.def.name.eq_ignore_ascii_case(target)) else { continue };
-            if is_list(form.fields[j].def.kind) {
+    // what each round compares with: first the values before, then the
+    // values at the start of the round before (so a field changed in one
+    // round has its own targets handled in the next: State → County → code)
+    let mut prev: Vec<String> = before.to_vec();
+    for _ in 0..4 {
+        let start = buf.to_vec();
+        let mut round = false;
+        for (i, f) in form.fields.iter().enumerate().filter(|(_, f)| f.def.kind == FieldType::Codes) {
+            let now = buf.get(i).map(|t| t.trim().to_string()).unwrap_or_default();
+            if prev.get(i).map(|t| t.trim()) == Some(now.as_str()) {
                 continue;
             }
-            let v = if chosen.is_empty() {
-                String::new()
-            } else {
-                match matching(&f.def.code_table, &chosen, k).as_slice() {
-                    [one] => one.clone(),
-                    _ => continue,
+            let Some(head) = f.def.code_table.first() else { continue };
+            for (k, target) in head.iter().enumerate().skip(1) {
+                let Some(j) = form.fields.iter().position(|x| x.def.name.eq_ignore_ascii_case(target)) else { continue };
+                if j >= buf.len() {
+                    continue;
                 }
-            };
-            if j < buf.len() && buf[j] != v {
-                buf[j] = v;
-                changed = true;
+                let v = if is_list(form.fields[j].def.kind) {
+                    // keep the child's choice only if the new parent allows it
+                    let allowed = matching(&f.def.code_table, &now, k);
+                    if now.is_empty() || !allowed.iter().any(|a| a == buf[j].trim()) { String::new() } else { buf[j].clone() }
+                } else if now.is_empty() {
+                    String::new()
+                } else {
+                    match matching(&f.def.code_table, &now, k).as_slice() {
+                        [one] => one.clone(),
+                        _ => String::new(),
+                    }
+                };
+                if buf[j] != v {
+                    buf[j] = v;
+                    changed = true;
+                    round = true;
+                }
             }
         }
+        if !round {
+            break;
+        }
+        prev = start;
     }
     changed
 }
@@ -452,6 +493,9 @@ impl Entry {
             cc_hidden: Vec::new(),
             cc_high: Vec::new(),
             cc_out: Default::default(),
+            shown: next_shown(),
+            opened: next_shown(),
+            codes_seen: Vec::new(),
         };
         e.load_rules()?;
         if e.records.is_empty() {
@@ -494,13 +538,10 @@ impl Entry {
                     return Ok(None);
                 }
             };
-            let gid = self.project.save(&self.form, None, &vals)?;
-            self.save_grids(&gid)?;
-            if let Some(p) = &self.parent {
-                self.project.set_parent(&self.form, &gid, p)?;
-            }
-            self.records = fetch(&self.project, &self.form, self.parent.as_deref())?;
-            self.at = Position::Record(self.records.iter().position(|r| r.global_id == gid).unwrap_or(self.records.len() - 1));
+            let grids = self.grid_values();
+            let (gid, records) = self.project.save_with_details(&self.form, None, &vals, &grids, self.parent.as_deref())?;
+            self.records = records;
+            self.at = Position::Record(self.records.iter().position(|r| r.global_id == gid).expect("record returned by save"));
             self.saved = self.buf.clone();
         }
         Ok(self.current_id())
@@ -528,20 +569,15 @@ impl Entry {
     }
 
     /// The grids' rows for this record (blank rows left out).
-    fn save_grids(&mut self, gid: &str) -> Result<(), DataError> {
-        let grids: Vec<(String, Vec<Vec<String>>)> = self
+    fn grid_values(&self) -> Vec<(String, Vec<Vec<String>>)> {
+        self
             .form
             .fields
             .iter()
             .enumerate()
             .filter(|(_, f)| f.def.kind == FieldType::Grid)
             .map(|(i, f)| (f.def.name.clone(), grid_rows(&self.buf[i], f.def.grid.len())))
-            .collect();
-        for (name, rows) in grids {
-            let form = self.form.clone();
-            self.project.save_grid(&form, &name, gid, &rows)?;
-        }
-        Ok(())
+            .collect()
     }
 
     /// Refresh the record counts shown on related-form buttons, and the
@@ -654,7 +690,7 @@ impl Entry {
         let out = &mut self.cc_out;
         out.dialogs.extend(fx.dialogs);
         out.problems.extend(fx.problems);
-        if fx.goto.is_some() {
+        if fx.goto.is_some() && !matches!(scope, crate::checkcode::Scope::Record) {
             out.goto = fx.goto;
         }
         out.new_record |= fx.new_record;
@@ -666,7 +702,11 @@ impl Entry {
 
     /// Work out calculated fields from what is typed; true if any changed.
     pub fn calculate(&mut self) -> bool {
-        let mut changed = fill_codes(&self.form, &mut self.buf);
+        if self.codes_seen.len() != self.buf.len() {
+            self.codes_seen = self.buf.clone();
+        }
+        let mut changed = fill_codes(&self.form, &mut self.buf, &self.codes_seen);
+        self.codes_seen = self.buf.clone();
         for (i, k, e, _) in &self.rules {
             if *k != RuleKind::Calculate {
                 continue;
@@ -797,12 +837,18 @@ impl Entry {
             self.errors.clear();
             return Ok(true);
         }
-        // Epi Info's Record After, before the record is saved
+        // Epi Info's Record After, before the record is saved. Its changes
+        // stand only if the save does: a failed save (fields in red, or a
+        // write error) puts the values back, so a retry runs it once again,
+        // not twice over (a counter goes up by one)
+        let before = (self.buf.clone(), self.cc_vars.clone(), self.cc_disabled.clone(),
+            self.cc_hidden.clone(), self.cc_high.clone(), self.cc_out.clone(), self.codes_seen.clone());
         self.cc_run(&crate::checkcode::Scope::Record, crate::checkcode::When::After);
         let vals = match self.checked_values() {
             Ok(v) => v,
             Err(errs) => {
                 self.errors = errs;
+                (self.buf, self.cc_vars, self.cc_disabled, self.cc_hidden, self.cc_high, self.cc_out, self.codes_seen) = before;
                 return Ok(false);
             }
         };
@@ -810,16 +856,16 @@ impl Entry {
             Position::Record(i) => Some(self.records[i].global_id.clone()),
             Position::New => None,
         };
-        let new = gid.is_none();
-        let gid = self.project.save(&self.form, gid.as_deref(), &vals)?;
-        self.save_grids(&gid)?;
-        if let (true, Some(p)) = (new, &self.parent) {
-            self.project.set_parent(&self.form, &gid, p)?;
-        }
-        self.records = fetch(&self.project, &self.form, self.parent.as_deref())?;
-        if self.at == Position::New {
-            self.at = Position::Record(self.records.iter().position(|r| r.global_id == gid).unwrap_or(self.records.len() - 1));
-        }
+        let grids = self.grid_values();
+        let (gid, records) = match self.project.save_with_details(&self.form, gid.as_deref(), &vals, &grids, self.parent.as_deref()) {
+            Ok(r) => r,
+            Err(err) => {
+                (self.buf, self.cc_vars, self.cc_disabled, self.cc_hidden, self.cc_high, self.cc_out, self.codes_seen) = before;
+                return Err(err);
+            }
+        };
+        self.records = records;
+        self.at = Position::Record(self.records.iter().position(|r| r.global_id == gid).expect("record returned by save"));
         if vals.iter().any(|(_, v)| matches!(v, FieldValue::Image(_))) || self.form.fields.iter().enumerate().any(|(i, f)| f.def.kind == FieldType::Image && self.buf[i].is_empty() && self.photos.contains_key(&i)) {
             // pictures just attached or removed: show them as stored
             self.buf = load(&self.project, &self.form, &gid)?;
@@ -842,11 +888,14 @@ impl Entry {
             Position::New => blank(&self.form),
         };
         self.saved = if to == Position::New { blank(&self.form) } else { self.buf.clone() };
+        // a record just shown: its Codes values are as stored, not choices
+        self.codes_seen = self.buf.clone();
         self.page = 0;
         if to == Position::New {
             self.apply_defaults();
         }
         self.count_children();
+        self.shown = next_shown();
         Ok(true)
     }
 
@@ -994,19 +1043,33 @@ mod tests {
             fields: defs.into_iter().enumerate().map(|(k, d)| StoredField { field_id: k as i64, page_id: 1, tab_index: k as i64, def: d }).collect(),
         };
         let mut buf = vec![String::new(); 4];
+        // each step: what was there before, then the change
+        let step = |buf: &mut Vec<String>, k: usize, v: &str| {
+            let before = buf.clone();
+            buf[k] = v.into();
+            fill_codes(&form, buf, &before)
+        };
         assert_eq!(narrowed(&form, &buf, 2), None);
-        buf[0] = "AL".into();
-        assert!(fill_codes(&form, &mut buf));
+        assert!(step(&mut buf, 0, "AL"));
         assert_eq!(buf, ["AL", "01", "", ""]);
         assert_eq!(narrowed(&form, &buf, 2), Some(vec!["Autauga".to_string(), "Baldwin".to_string()]));
-        buf[2] = "Baldwin".into();
-        fill_codes(&form, &mut buf);
+        step(&mut buf, 2, "Baldwin");
         assert_eq!(buf, ["AL", "01", "Baldwin", "003"]);
         // the county is chosen by hand, not filled
         assert_eq!(filled_by(&form), [None, Some(0), None, Some(2)]);
-        buf[0].clear();
-        fill_codes(&form, &mut buf);
-        assert_eq!(buf[1], "");
+        // another state: Baldwin is not in it, so the county and its code go
+        step(&mut buf, 0, "AK");
+        assert_eq!(buf, ["AK", "02", "", ""]);
+        // a county in the new state: its own code is filled
+        step(&mut buf, 2, "Aleutians");
+        assert_eq!(buf[3], "013");
+        step(&mut buf, 0, "");
+        assert_eq!(buf, ["", "", "", ""]);
+        // a record as stored, inconsistent or not, is left alone when opened
+        let mut old = vec!["AK".to_string(), "99".into(), "Autauga".into(), "777".into()];
+        let same = old.clone();
+        assert!(!fill_codes(&form, &mut old, &same));
+        assert_eq!(old, same);
     }
 
     /// A form made in Epi Info 7 runs its own check code in Enter: Page
@@ -1044,6 +1107,48 @@ mod tests {
         set(&mut e, "Age", "101");
         assert!(e.save().unwrap(), "{:?}", e.errors);
         assert_eq!(e.cc_out.dialogs, [(String::new(), "Over 100: check".to_string())]);
+    }
+
+    /// Record After on a save that fails: its change is undone, so the
+    /// retry adds one, not two.
+    #[test]
+    fn record_after_counts_once_across_a_failed_save() {
+        let mut e = demo("after-retry.db");
+        e.cc = crate::checkcode::parse("Record\n\tAfter\n\t\tASSIGN Age = Age + 1\n\t\tDIALOG \"saved\"\n\t\tHIDE Name\n\tEnd-After\nEnd-Record", "Outbreak");
+        e.go(Position::New).unwrap();
+        set(&mut e, "Age", "10");
+        // CaseID is required: this save fails
+        assert!(!e.save().unwrap());
+        assert_eq!(get(&e, "Age"), "10", "the failed save left Age as typed");
+        assert!(e.cc_out.dialogs.is_empty());
+        assert!(!e.cc_hidden.iter().any(|x| *x));
+        set(&mut e, "CaseID", "A1");
+        assert!(e.save().unwrap());
+        assert_eq!(e.cc_out.dialogs.len(), 1);
+        assert_eq!(get(&e, "Age"), "11", "one increment, not two");
+    }
+
+    /// Check code's record blocks run once per record shown: saving keeps
+    /// the record's number; New after New, and any move, give a new one;
+    /// a failed move keeps it.
+    #[test]
+    fn each_record_shown_has_its_own_number() {
+        let mut e = demo("shown.db");
+        e.go(Position::New).unwrap();
+        let first = e.shown;
+        set(&mut e, "CaseID", "A1");
+        assert!(e.save().unwrap());
+        assert_eq!(e.shown, first, "saving in place is the same record");
+        e.go(Position::New).unwrap();
+        let second = e.shown;
+        assert_ne!(second, first);
+        e.go(Position::New).unwrap();
+        assert_ne!(e.shown, second, "New after New is a fresh record");
+        let third = e.shown;
+        set(&mut e, "Age", "500"); // out of range: cannot be saved
+        assert!(!e.go(Position::Record(0)).unwrap());
+        assert_eq!(e.shown, third, "a failed move stays on the record");
+        assert_ne!(e.opened, 0);
     }
 
     /// Find on a real project: values from both pages (two tables), a

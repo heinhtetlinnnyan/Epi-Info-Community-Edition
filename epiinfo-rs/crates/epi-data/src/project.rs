@@ -343,6 +343,31 @@ pub struct RecordId {
     pub fkey: Option<String>,
 }
 
+/// Check code cut into its top-level blocks (Field … End-Field, Record …
+/// End-Record), each trimmed, sorted: two codes with the same blocks in
+/// another order compare equal.
+fn same_blocks(a: &str, b: &str) -> bool {
+    fn blocks(code: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut cur = String::new();
+        for line in code.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            cur.push_str(line);
+            cur.push('\n');
+            let up = line.to_ascii_uppercase();
+            if up == "END-FIELD" || up == "END-RECORD" || up == "END-PAGE" {
+                out.push(std::mem::take(&mut cur));
+            }
+        }
+        if !cur.trim().is_empty() {
+            out.push(cur);
+        }
+        out.sort();
+        out
+    }
+    let (x, y) = (blocks(a), blocks(b));
+    !y.is_empty() && x == y
+}
+
 /// The line above our designer's rules in a form's check code; what is
 /// above it is Epi Info's own code, kept as it was.
 pub const RULES_MARK: &str = "// Rules from the Epi Info Sieben designer (below this line; edit them there)";
@@ -1050,6 +1075,12 @@ impl Project {
     /// Replace a record's grid rows (blank rows dropped). Each cell is
     /// checked: numbers, dates, yes/no, list values.
     pub fn save_grid(&mut self, form: &Form, field: &str, record: &str, rows: &[Vec<String>]) -> Result<(), DataError> {
+        let tx = self.db.begin()?;
+        self.write_grid(form, field, record, rows)?;
+        tx.commit()
+    }
+
+    fn write_grid(&self, form: &Form, field: &str, record: &str, rows: &[Vec<String>]) -> Result<(), DataError> {
         let f = form.field(field).ok_or_else(|| DataError::Format(format!("no field {field}")))?;
         let table = grid_table(form, f.page_id, &f.def.name);
         let actual = self.db.table(&table)?.ok_or_else(|| DataError::Format(format!("{field} has no table yet")))?;
@@ -1080,14 +1111,13 @@ impl Project {
         }
         let cols: Vec<String> = f.def.grid.iter().map(|c| q(stored.iter().find(|s| s.eq_ignore_ascii_case(&c.name)).unwrap_or(&c.name))).collect();
         let marks: Vec<String> = (0..cols.len()).map(|k| format!("?{}", k + 4)).collect();
-        let tx = self.db.begin()?;
         self.db.exec(&format!("DELETE FROM {} WHERE FKEY = ?1", q(&actual)), &vals![record])?;
         for v in values {
             let mut p = vals![new_guid(), new_guid(), record];
             p.extend(v);
             self.db.exec(&format!("INSERT INTO {} (UniqueRowId, GlobalRecordId, FKEY, {}) VALUES (?1, ?2, ?3, {})", q(&actual), cols.join(", "), marks.join(", ")), &p)?;
         }
-        tx.commit()
+        Ok(())
     }
 
     /// A Codes field's table as [header, rows…]: its own column first, then
@@ -1127,11 +1157,41 @@ impl Project {
     /// Save a record: a new one (`global_id` None) or changes to an
     /// existing one. Only the given fields change. Returns its GlobalRecordId.
     pub fn save(&mut self, form: &Form, global_id: Option<&str>, values: &[(String, FieldValue)]) -> Result<String, DataError> {
+        let tx = self.db.begin()?;
+        let gid = self.write_record(form, global_id, values)?;
+        tx.commit()?;
+        Ok(gid)
+    }
+
+    /// Save the form, its grids, and a new record's parent link together.
+    pub fn save_with_details(
+        &mut self, form: &Form, global_id: Option<&str>, values: &[(String, FieldValue)],
+        grids: &[(String, Vec<Vec<String>>)], parent: Option<&str>,
+    ) -> Result<(String, Vec<RecordId>), DataError> {
+        let tx = self.db.begin()?;
+        let gid = self.write_record(form, global_id, values)?;
+        for (field, rows) in grids {
+            self.write_grid(form, field, &gid, rows)?;
+        }
+        if let (None, Some(parent)) = (global_id, parent) {
+            self.set_parent(form, &gid, parent)?;
+        }
+        let mut records = self.records(form)?;
+        if let Some(parent) = parent {
+            records.retain(|r| r.fkey.as_deref() == Some(parent));
+        }
+        if !records.iter().any(|r| r.global_id == gid) {
+            return Err(DataError::Format(format!("record {gid} disappeared from {}", form.name)));
+        }
+        tx.commit()?;
+        Ok((gid, records))
+    }
+
+    fn write_record(&self, form: &Form, global_id: Option<&str>, values: &[(String, FieldValue)]) -> Result<String, DataError> {
         for (name, v) in values {
             let f = form.field(name).ok_or_else(|| DataError::Format(format!("no field called \"{name}\" in {}", form.name)))?;
             validate(&f.def, v).map_err(DataError::Format)?;
         }
-        let tx = self.db.begin()?;
         let gid = match global_id {
             Some(g) => {
                 self.db.exec(&format!("UPDATE {} SET LastSaveLogonName = ?1, LastSaveTime = ?2 WHERE GlobalRecordId = ?3", q(&form.name)), &vals![logon(), now_text(), g])?;
@@ -1180,7 +1240,6 @@ impl Project {
                 return Err(DataError::Format(format!("no record {gid} in {}", form.name)));
             }
         }
-        tx.commit()?;
         Ok(gid)
     }
 
@@ -1598,7 +1657,10 @@ impl Project {
         if let Some(at) = stored.find(RULES_MARK) {
             return Ok(stored[..at].trim_end().to_string());
         }
-        if stored.trim().is_empty() || stored.trim() == self.generated_check_code(form)?.trim() {
+        // no mark (made here before the mark, or by Epi Info): ours if it
+        // has exactly the blocks our rules make, in any order (moving a
+        // field reorders them)
+        if stored.trim().is_empty() || same_blocks(&stored, &self.generated_check_code(form)?) {
             return Ok(String::new());
         }
         Ok(stored)
@@ -1610,9 +1672,11 @@ impl Project {
     /// first.
     fn write_check_code(&self, form: &Form, foreign: &str) -> Result<(), DataError> {
         let ours = self.generated_check_code(form)?;
+        // our part always under the mark, so it is never taken for Epi
+        // Info's own code (and never run twice)
         let code = match (foreign.trim().is_empty(), ours.is_empty()) {
-            (true, _) => ours,
-            (false, true) => foreign.to_string(),
+            (_, true) => foreign.to_string(),
+            (true, false) => format!("{RULES_MARK}\n{ours}"),
             (false, false) => format!("{}\n\n{RULES_MARK}\n{ours}", foreign.trim_end()),
         };
         self.db.exec("UPDATE metaViews SET CheckCode = ?1 WHERE ViewId = ?2", &vals![code, form.view_id])?;
@@ -1671,7 +1735,7 @@ impl Project {
     }
 
     /// Link a record of a related form to its parent record (FKEY).
-    pub fn set_parent(&mut self, form: &Form, global_id: &str, parent: &str) -> Result<(), DataError> {
+    pub fn set_parent(&self, form: &Form, global_id: &str, parent: &str) -> Result<(), DataError> {
         self.db.exec(&format!("UPDATE {} SET FKEY = ?1 WHERE GlobalRecordId = ?2", q(&form.name)), &vals![parent, global_id])?;
         Ok(())
     }

@@ -21,6 +21,18 @@ own code, R and CDC's sample projects.
   [HOW_WE_BUILT.md](HOW_WE_BUILT.md) for how it was made, measured against
   the Epi Info 7 user guide, and what to build next.
 
+## Next release notes (draft)
+
+Enter runs check code from Epi Info 7 forms, supports cascading Codes lists,
+and can print a form with its records. Saving a record includes its grid rows
+and parent link in one transaction. If a save fails, Enter keeps the edit.
+Check code can read field expressions containing Burmese and other Unicode text.
+
+The Dashboard adds recoded, expression and conditional variables, card filters,
+regression cards, and area and scatter charts. It checks filters before saving.
+Maps can show case clusters and points over shaded areas. To add streets, click
+**Show street background** on the map card. Opening a saved map starts offline.
+
 ## What's in it
 
 **The start window** (`epi-info`)
@@ -41,8 +53,8 @@ own code, R and CDC's sample projects.
   Grid, photos, GPS, automatic IDs, related forms.
 - Rules: show only if, calculate, check, starts as.
 - Forms made in Epi Info 7 run their own check code: IF, ASSIGN, ENABLE,
-  HIDE, GOTO, DIALOG, CALL and the rest. AUTOSEARCH, GEOCODE and EXECUTE
-  are not run yet; the designer lists what a form uses.
+  HIDE, GOTO, message DIALOG and CALL. AUTOSEARCH, GEOCODE, EXECUTE, QUIT
+  and DIALOG that asks for a value are still open.
 - Templates, forms from Excel, questions side by side, group boxes, a data
   dictionary, and a printed blank form for paper collection.
 - Find records as Epi Info does: pick fields, type what to look for
