@@ -167,13 +167,10 @@ Epi Info 7 is about 613,000 lines in 45 projects. This rebuild is about
 28,500. Some of the gap is a leaner design. The rest is work not done yet.
 The original code for each item is in this repository.
 
-- **Web surveys** — publish a form online and collect replies
-  (`Epi.Windows.WebSurveyExporter`, `Epi.Data.EpiWeb`).
-- **Android** — the Epi Info Companion app and its sync files
-  (`CopyToAndroid`, `SyncFile2CSV`).
-- **Data packages** — encrypted field data, merged centrally
+- **AnthStat** — child growth and nutrition (`AnthStat`). The next large
+  piece; a design note comes first.
+- **Data packages** (maybe later) — encrypted field data, merged centrally
   (`Epi.Windows.DataPackager`, `Epi.Windows.DataUnpackager`).
-- **AnthStat** — child growth and nutrition (`AnthStat`).
 - **More databases** — SQL Server, MySQL, MongoDB, REDCap
   (`Epi.Data.*`).
 - **Languages** — Epi Info has Spanish and French; this is English only.
@@ -188,7 +185,8 @@ Smaller: Excel output from WRITE, NOINTERCEPT, encrypted PostgreSQL
 connections, `.mdb` straight into PostgreSQL, signed builds, and a speed test
 against Epi Info 7 on the same Windows computer.
 
-Left out on purpose: installers and the updater (the portable folder does
+Left out on purpose: web surveys and the Android companion (online and
+mobile collection; this is a local, offline tool), installers and the updater (the portable folder does
 their job) and Silverlight (gone).
 
 ## Licence

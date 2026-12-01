@@ -89,8 +89,9 @@ Maps can show case clusters and points over shaded areas. To add streets, click
 - All eight calculators: population survey, cohort, case-control, trend,
   2×2 (with strata), Poisson, binomial, matched pairs.
 
-Not rebuilt yet: web and Android publishing, data packages, AnthStat, more
-databases, translations. See [DEVELOPING.md](DEVELOPING.md#open-work).
+Not rebuilt yet: AnthStat (next), data packages, more databases,
+translations. Left out on purpose: web surveys and the Android app, since
+this is a local, offline tool. See [DEVELOPING.md](DEVELOPING.md#open-work).
 
 ## Pictures
 

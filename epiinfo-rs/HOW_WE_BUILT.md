@@ -151,9 +151,9 @@ cargo-1.97 run -p launcher
 | 2 Form Designer | ✅ | Every field type but the Command button; templates; forms from Excel; paper layout; data dictionary. |
 | 3 Check Code | ◐ | Our rules (show only if, calculate, check, starts as) are saved as Epi Info check code. Forms from Epi Info 7 run their own check code: every block and most commands; all 26 coded forms in CDC's samples read. Missing: AUTOSEARCH, GEOCODE, EXECUTE, QUIT, and DIALOG that asks for a value. |
 | 4 Enter | ✅ | Entry, related forms, Grid, Mirror, Codes, GPS, photos, delete/undelete, Find, and toolbar links to the Dashboard, the map and a line list. Print the current record or all records. |
-| 5 Web Survey | ✗ | Open work. |
-| 6 Companion for Android | ✗ | Open work. |
-| 7 Data Packager | ✗ | Open work. |
+| 5 Web Survey | — | Left out on purpose: this is a local, offline tool. Online collection is better served by tools built for it (KoboToolbox, ODK). |
+| 6 Companion for Android | — | Left out on purpose, for the same reason. |
+| 7 Data Packager | ✗ | Maybe later. A project is one file that can be copied, and Analysis can merge projects. |
 | 8 Visual Dashboard | ◐ | Frequency, table, means, chart, map, line-list, logistic and linear regression cards; a dashboard filter and per-card filters; recoded, expression and conditional variables; area and scatter charts; live refresh. |
 | 9 Classic Analysis | ✅ | Command tree with dialogs, program editor, output, all main statistics. Small gaps: WRITE to Excel, NOINTERCEPT. |
 | 10 Maps | ◐ | Shaded areas, case clusters and points over areas. Click the map card to add streets. Dot density, zones, map servers and time series are still open. |
@@ -186,15 +186,17 @@ Help opens in the start window.
    record on a map. Check dot density after the boundary joins work.
 2. **Speed comparison.** Verify both programs give the same answers, then
    time the same work on one Windows PC.
-3. **AnthStat and the Nutrition project.** Child growth references; check
-   them against WHO's published tables and R's `anthro` package. (Ch. 11.)
-4. **Web Survey, Android, Data Packager.** Large pieces. Each needs its
-   own design note before any code, because each brings a network and
-   data-protection questions. (Ch. 5–7.)
-5. **Translations.** Spanish and French first, as in Epi Info; Burmese
+3. **AnthStat and the Nutrition project** — the next large piece. Child
+   growth z-scores against the WHO standards, checked against R's `anthro`
+   package. Write a design note first, and check the licence of the WHO
+   reference tables before shipping them. (Ch. 11.)
+4. **Translations.** Spanish and French first, as in Epi Info; Burmese
    and others are welcome.
 
 ---
+
+Left out on purpose: Web Survey and the Android companion (online and
+mobile collection; this is a local tool). Maybe later: Data Packager.
 
 ## 6. Rules for anyone working on it
 
