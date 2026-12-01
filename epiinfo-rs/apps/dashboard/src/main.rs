@@ -409,6 +409,11 @@ impl App {
         });
         if let Some(k) = remove {
             self.dash.recodes.remove(k);
+            if let Some(results) = &mut self.results {
+                if k < results.recode_errors.len() {
+                    results.recode_errors.remove(k);
+                }
+            }
             self.fill.clear();
             changed = true;
         }
