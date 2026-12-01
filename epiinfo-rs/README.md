@@ -15,7 +15,9 @@ Same forms, same files, same commands. Every number is checked against CDC's
 own code, R and CDC's sample projects.
 
 - **Download:** the [Releases](../../releases) page.
-- **Work on it:** [DEVELOPING.md](DEVELOPING.md).
+- **Work on it:** [DEVELOPING.md](DEVELOPING.md), and
+  [HOW_WE_BUILT.md](HOW_WE_BUILT.md) for how it was made, measured against
+  the Epi Info 7 user guide, and what to build next.
 
 ## What's in it
 

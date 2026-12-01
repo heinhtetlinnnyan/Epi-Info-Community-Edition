@@ -9,6 +9,8 @@
 
 This guide is for anyone who wants to work on the code. It says why the
 project exists, how it fits together, how we check it, and how to add to it.
+[HOW_WE_BUILT.md](HOW_WE_BUILT.md) goes with it: the thinking behind each
+piece, where we stand against the Epi Info 7 user guide, and what to do next.
 
 ## Why
 
@@ -157,6 +159,9 @@ publishes them as a Release.
 - **Linux:** the programs, one menu entry and `install.sh`.
 
 ## Open work
+
+The priorities, chapter by chapter against the user guide, are in
+[HOW_WE_BUILT.md](HOW_WE_BUILT.md#5-where-to-focus-next).
 
 Epi Info 7 is about 613,000 lines in 45 projects. This rebuild is about
 28,500. Some of the gap is a leaner design. The rest is work not done yet.

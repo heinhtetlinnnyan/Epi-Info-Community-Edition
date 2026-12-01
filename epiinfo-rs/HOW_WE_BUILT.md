@@ -1,0 +1,214 @@
+# How Epi Info Sieben is built, and where to go next
+
+A note for developers who join the work. It covers how we think about the
+project, how each piece was made and checked, and what to build next. It is
+measured against the *Epi Info™ 7 User Guide* (CDC, version 3, March 2016,
+645 pages), which was re-read for this note.
+
+Epi Info Sieben is an independent rebuild. It is not made, endorsed or
+supported by CDC. Epi Info 7 is the reference.
+
+---
+
+## 1. What Epi Info 7 is for
+
+The guide names four main tools, opened from one main window:
+
+1. **Create Forms**: the Form Designer.
+2. **Enter Data.**
+3. **Analyze Data**: Classic Analysis and the Visual Dashboard.
+4. **Create Maps.**
+
+StatCalc sits beside them as a utility for summary data.
+
+Read across the chapters, the guide comes back to a few ideas. These are
+the philosophy we keep.
+
+**For people without an IT background.** The tools are for epidemiologists
+and health workers in the field, not programmers. The Dashboard is meant to
+be simple and intuitive, and its gadgets reduce the need for programming
+code. Analysis has a dialog for each command, and the dialogs write the
+code for you.
+
+**Designing the form designs the database.** The guide calls the Form
+Designer a kind of database design environment. Epi Info creates the
+tables, keys and relationships itself. The user thinks in questions, not
+tables.
+
+**A project holds forms, forms hold pages, pages hold fields.** This
+structure is the backbone of everything else.
+
+**Check Code protects the data as it is typed.** It catches errors, does
+sums, skips questions that don't apply, and checks fields against each
+other (an onset date after the visit; a pregnant male). Rules belong to
+the form, not to the person typing.
+
+**The tools work as one.** You can switch from the Form Designer to Enter
+with one button to test a form. Enter's toolbar opens the Dashboard, the
+map and a line list of the records being entered. Analysis reads the
+forms that the Form Designer made. Each tool is separate, but none stands
+alone.
+
+**Programs are shared and re-run.** An Analysis program (`.pgm`) can be
+saved, run again on new data, and given to colleagues. A finished analysis
+is a recipe, not a one-off.
+
+**Learning is built in.** Sample projects (Oswego, EColi, the Sample
+project) are used in schools of public health to teach epidemiology.
+They double as templates.
+
+**Keyboard and speed.** StatCalc calculates as you type. Enter moves by
+tab order, field to field and page to page, and saves when you change
+page.
+
+Our own additions, from the work so far:
+
+- **A new engine, not a new program.** Rust replaces Windows .NET so the
+  same tool runs on Windows, macOS and Linux and can keep improving. Same
+  forms, files, commands and numbers.
+- **Offline and local first.** No account, server or internet. The only
+  network uses (street maps, a shared PostgreSQL project) are the user's
+  choice.
+- **Simple, fast and workable for data entry.** Keyboard first, one
+  column, errors shown beside the field, nothing half-saved. We don't
+  copy Epi Info pixel for pixel.
+
+---
+
+## 2. How I think about each piece
+
+Every feature goes through the same five questions, in this order.
+
+1. **What does Epi Info 7 really do?** Read the user guide chapter, then
+   read CDC's C# or VB.NET. The code is the specification; the guide
+   says what the code is for. Both are in the repository (`master` is
+   CDC's code, unchanged).
+2. **How will I know it is right?** Decide the check before writing the
+   code. Statistics are checked three ways:
+   - CDC's own code runs on the same inputs.
+   - R gives an independent answer.
+   - CDC's sample projects test it on real data.
+
+   Python makes test inputs. When CDC and R disagree, Python settles it
+   by brute force.
+3. **Where does it live?** The logic goes in a library crate, so it can
+   be tested without a window. The window stays thin.
+4. **How does Epi Info store it?** Use Epi Info 7's tables and columns,
+   so old projects open and new ones stay readable.
+5. **Is it simple enough for the field?** Plain words. One obvious next
+   step. Check before saving. If a choice can't be undone, ask first.
+
+When Epi Info and R disagree, we follow R and list the difference in
+[README.md](README.md) under "Where results differ from Epi Info 7". That
+list gives both numbers and the R function, so users can judge.
+
+---
+
+## 3. How it was built
+
+One piece at a time. Each piece was tested and committed before the next.
+
+| Step | What | How it was checked |
+|---|---|---|
+| 1 | Statistics and StatCalc (`epi-stats`, `apps/statcalc`) | CDC's C# on hundreds of cases per function; R; screenshots of each calculator |
+| 2 | Reading data (`epi-data`): CSV, Excel, SQLite, `.mdb` | All 19 CDC sample projects: 670 tables, 60,578 rows, compared with mdbtools |
+| 3 | The Analysis language (`epi-analysis`), then the window | Each command against Epi Info's output and R (`glm`, `lm`, `survfit`, `coxph`, `survey`, `clogit`) |
+| 4 | Data entry: storage, Enter, Form Designer, rules, related forms | Round trips through Epi Info 7's table layout; tests for "nothing half-saved" |
+| 5 | Dashboard, maps, PostgreSQL | Sample projects; John Snow and Maryland maps; tests run on both SQLite and PostgreSQL |
+| 6 | Form design strengths: questions first, templates, forms from spreadsheets, paper layout, every field type | The guide's field-type list, field by field |
+| 7 | Packaging and the start window | GitHub Actions builds for Windows (portable zip), macOS (universal .app) and Linux (tar + `install.sh`) |
+
+Habits that kept it steady:
+
+- **Tests guard every commit.** `cargo test` must pass before
+  `git commit`. With `EPI_SAMPLES` set it also runs on CDC's samples, and
+  with `EPI_PG` set it also runs on PostgreSQL.
+- **Look at it.** Every window takes `--screenshot out.png` and
+  `--theme light|dark`. Check a change by looking at the picture, not by
+  guessing.
+- **Small pieces under a memory cap.** On a small computer, build with
+  `ulimit -v` and `-j 2`; an uncapped build can run out of memory.
+- **Write down what differs.** If our result is not Epi Info's, the
+  README says why, with the R function.
+
+Build and run (Ubuntu, from `epiinfo-rs`):
+
+```bash
+export RUSTC=rustc-1.97 RUSTDOC=rustdoc-1.97
+cargo-1.97 test -j 2 --workspace
+cargo-1.97 run -p launcher
+```
+
+---
+
+## 4. Where we stand against the user guide
+
+✅ done · ◐ partly · ✗ not yet
+
+| Guide chapter | Status | Notes |
+|---|---|---|
+| 1 Main menu | ◐ | Start window with every tool and recent projects. Missing: Help (a link to a user guide), Options, logs. |
+| 2 Form Designer | ✅ | Every field type but the Command button; templates; forms from Excel; paper layout; data dictionary. |
+| 3 Check Code | ◐ | Rules: show only if, calculate, check, starts as. They are saved as Epi Info Check Code, so Epi Info 7 can read them. Missing: the rest of the language in chapter 3 (for example AUTOSEARCH). |
+| 4 Enter | ◐ | Entry, related forms, Grid, Mirror, Codes, GPS, photos, delete/undelete. **Missing: Find (search records), and the toolbar links to the Dashboard, the map and a line list.** |
+| 5 Web Survey | ✗ | Open work. |
+| 6 Companion for Android | ✗ | Open work. |
+| 7 Data Packager | ✗ | Open work. |
+| 8 Visual Dashboard | ◐ | Frequency, table, means, chart, map and line-list cards; a canvas-wide filter; live refresh. Missing: the Defined Variables gadget, filters per card, regression gadgets, more chart types. |
+| 9 Classic Analysis | ✅ | Command tree with dialogs, program editor, output, all main statistics. Small gaps: WRITE to Excel, NOINTERCEPT. |
+| 10 Maps | ◐ | Shaded areas and points, optional street map. Missing: layers, case clusters from Enter, dot density, time series. |
+| 11 Nutritional Anthropometry | ✗ | AnthStat and the Nutrition project. Open work. |
+| 12 StatCalc | ✅ | All eight calculators; calculates as you type. |
+| 13–14 Commands, functions | ◐ | The main commands and functions. Go through chapter 13 one command at a time and tick each off. |
+
+---
+
+## 5. Where to focus next
+
+In order of value to someone in the field. Each item names the guide
+chapter and the CDC code to read first.
+
+1. **Find records in Enter.** The guide makes this one of Enter's three
+   jobs, beside new and edit. Search on one or more fields, show the
+   matches, and open one. (Ch. 4; `Epi.Enter`, the Find dialog.)
+2. **Enter's toolbar links.** Open the current project in the
+   Dashboard, on a map, or as a line list, with one click. The start
+   window already knows how to launch the tools beside it; reuse that.
+   (Ch. 4, "Toolbar".)
+3. **The rest of Check Code.** Work through chapter 3 command by command.
+   Add each to the rules builder only if it can be said in plain words;
+   otherwise keep a small code editor for it. (Ch. 3;
+   `Epi.Core.EnterInterpreter`.)
+4. **Dashboard: Defined Variables and per-card filters.** Recoding inside
+   the Dashboard is how non-programmers make age groups. Then the
+   regression gadgets. (Ch. 8; `EpiDashboard/Gadgets`.)
+5. **Maps: layers and case clusters.** A map built from several layers,
+   and points opened from Enter's records. (Ch. 10;
+   `Epi.Windows.Mapping`.)
+6. **Help in the start window.** A link to a short user guide of our own.
+   Don't link CDC's guide as if it were ours.
+7. **AnthStat and the Nutrition project.** Child growth references; check
+   them against WHO's published tables and R's `anthro` package. (Ch. 11.)
+8. **Web Survey, Android, Data Packager.** Large pieces. Each needs its
+   own design note before any code, because each brings a network and
+   data-protection questions. (Ch. 5–7.)
+9. **Translations.** Spanish and French first, as in Epi Info; Burmese
+   and others are welcome.
+
+---
+
+## 6. Rules for anyone working on it
+
+- Epi Info 7 is the reference. Read the guide chapter and CDC's code
+  before writing.
+- Decide the check first: CDC's code, R, CDC's samples.
+- Store it as Epi Info stores it.
+- Keep the window simple. Check before saving. Nothing half-saved.
+- Look at it with `--screenshot`, light and dark.
+- Update the README in plain words, without clutter.
+- Say where we differ, with the evidence.
+- Every document says it is independent of CDC. Never contact CDC about
+  this project, and never open issues or pull requests on CDC's
+  repository.
+- Use "the Epi Info Sieben — Rust Rebuild contributors" in copyright
+  lines, with no personal names.
