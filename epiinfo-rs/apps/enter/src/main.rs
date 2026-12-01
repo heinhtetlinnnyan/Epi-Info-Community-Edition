@@ -57,6 +57,13 @@ struct App {
     cc_form_seen: Option<u64>,
     cc_last: Vec<String>,
     cc_dialogs: Vec<(String, String)>,
+    /// A GOTO waiting until the message before it is acknowledged.
+    cc_goto: Option<String>,
+    /// The field a GOTO sent the cursor to, until the cursor is in it (only
+    /// then can it be "left" again and run its After).
+    cc_wait: Option<usize>,
+    /// The frame a message appeared in (its key press must not close it).
+    cc_dialog_frame: u64,
     /// A permanent removal waiting for Yes.
     confirm: Option<Confirm>,
     /// For a project with no forms: the new form's name.
@@ -192,6 +199,9 @@ impl App {
             cc_form_seen: None,
             cc_last: Vec::new(),
             cc_dialogs: Vec::new(),
+            cc_goto: None,
+            cc_wait: None,
+            cc_dialog_frame: 0,
             confirm: None,
             first_form: "Cases".into(),
             server: Server { host: "localhost".into(), port: "5432".into(), ..Default::default() },
@@ -720,6 +730,14 @@ impl App {
             self.cc_focus = None;
             return;
         };
+        // a message is open: it is modal, nothing else runs until OK
+        if !self.cc_dialogs.is_empty() {
+            return;
+        }
+        // after OK: the GOTO that came with the message
+        if let Some(t) = self.cc_goto.take() {
+            e.cc_out.goto = Some(t);
+        }
         let page_name = |e: &Entry, k: usize| e.form.pages.get(k).map(|p| p.name.clone()).unwrap_or_default();
         let prev = self.cc_key;
         // a form opened since: its Form Before runs (each Entry starts with
@@ -772,22 +790,53 @@ impl App {
                 e.cc_run(&Scope::Field(e.form.fields[b].def.name.clone()), When::Before);
             }
         }
-        self.cc_focus = now;
+        // after a GOTO, the field counts only once the cursor is really in it
+        match self.cc_wait {
+            Some(w) if now == Some(w) => {
+                self.cc_wait = None;
+                self.cc_focus = now;
+            }
+            Some(_) => self.cc_focus = None,
+            None => self.cc_focus = now,
+        }
         // what the blocks asked for
         let out = std::mem::take(&mut e.cc_out);
+        if !out.dialogs.is_empty() {
+            self.cc_dialog_frame = ctx.cumulative_frame_nr();
+            // the field was left; its After has run. Where to go next waits
+            // for OK, so acknowledging does not leave the field again
+            self.cc_focus = None;
+            ctx.memory_mut(|m| m.stop_text_input());
+        }
         self.cc_dialogs.extend(out.dialogs);
+        let goto = if self.cc_dialogs.is_empty() { out.goto } else {
+            self.cc_goto = out.goto.or(self.cc_goto.take());
+            None
+        };
         if let Some(p) = out.problems.first() {
             self.status = format!("Check code: {p}");
         }
-        if let Some(t) = out.goto {
-            if let Some(i) = e.form.fields.iter().position(|f| f.def.name.eq_ignore_ascii_case(&t)) {
-                if let Some(pg) = e.form.pages.iter().position(|p| p.page_id == e.form.fields[i].page_id) {
-                    e.page = pg;
-                }
-                ctx.memory_mut(|m| m.request_focus(fid(i)));
-                self.cc_focus = Some(i);
-            } else if let Some(pg) = e.form.pages.iter().position(|p| p.name.eq_ignore_ascii_case(&t)).or_else(|| t.parse::<usize>().ok().and_then(|k| k.checked_sub(1)).filter(|&k| k < e.form.pages.len())) {
+        if let Some(t) = goto {
+            let field = e.form.fields.iter().position(|f| f.def.name.eq_ignore_ascii_case(&t));
+            let target_page = match field {
+                Some(i) => e.form.pages.iter().position(|p| p.page_id == e.form.fields[i].page_id),
+                None => e.form.pages.iter().position(|p| p.name.eq_ignore_ascii_case(&t)).or_else(|| t.parse::<usize>().ok().and_then(|k| k.checked_sub(1)).filter(|&k| k < e.form.pages.len())),
+            };
+            // another page: leave this one and enter that one, as moving does
+            if let Some(pg) = target_page.filter(|&pg| pg != e.page) {
+                e.cc_run(&Scope::Page(page_name(e, e.page)), When::After);
                 e.page = pg;
+                e.cc_run(&Scope::Page(page_name(e, pg)), When::Before);
+                let more = std::mem::take(&mut e.cc_out);
+                if !more.dialogs.is_empty() {
+                    self.cc_dialog_frame = ctx.cumulative_frame_nr();
+                }
+                self.cc_dialogs.extend(more.dialogs);
+            }
+            if let Some(i) = field {
+                ctx.memory_mut(|m| m.request_focus(fid(i)));
+                self.cc_focus = None;
+                self.cc_wait = Some(i);
             }
         }
         self.cc_last = e.buf.clone();
@@ -837,7 +886,9 @@ impl App {
                 ui.set_max_width(420.0);
                 ui.label(text);
                 ui.add_space(8.0);
-                ok = ui.button("OK").clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Escape));
+                // the key that brought the message up does not close it
+                let fresh = ctx.cumulative_frame_nr() <= self.cc_dialog_frame;
+                ok = ui.button("OK").clicked() || (!fresh && ui.input(|i| i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Escape)));
             });
         if ok {
             self.cc_dialogs.remove(0);
@@ -1792,6 +1843,69 @@ fn main() -> eframe::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A message with GOTO, as CDC's samples write them: the message shows
+    /// once; nothing runs while it is open; after OK the cursor is back in
+    /// the field and the message does not come back by itself. A GOTO to a
+    /// field on another page runs that page's Before.
+    #[test]
+    fn message_then_goto_is_modal_and_does_not_loop() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp-enter-tests");
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("modal.db");
+        let _ = std::fs::remove_file(&p);
+        model::create_demo(&p).unwrap();
+        let mut app = App::new(Some(p.display().to_string()), Some("Outbreak".into()), None);
+        let page2 = app.entry.as_ref().unwrap().form.pages[1].name.clone();
+        let code = format!("Field Age\n\tAfter\n\t\tIF Age > 100 THEN\n\t\t\tDIALOG \"Check the age\"\n\t\t\tGOTO Age\n\t\tEND\n\tEnd-After\nEnd-Field\nField Name\n\tAfter\n\t\tGOTO Onset\n\tEnd-After\nEnd-Field\nPage [{page2}]\n\tBefore\n\t\tASSIGN Name = \"page 2 seen\"\n\tEnd-Before\nEnd-Page");
+        let db = epi_data::db::Db::open(&p.display().to_string()).unwrap();
+        db.exec("UPDATE metaViews SET CheckCode = ?1 WHERE Name = 'Outbreak'", &[epi_data::db::Val::Text(code)]).unwrap();
+        drop(db);
+        let mut app = App::new(Some(p.display().to_string()), Some("Outbreak".into()), None);
+        let ctx = egui::Context::default();
+        // a frame: the Age box drawn (as the form page draws it), then the
+        // events, as in the app
+        let frame = |app: &mut App, ctx: &egui::Context| {
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                let i = app.entry.as_ref().unwrap().form.fields.iter().position(|f| f.def.name == "Age").unwrap();
+                let mut t = app.entry.as_ref().unwrap().buf[i].clone();
+                ui.add(egui::TextEdit::singleline(&mut t).id(egui::Id::unique(("field", "fields", i))));
+                app.cc_events(&ui.ctx().clone());
+            });
+            out.textures_delta.clear();
+        };
+        frame(&mut app, &ctx); // record and page Before
+        let idx = |app: &App, n: &str| app.entry.as_ref().unwrap().form.fields.iter().position(|f| f.def.name == n).unwrap();
+        let (age, name) = (idx(&app, "Age"), idx(&app, "Name"));
+        app.entry.as_mut().unwrap().buf[age] = "150".into();
+        app.cc_focus = Some(age); // the cursor leaves Age (no field focused now)
+        frame(&mut app, &ctx);
+        assert_eq!(app.cc_dialogs.len(), 1);
+        assert_eq!(app.cc_goto.as_deref(), Some("Age"));
+        frame(&mut app, &ctx);
+        frame(&mut app, &ctx);
+        assert_eq!(app.cc_dialogs.len(), 1, "modal: nothing more while it is open");
+        app.cc_dialogs.clear(); // OK
+        frame(&mut app, &ctx); // the GOTO: focus asked for Age
+        assert_eq!(app.cc_wait, Some(age));
+        frame(&mut app, &ctx); // focus is in Age now: no After, no loop
+        frame(&mut app, &ctx);
+        assert_eq!(app.cc_focus, Some(age), "the cursor is back in Age");
+        assert!(app.cc_dialogs.is_empty(), "the message must not come back by itself");
+        // GOTO onto page 2 runs its Before
+        app.entry.as_mut().unwrap().buf[age] = "30".into();
+        app.cc_focus = Some(name);
+        ctx.memory_mut(|m| m.surrender_focus(egui::Id::unique(("field", "fields", age))));
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            let ctx = ui.ctx().clone();
+            ctx.memory_mut(|m| m.stop_text_input());
+            app.cc_events(&ctx);
+        });
+        out.textures_delta.clear();
+        let e = app.entry.as_ref().unwrap();
+        assert_eq!(e.page, 1);
+        assert_eq!(e.buf[name], "page 2 seen");
+    }
 
     /// Save right after typing: the field's After block runs first, so its
     /// value is saved with the record; a block that shows a message keeps
