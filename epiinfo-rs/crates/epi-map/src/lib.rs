@@ -162,9 +162,29 @@ fn geojson(text: &str) -> Result<Vec<Feature>, String> {
 }
 
 fn shp(path: &Path) -> Result<Vec<Feature>, String> {
+    let reader = shapefile::Reader::from_path(path).map_err(|e| format!("the shapefile could not be read (it needs its .dbf beside it): {e}"))?;
+    read_shapes(reader)
+}
+
+/// Decode the embedded Natural Earth shapefile without temporary files.
+pub fn countries() -> Result<Vec<Feature>, String> {
+    use std::io::{Cursor, Read};
+    let bytes = include_bytes!("../assets/ne_110m_admin_0_countries.zip");
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
+    let mut member = |extension: &str| -> Result<_, String> {
+        let mut data = Vec::new();
+        archive.by_name(&format!("ne_110m_admin_0_countries.{extension}"))
+            .map_err(|e| e.to_string())?.read_to_end(&mut data).map_err(|e| e.to_string())?;
+        Ok(Cursor::new(data))
+    };
+    let shapes = shapefile::ShapeReader::new(member("shp")?).map_err(|e| e.to_string())?;
+    let attributes = shapefile::dbase::Reader::new(member("dbf")?).map_err(|e| e.to_string())?;
+    read_shapes(shapefile::Reader::new(shapes, attributes))
+}
+
+fn read_shapes<T: std::io::Read + std::io::Seek, D: std::io::Read + std::io::Seek>(mut reader: shapefile::Reader<T,D>) -> Result<Vec<Feature>, String> {
     use shapefile::dbase::FieldValue as F;
     use shapefile::Shape;
-    let mut reader = shapefile::Reader::from_path(path).map_err(|e| format!("the shapefile could not be read (it needs its .dbf beside it): {e}"))?;
     let mut out = Vec::new();
     for r in reader.iter_shapes_and_records() {
         let (shape, rec) = r.map_err(|e| e.to_string())?;
@@ -198,6 +218,14 @@ fn shp(path: &Path) -> Result<Vec<Feature>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bundled_countries() {
+        let features = countries().unwrap();
+        assert_eq!(features.len(), 177);
+        assert!(features.iter().all(|f| !f.rings.is_empty()));
+        assert!(features.iter().any(|f| f.prop("ISO_A3") == Some("MMR")));
+    }
 
     #[test]
     fn kml_placemarks() {
