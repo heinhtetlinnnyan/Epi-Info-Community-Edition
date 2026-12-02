@@ -63,6 +63,9 @@ Clarity over decoration: tired eyes, cheap screens, sunlight, Burmese
 script. Learn from Apple's principles (clarity, space, one consistent
 system), not its look.
 
+- Theme switch as plain words, `Light | Dark | Auto` (Auto follows the
+  system), the choice highlighted, in place of the sun/moon/monitor icons;
+  the same in every window, next to the text-size setting.
 - A text-size setting (Normal / Large / Larger) for every tool, base about
   15–16 px, following the system's scaling.
 - Contrast: all text at least WCAG AA (4.5:1) in light and dark; an
