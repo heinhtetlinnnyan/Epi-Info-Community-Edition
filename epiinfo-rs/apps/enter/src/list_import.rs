@@ -37,7 +37,7 @@ impl Import {
         self.columns.iter().map(|&i| row.get(i).cloned().unwrap_or_default()).collect()
     }
 
-    fn merge(&self, draft: &Draft) -> Result<String, String> {
+    fn merge(&self, draft: &Draft, form: Option<&epi_data::project::Form>) -> Result<String, String> {
         let codes = draft.kind == FieldType::Codes;
         let mut lines: Vec<String> = if codes {
             parse_code_table(&draft.choices).iter().map(|r| r.join("\t")).collect()
@@ -46,7 +46,17 @@ impl Import {
         };
         if codes && lines.is_empty() { lines.push(self.targets.join("\t")); }
         let key = |s: &str| if draft.kind == FieldType::CommentLegal { comment_code(s).trim().to_lowercase() } else { s.trim().to_lowercase() };
-        let mut seen: HashSet<String> = lines.iter().skip(usize::from(codes)).map(|s| key(s)).collect();
+        // The same parent code can gain another child in a cascading list.
+        // For a plain lookup, keep the first mapping for each existing code.
+        let list_columns: Vec<_> = self.targets.iter().enumerate().skip(1)
+            .filter(|(_, target)| form.and_then(|f| f.field(target)).is_some_and(|f| matches!(f.def.kind, FieldType::Codes | FieldType::LegalValues | FieldType::CommentLegal)))
+            .map(|(i, _)| i).collect();
+        let row_key = |line: &str| -> Vec<String> {
+            if !codes { return vec![key(line)]; }
+            let cells: Vec<_> = line.split('\t').collect();
+            std::iter::once(0).chain(list_columns.iter().copied()).map(|i| cells.get(i).unwrap_or(&"").trim().to_lowercase()).collect()
+        };
+        let mut seen: HashSet<Vec<String>> = lines.iter().skip(usize::from(codes)).map(|s| row_key(s)).collect();
         for (i, row) in self.rows.iter().enumerate() {
             let cells = self.selected(row);
             if cells.iter().all(String::is_empty) { continue; }
@@ -61,12 +71,12 @@ impl Import {
             if draft.kind == FieldType::CommentLegal && !value.contains('-') {
                 return Err(format!("Choose a meaning column for code {}", cells[0]));
             }
-            if seen.insert(key(&value)) { lines.push(value); }
+            if seen.insert(row_key(&value)) { lines.push(value); }
         }
         Ok(lines.join("\n"))
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, draft: &mut Draft, message: &mut String) -> bool {
+    pub fn show(&mut self, ui: &mut egui::Ui, draft: &mut Draft, form: &epi_data::project::Form, message: &mut String) -> bool {
         ui.heading("Load choices");
         for (i, (name, col)) in self.targets.iter().zip(&mut self.columns).enumerate() {
             ui.horizontal(|ui| {
@@ -84,7 +94,7 @@ impl Import {
             }
         });
         if ui.button("Add to choices").clicked() {
-            match self.merge(draft) {
+            match self.merge(draft, Some(form)) {
                 Ok(text) => { draft.choices = text; *message = "Choices added. Save the field to keep them.".into(); return true; }
                 Err(e) => *message = e,
             }
@@ -101,14 +111,14 @@ mod tests {
     #[test]
     fn reload_keeps_old_rows_and_literal_codes() {
         let path = std::env::temp_dir().join(format!("choices-{}.csv", epi_data::project::new_guid()));
-        std::fs::write(&path, "Name,ID\nOld,001\nNew,NA\nNew,NA\n").unwrap();
+        std::fs::write(&path, "Name,ID\nChanged,001\nNew,NA\nNew,NA\n").unwrap();
         let mut draft = Draft::new_field();
         draft.kind = FieldType::Codes;
         draft.choices = "ID\tName\n002\tEarlier\n001\tOld".into();
         let import = Import::open(&path, &draft).unwrap();
-        draft.choices = import.merge(&draft).unwrap();
+        draft.choices = import.merge(&draft, None).unwrap();
         assert_eq!(draft.choices, "ID\tName\n002\tEarlier\n001\tOld\nNA\tNew");
-        assert_eq!(import.merge(&draft).unwrap(), draft.choices);
+        assert_eq!(import.merge(&draft, None).unwrap(), draft.choices);
         std::fs::remove_file(path).unwrap();
     }
 }

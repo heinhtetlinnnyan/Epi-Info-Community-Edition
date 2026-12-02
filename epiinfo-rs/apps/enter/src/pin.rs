@@ -12,6 +12,20 @@ pub struct Picker {
     pub label: String,
 }
 
+/// Geographic WGS84 in degrees, as written by ESRI and GDAL (WKT1).
+fn wgs84(prj: &str) -> bool {
+    let mut wkt = prj.to_ascii_uppercase().replace(char::is_whitespace, "");
+    for (from, to) in [
+        ("GCS_WGS_1984", "WGS84"), ("D_WGS_1984", "WGS84"), ("WGS_1984", "WGS84"),
+        ("WGS_84", "WGS84"), ("6378137.0,", "6378137,"),
+        ("0.0]", "0]"), ("0.0174532925199433", "0.017453292519943295"),
+    ] { wkt = wkt.replace(from, to); }
+    for code in ["7030", "6326", "8901", "9122", "9108", "4326"] {
+        wkt = wkt.replace(&format!(",AUTHORITY[\"EPSG\",\"{code}\"]"), "");
+    }
+    wkt == r#"GEOGCS["WGS84",DATUM["WGS84",SPHEROID["WGS84",6378137,298.257223563]],PRIMEM["GREENWICH",0],UNIT["DEGREE",0.017453292519943295]]"#
+}
+
 impl Picker {
     pub fn open(path: &Path, pair: (usize, usize), location: Option<(f64,f64)>) -> Result<Self,String> {
         if path != Path::new(epi_map::COUNTRIES) {
@@ -25,9 +39,7 @@ impl Picker {
                 }
                 "shp" => {
                     let prj = std::fs::read_to_string(path.with_extension("prj")).unwrap_or_default();
-                    let wkt = prj.trim().to_uppercase();
-                    // Accept only the WGS84 geographic definition supplied with Natural Earth.
-                    wkt.replace(char::is_whitespace,"") == r#"GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["WGS_1984",6378137.0,298.257223563]],PRIMEM["GREENWICH",0.0],UNIT["DEGREE",0.017453292519943295]]"#
+                    wgs84(&prj)
                 }
                 _ => false,
             };

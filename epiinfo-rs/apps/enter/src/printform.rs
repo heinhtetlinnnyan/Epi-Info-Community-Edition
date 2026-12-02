@@ -152,7 +152,7 @@ fn page(project: &str, form: &Form, rules: &[Rule], records: &[(String, Vec<Stri
     let head = if records.is_empty() { "<span>Record no. ________ &nbsp; Interviewer ____________ &nbsp; Date ___________</span>".to_string() } else { format!("<span>{} record(s)</span>", records.len()) };
     format!(
         "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{form}</title>\n<style>\n\
-body {{ font-family: Lato, 'Noto Sans', 'Noto Sans Myanmar', sans-serif; color: #111; max-width: 820px; margin: 24px auto; padding: 0 16px; font-size: 14px; }}\n\
+body {{ font-family: 'Noto Sans', 'Noto Sans Myanmar', sans-serif; color: #111; max-width: 820px; margin: 24px auto; padding: 0 16px; font-size: 14px; }}\n\
 header {{ display: flex; flex-wrap: wrap; gap: 6px 24px; justify-content: space-between; align-items: baseline; border-bottom: 2px solid #111; padding-bottom: 6px; }}\n\
 h1 {{ font-size: 20px; margin: 0; }} h2 {{ font-size: 15px; margin: 18px 0 8px; }}\n\
 .row {{ display: grid; gap: 14px; }}\n\

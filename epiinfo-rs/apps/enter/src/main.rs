@@ -478,7 +478,7 @@ impl App {
     }
 
     fn top_bar(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.heading("Enter");
             ui.add_space(12.0);
             if ui.button("Open…").on_hover_text("Open a project (.db)").clicked() {
@@ -548,7 +548,7 @@ impl App {
                 return;
             }
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(egui::RichText::new(&name).strong());
             ui.separator();
             if ui.button("⏮").on_hover_text("First record").clicked() && n > 0 {
@@ -1356,8 +1356,9 @@ fn cell(ui: &mut egui::Ui, id: &str, form: &epi_data::project::Form, i: usize, b
     }
     let prompt = if d.prompt.is_empty() { d.name.clone() } else { d.prompt.clone() };
     let prompt = if d.required { format!("{prompt} *") } else { prompt };
+    let font = epi_ui::fonts::entry_font(ui, &prompt);
     let text_p = if extra.high.get(i).copied().unwrap_or(false) { egui::RichText::new(prompt).strong().background_color(ui.visuals().selection.bg_fill) } else { egui::RichText::new(prompt) };
-    ui.label(text_p).on_hover_text(format!("{} ({})", d.name, d.kind.label()));
+    ui.label(text_p.family(font.family)).on_hover_text(format!("{} ({})", d.name, d.kind.label()));
     let off = extra.disabled.get(i).copied().unwrap_or(false);
     let error = errors.iter().find(|(k, _)| *k == i).map(|(_, m)| m.clone());
     // a longitude: its latitude, for the map link
@@ -1417,21 +1418,22 @@ fn field_widget(ui: &mut egui::Ui, key: (&str, usize), d: &epi_data::project::Fi
                 (FieldType::Number, Some(l), Some(u)) => format!("{l} – {u}"),
                 _ => String::new(),
             };
-            ui.add(egui::TextEdit::singleline(text).id(id).desired_width(w).hint_text(hint));
+            let font = epi_ui::fonts::entry_font(ui, text);
+            ui.add(egui::TextEdit::singleline(text).font(font).id(id).desired_width(w).hint_text(hint));
             if d.kind == FieldType::Uppercase && text.chars().any(|c| c.is_lowercase()) {
                 *text = text.to_uppercase();
             }
         }
         FieldType::Multiline => {
-            ui.add(egui::TextEdit::multiline(text).id(id).desired_width(w(360.0)).desired_rows(3));
+            let font = epi_ui::fonts::entry_font(ui, text);
+            ui.add(egui::TextEdit::multiline(text).font(font).id(id).desired_width(w(360.0)).desired_rows(3));
         }
         FieldType::Date | FieldType::DateTime => {
             ui.horizontal(|ui| {
                 let hint = if d.kind == FieldType::Date { "YYYY-MM-DD" } else { "YYYY-MM-DD HH:MM" };
                 ui.add(egui::TextEdit::singleline(text).id(id).desired_width(160.0).hint_text(hint));
                 if ui.small_button("Today").clicked() {
-                    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |x| x.as_secs() as i64);
-                    let now = epi_data::DateTime { seconds: secs };
+                    let now = epi_data::DateTime::local_now();
                     *text = if d.kind == FieldType::Date { now.date().to_string() } else { now.to_string() };
                 }
             });

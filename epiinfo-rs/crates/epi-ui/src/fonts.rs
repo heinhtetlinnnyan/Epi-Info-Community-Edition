@@ -7,6 +7,16 @@ use std::sync::Arc;
 pub const HEADING: &str = "heading";
 /// Bold body text.
 pub const BOLD: &str = "bold";
+pub const SPACE: f32 = 8.0;
+
+/// Use the Myanmar face's own line height when stacked marks need it.
+pub fn entry_font(ui: &egui::Ui, text: &str) -> FontId {
+    let mut font = TextStyle::Body.resolve(ui.style());
+    if text.chars().any(|c| matches!(c as u32, 0x1000..=0x109f | 0xa9e0..=0xa9ff | 0xaa60..=0xaa7f)) {
+        font.family = FontFamily::Name("Myanmar".into());
+    }
+    font
+}
 
 pub fn install(ctx: &egui::Context) {
     let mut defs = FontDefinitions::default();
@@ -26,6 +36,7 @@ pub fn install(ctx: &egui::Context) {
     defs.families.insert(FontFamily::Proportional, with(&["NotoSans-Regular", "NotoSansMyanmar-Regular"]));
     defs.families.insert(FontFamily::Name(HEADING.into()), with(&["NotoSans-Bold", "NotoSansMyanmar-Bold"]));
     defs.families.insert(FontFamily::Name(BOLD.into()), with(&["NotoSans-Bold", "NotoSansMyanmar-Bold"]));
+    defs.families.insert(FontFamily::Name("Myanmar".into()), with(&["NotoSansMyanmar-Regular", "NotoSans-Regular"]));
     ctx.set_fonts(defs);
 
     // Generous sizes for reading results on screen.
@@ -39,7 +50,7 @@ pub fn install(ctx: &egui::Context) {
             (TextStyle::Monospace, FontId::new(14.0, FontFamily::Monospace)),
         ]
         .into();
-        style.spacing.item_spacing = egui::vec2(8.0, 8.0);
+        style.spacing.item_spacing = egui::Vec2::splat(SPACE);
     });
     let high = crate::settings::dir().is_some_and(|d| d.join("high-contrast").exists());
     apply_contrast(ctx, high);
@@ -50,7 +61,7 @@ pub fn install(ctx: &egui::Context) {
 }
 
 fn apply_contrast(ctx: &egui::Context, high: bool) {
-    ctx.data_mut(|d| d.insert_temp(egui::Id::new("high-contrast"), high));
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("high-contrast"), high));
     ctx.all_styles_mut(|style| {
         let defaults = if style.visuals.dark_mode { egui::Visuals::dark() } else { egui::Visuals::light() };
         style.visuals.panel_fill = defaults.panel_fill;
@@ -84,7 +95,7 @@ pub fn display_menu(ui: &mut egui::Ui) {
                 ui.ctx().set_theme(theme);
             }
         }
-        let mut high = ui.ctx().data(|d| d.get_temp(egui::Id::new("high-contrast")).unwrap_or(false));
+        let mut high = ui.ctx().data(|d| d.get_temp(egui::Id::unique("high-contrast")).unwrap_or(false));
         if ui.checkbox(&mut high, "High contrast").changed() {
             apply_contrast(ui.ctx(), high);
             if let Some(dir) = crate::settings::dir() {
@@ -138,4 +149,35 @@ pub fn sample(ui: &mut egui::Ui) {
             ui.end_row();
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn luminance(c: egui::Color32) -> f64 {
+        let linear = |byte: u8| {
+            let v = f64::from(byte) / 255.0;
+            if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * linear(c.r()) + 0.7152 * linear(c.g()) + 0.0722 * linear(c.b())
+    }
+
+    #[test]
+    fn text_meets_aa_on_both_themes() {
+        let ctx = egui::Context::default();
+        for high in [false, true] {
+            apply_contrast(&ctx, high);
+            for theme in [egui::Theme::Light, egui::Theme::Dark] {
+                let style = ctx.style_of(theme);
+                let v = &style.visuals;
+                for ink in [v.text_color(), v.weak_text_color(), v.hyperlink_color, v.error_fg_color, v.warn_fg_color] {
+                    for bg in [v.panel_fill, v.window_fill, v.extreme_bg_color] {
+                        let (a, b) = (luminance(ink), luminance(bg));
+                        assert!((a.max(b) + 0.05) / (a.min(b) + 0.05) >= 4.5, "{theme:?} {ink:?} on {bg:?}");
+                    }
+                }
+            }
+        }
+    }
 }

@@ -1582,20 +1582,8 @@ fn call(f: &str, a: &[Val], note: &mut dyn FnMut(&str)) -> Result<Val, String> {
             argc(3)?;
             Date::from_ymd(n(&a[0])? as i32, n(&a[1])? as u32, n(&a[2])? as u32).map_or(Val::Missing, Val::Date)
         }
-        "SYSTEMDATE" => {
-            let secs = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs() as i64)
-                .unwrap_or(0);
-            Val::Date(Date { days: secs.div_euclid(86_400) as i32 })
-        }
-        "SYSTEMTIME" => {
-            let secs = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs() as i64)
-                .unwrap_or(0);
-            Val::DateTime(DateTime { seconds: secs })
-        }
+        "SYSTEMDATE" => Val::Date(DateTime::local_now().date()),
+        "SYSTEMTIME" => Val::DateTime(DateTime::local_now()),
         other => return Err(format!("{other}() is not a function this version knows")),
     })
 }

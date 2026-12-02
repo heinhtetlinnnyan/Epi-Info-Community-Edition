@@ -858,7 +858,7 @@ impl Project {
                 TabIndex, PromptFontFamily, PromptFontStyle, PromptFontSize, PromptTopPositionPercentage, PromptLeftPositionPercentage,
                 IsRequired, IsReadOnly, MaxLength, Lower, Upper, SourceTableName, CodeColumnName, TextColumnName,
                 DataTableName, FieldTypeId, List, ViewId, PageId, ShouldRepeatLast)
-             VALUES (?1, ?2, ?3, 'Lato', 'Regular', 10, ?4, ?5, ?6, ?7, ?8, 'Lato', 'Regular', 10, ?4, ?9,
+             VALUES (?1, ?2, ?3, 'Noto Sans', 'Regular', 10, ?4, ?5, ?6, ?7, ?8, 'Noto Sans', 'Regular', 10, ?4, ?9,
                 ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
             &vals![
                 format!("{{{}}}", new_guid().to_uppercase()),
@@ -923,7 +923,7 @@ impl Project {
             &vals![view_id],
         )?;
         let index_sql = if self.db.is_pg() {
-            "SELECT indexname FROM pg_indexes WHERE schemaname = current_schema() AND indexname LIKE 'epi_unique_%'"
+            "SELECT indexname::text FROM pg_indexes WHERE schemaname = current_schema() AND indexname LIKE 'epi_unique_%'"
         } else {
             "SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'epi_unique_%'"
         };

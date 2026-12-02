@@ -67,6 +67,29 @@ pub struct DateTime {
 }
 
 impl DateTime {
+    /// Local wall time for the form's Today button and SYSTEMDATE/SYSTEMTIME.
+    pub fn local_now() -> Self {
+        let seconds = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_secs() as i64);
+        #[cfg(any(unix, windows))]
+        {
+            let timestamp = seconds as libc::time_t;
+            let mut out = std::mem::MaybeUninit::<libc::tm>::uninit();
+            // Both OS routines write to the supplied buffer and report failure explicitly.
+            #[cfg(unix)]
+            let ok = unsafe { !libc::localtime_r(&timestamp, out.as_mut_ptr()).is_null() };
+            #[cfg(windows)]
+            let ok = unsafe { libc::localtime_s(out.as_mut_ptr(), &timestamp) == 0 };
+            if ok {
+                // SAFETY: the OS call initialized out on success.
+                let tm = unsafe { out.assume_init() };
+                if let Some(date) = Date::from_ymd(tm.tm_year + 1900, (tm.tm_mon + 1) as u32, tm.tm_mday as u32) {
+                    return Self { seconds: i64::from(date.days) * 86400 + i64::from(tm.tm_hour * 3600 + tm.tm_min * 60 + tm.tm_sec) };
+                }
+            }
+        }
+        Self { seconds }
+    }
+
     pub fn new(date: Date, hour: u32, minute: u32, second: u32) -> Option<DateTime> {
         (hour < 24 && minute < 60 && second < 60).then(|| DateTime {
             seconds: date.days as i64 * 86_400 + (hour * 3600 + minute * 60 + second) as i64,

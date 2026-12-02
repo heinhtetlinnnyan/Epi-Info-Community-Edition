@@ -425,12 +425,21 @@ pub fn save_draft(e: &mut Entry, d: &mut Designer) -> Result<String, String> {
             if let Some(pg) = form.fields.iter().find(|f| f.field_id == id).map(|f| f.page_id) {
                 place(&form, pg, Some(id), d.draft.beside, &mut def);
             }
+            let mut warning = String::new();
+            if let Some(old) = form.fields.iter().find(|f| f.field_id == id && f.def.name != def.name) {
+                let code = e.project.foreign_check_code(&form).map_err(|err| err.to_string())?;
+                let lines: Vec<_> = code.lines().enumerate().filter(|(_, line)| epi_data::project::mentions(line, &old.def.name))
+                    .map(|(n, _)| (n + 1).to_string()).collect();
+                if !lines.is_empty() {
+                    warning = format!(". Review {} in check code on lines {}", old.def.name, lines.join(", "));
+                }
+            }
             make_target(e, &def)
                 .and_then(|_| e.project.update_field(&form, id, &def))
                 .and_then(|_| save_rules(e, &def.name, &d.draft))
                 .map_err(|err| err.to_string())?;
             d.original = Some(Draft { focus: false, ..d.draft.clone() });
-            format!("{} saved", def.name)
+            format!("{} saved{warning}", def.name)
         }
     };
     let _ = e.reload();
@@ -833,7 +842,7 @@ pub fn editor(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer) {
     }
     let form = e.form.clone();
     if let Some(import) = &mut d.list_import {
-        let result = egui::Modal::new(egui::Id::unique("import-choices")).show(ui.ctx(), |ui| import.show(ui, &mut d.draft, &mut d.message));
+        let result = egui::Modal::new(egui::Id::unique("import-choices")).show(ui.ctx(), |ui| import.show(ui, &mut d.draft, &form, &mut d.message));
         if result.inner { d.list_import = None; }
     }
     let new = d.draft.field_id.is_none();

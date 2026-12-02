@@ -272,6 +272,14 @@ impl App {
             self.status = "Nothing to run on this line; select some commands.".into();
             return;
         };
+        let needs_read = self.session.as_ref().is_none_or(|s| s.data.is_none())
+            && parse(&src).is_ok_and(|p| p.first().is_some_and(|cmd| needs_data(&cmd.stmt)));
+        if needs_read {
+            if let Some(read) = self.program.lines().find(|l| parse(l).is_ok_and(|p| matches!(p.as_slice(), [cmd] if matches!(cmd.stmt, epi_analysis::program::Stmt::Read { .. })))) {
+                self.execute(&format!("{read}\n{src}"), false, Some(format!("the first READ, then {label}")));
+                return;
+            }
+        }
         self.execute(&src, false, Some(label));
     }
 
@@ -654,6 +662,15 @@ impl App {
 /// The lines a selection touches (chars `a..b` of `program`), whole, with
 /// blank lines in front so the parser numbers them as the editor does; and
 /// a label ("line 3", "lines 3–5"). `None` when they are empty.
+fn needs_data(stmt: &epi_analysis::program::Stmt) -> bool {
+    use epi_analysis::program::Stmt::*;
+    matches!(stmt, Select(Some(_)) | Assign { .. } | If { .. } | Recode { .. } | Freq { .. } | Tables { .. }
+        | Means { .. } | CsFreq { .. } | CsTables { .. } | CsMeans { .. } | Logistic { .. } | KmSurvival { .. }
+        | Graph(_) | Display { .. } | Hide { .. } | MapAreas { .. } | MapPoints { .. } | Match { .. }
+        | Delete { .. } | Undelete(_) | Summarize { .. } | Merge { .. } | Relate { .. } | Write { .. }
+        | CoxPh { .. } | Regress { .. } | List { .. } | Sort { .. })
+}
+
 fn selected_lines(program: &str, a: usize, b: usize) -> Option<(String, String)> {
     let chars: Vec<char> = program.chars().collect();
     let (a, b) = (a.min(b).min(chars.len()), a.max(b).min(chars.len()));
@@ -726,7 +743,7 @@ fn output_html(title: &str, blocks: &[Block], graphs: &[epi_graph::Chart], progr
     }
     let (title, program) = (esc(title), esc(program.trim_end()));
     format!(
-        "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{title}</title>\n<style>\nbody {{ background:#fcfcfb; color:#0b0b0b; font-family: Lato, 'Noto Sans', sans-serif; max-width: 980px; margin: 24px auto; padding: 0 16px; }}\nh1 {{ font-family: Poppins, Lato, sans-serif; font-weight:600; font-size: 22px; }}\npre {{ font-size: 13px; line-height: 1.35; overflow-x: auto; }}\nfigure {{ margin: 12px 0; }} figure svg {{ max-width: 100%; height: auto; }}\n.note {{ color:#898781; font-size: 12px; border-top: 1px solid #e1e0d9; padding-top: 6px; }}\n.error {{ color:#c0392b; }}\ndetails {{ color:#52514e; margin-top: 24px; }}\n</style></head><body>\n<h1>{title}</h1>\n{body}<details><summary>Program</summary><pre>{program}</pre></details>\n</body></html>\n"
+        "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{title}</title>\n<style>\nbody {{ background:#fcfcfb; color:#0b0b0b; font-family: 'Noto Sans', sans-serif; max-width: 980px; margin: 24px auto; padding: 0 16px; }}\nh1 {{ font-family: 'Noto Sans', sans-serif; font-weight:600; font-size: 22px; }}\npre {{ font-size: 13px; line-height: 1.35; overflow-x: auto; }}\nfigure {{ margin: 12px 0; }} figure svg {{ max-width: 100%; height: auto; }}\n.note {{ color:#66645e; font-size: 12px; border-top: 1px solid #e1e0d9; padding-top: 6px; }}\n.error {{ color:#c0392b; }}\ndetails {{ color:#52514e; margin-top: 24px; }}\n</style></head><body>\n<h1>{title}</h1>\n{body}<details><summary>Program</summary><pre>{program}</pre></details>\n</body></html>\n"
     )
 }
 
@@ -989,26 +1006,26 @@ impl eframe::App for App {
 }
 
 fn append_output(blocks: &mut Vec<Block>, output: &str) {
-        let mut text = String::new();
-        for line in output.lines() {
-            let n = line.trim().strip_prefix("[graph ").and_then(|r| r.split(':').next()).and_then(|n| n.parse::<usize>().ok());
-            match n {
-                Some(n) => {
-                    if !text.trim().is_empty() {
-                        blocks.push(Block::Text(std::mem::take(&mut text)));
-                    }
-                    text.clear();
-                    blocks.push(Block::Graph(n - 1));
+    let mut text = String::new();
+    for line in output.lines() {
+        let n = line.trim().strip_prefix("[graph ").and_then(|r| r.split(':').next()).and_then(|n| n.parse::<usize>().ok());
+        match n {
+            Some(n) if n > 0 => {
+                if !text.trim().is_empty() {
+                    blocks.push(Block::Text(std::mem::take(&mut text)));
                 }
-                None => {
-                    text.push_str(line);
-                    text.push('\n');
-                }
+                text.clear();
+                blocks.push(Block::Graph(n - 1));
+            }
+            _ => {
+                text.push_str(line);
+                text.push('\n');
             }
         }
-        if !text.trim().is_empty() {
-            blocks.push(Block::Text(text));
-        }
+    }
+    if !text.trim().is_empty() {
+        blocks.push(Block::Text(text));
+    }
 }
 
 /// An Analysis program (.pgm or plain text), not data to read.

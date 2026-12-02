@@ -168,7 +168,7 @@ const LIGHT: Palette = Palette {
     surface: "#fcfcfb",
     ink: "#0b0b0b",
     ink2: "#52514e",
-    muted: "#898781",
+    muted: "#66645e",
     grid: "#e1e0d9",
     axis: "#c3c2b7",
     series: ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"],
@@ -274,10 +274,10 @@ fn right_rounded(o: &mut String, x: f64, y: f64, w: f64, h: f64, r: f64, fill: &
 /// Title and (for two or more series) legend; returns the y where the plot
 /// may start.
 fn header(o: &mut String, c: &Chart, p: &Palette, width: f64, names: &[String]) -> f64 {
-    let font = r#"font-family="Lato, 'Noto Sans', 'Noto Sans Myanmar', sans-serif""#;
+    let font = r#"font-family="'Noto Sans', 'Noto Sans Myanmar', sans-serif""#;
     let mut top = 20.0;
     if !c.title.is_empty() {
-        writeln!(o, r#"<text x="16" y="30" font-family="Poppins, Lato, sans-serif" font-weight="600" font-size="18" fill="{}">{}</text>"#, p.ink, esc(&c.title)).unwrap();
+        writeln!(o, r#"<text x="16" y="30" font-family="'Noto Sans', sans-serif" font-weight="600" font-size="18" fill="{}">{}</text>"#, p.ink, esc(&c.title)).unwrap();
         top = 44.0;
     }
     if names.len() >= 2 || (!names.is_empty() && matches!(c.kind, Kind::Map(_))) {
@@ -321,7 +321,7 @@ impl Frame {
 
 /// Title, legend, y grid with ticks, axis titles. Returns the plot frame.
 fn chrome(o: &mut String, c: &Chart, p: &Palette, width: f64, height: f64, y_lo: f64, y_top: f64, y_step: f64, names: &[String], percent: bool) -> Frame {
-    let font = r#"font-family="Lato, 'Noto Sans', 'Noto Sans Myanmar', sans-serif""#;
+    let font = r#"font-family="'Noto Sans', 'Noto Sans Myanmar', sans-serif""#;
     let top = header(o, c, p, width, names);
     let ticks: Vec<f64> = (0..).map(|k| y_lo + k as f64 * y_step).take_while(|v| *v <= y_top + 1e-9).collect();
     let tick_label = |v: f64| if percent { format!("{}%", fmt_tick(v * 100.0)) } else { fmt_tick(v) };
@@ -347,7 +347,7 @@ fn chrome(o: &mut String, c: &Chart, p: &Palette, width: f64, height: f64, y_lo:
 /// Category labels under the plot; thinned to every k-th so they never
 /// overlap.
 fn x_labels(o: &mut String, f: &Frame, p: &Palette, labels: &[String], slot: f64) {
-    let font = r#"font-family="Lato, 'Noto Sans', 'Noto Sans Myanmar', sans-serif""#;
+    let font = r#"font-family="'Noto Sans', 'Noto Sans Myanmar', sans-serif""#;
     let widest = labels.iter().map(|l| text_w(l, 11.0)).fold(0.0, f64::max) + 8.0;
     let every = ((widest / slot).ceil() as usize).max(1);
     for (i, l) in labels.iter().enumerate() {
@@ -387,7 +387,7 @@ impl MapView {
 }
 
 fn draw_map(o: &mut String, c: &Chart, p: &Palette, m: &MapPlot, dark: bool, width: f64, height: f64) {
-    let font = r#"font-family="Lato, 'Noto Sans', 'Noto Sans Myanmar', sans-serif""#;
+    let font = r#"font-family="'Noto Sans', 'Noto Sans Myanmar', sans-serif""#;
     let groups = &m.groups;
     let head = header(o, c, p, width, groups);
     let legend_h = if m.classes.is_empty() { 0.0 } else { 26.0 };
@@ -593,7 +593,7 @@ pub fn svg(c: &Chart, theme: Theme, width: f64, height: f64) -> String {
             let (xstep, xtop) = nice_axis(xmax, 8);
             let sx = |x: f64| f.left + x / xtop * f.w();
             let sy = |y: f64| f.bottom - y / ytop * f.h();
-            let font = r#"font-family="Lato, 'Noto Sans', 'Noto Sans Myanmar', sans-serif""#;
+            let font = r#"font-family="'Noto Sans', 'Noto Sans Myanmar', sans-serif""#;
             for k in (0..).map(|k| k as f64 * xstep).take_while(|v| *v <= xtop + 1e-9) {
                 writeln!(o, r#"<text x="{:.2}" y="{:.2}" text-anchor="middle" {font} font-size="11" fill="{}">{}</text>"#, sx(k), f.bottom + 16.0, p.muted, fmt_tick(k)).unwrap();
             }
@@ -613,7 +613,7 @@ pub fn svg(c: &Chart, theme: Theme, width: f64, height: f64) -> String {
         }
         Kind::Bars { categories, series } => {
             let names: Vec<String> = series.iter().map(|s| s.name.clone()).collect();
-            let font = r#"font-family="Lato, 'Noto Sans', 'Noto Sans Myanmar', sans-serif""#;
+            let font = r#"font-family="'Noto Sans', 'Noto Sans Myanmar', sans-serif""#;
             let max = series.iter().flat_map(|s| s.values.iter().copied()).fold(0.0, f64::max);
             let (step, top) = nice_axis(max, 6);
             // title and legend; then category labels on the left, values along the bottom
@@ -690,7 +690,7 @@ pub fn svg(c: &Chart, theme: Theme, width: f64, height: f64) -> String {
             x_labels(&mut o, &f, p, categories, slot);
         }
         Kind::Pie { slices } => {
-            let font = r#"font-family="Lato, 'Noto Sans', 'Noto Sans Myanmar', sans-serif""#;
+            let font = r#"font-family="'Noto Sans', 'Noto Sans Myanmar', sans-serif""#;
             let names: Vec<String> = Vec::new(); // the list beside the ring is the legend
             let head = header(&mut o, c, p, width, &names);
             let total: f64 = slices.iter().map(|s| s.1).sum();
@@ -719,7 +719,7 @@ pub fn svg(c: &Chart, theme: Theme, width: f64, height: f64) -> String {
                 }
                 a0 = a1;
             }
-            writeln!(o, r#"<text x="{cx:.2}" y="{:.2}" text-anchor="middle" font-family="Poppins, Lato, sans-serif" font-weight="600" font-size="20" fill="{}">{}</text>"#, cy + 2.0, p.ink, fmt_tick(total)).unwrap();
+            writeln!(o, r#"<text x="{cx:.2}" y="{:.2}" text-anchor="middle" font-family="'Noto Sans', sans-serif" font-weight="600" font-size="20" fill="{}">{}</text>"#, cy + 2.0, p.ink, fmt_tick(total)).unwrap();
             writeln!(o, r#"<text x="{cx:.2}" y="{:.2}" text-anchor="middle" {font} font-size="11" fill="{}">total</text>"#, cy + 18.0, p.muted).unwrap();
             // legend with counts and shares, so identity is never colour alone
             let lx = cx + r + 36.0;
@@ -759,7 +759,7 @@ pub fn svg(c: &Chart, theme: Theme, width: f64, height: f64) -> String {
             let (x0, xstep, x1) = nice_range(xlo, xhi, 8);
             let (y0, ystep, y1) = nice_range(ylo, yhi, 6);
             let f = chrome(&mut o, c, p, width, height, y0, y1, ystep, &[], false);
-            let font = r#"font-family="Lato, 'Noto Sans', 'Noto Sans Myanmar', sans-serif""#;
+            let font = r#"font-family="'Noto Sans', 'Noto Sans Myanmar', sans-serif""#;
             let sx = |x: f64| f.left + (x - x0) / (x1 - x0) * f.w();
             let sy = |y: f64| f.bottom - (y - y0) / (y1 - y0) * f.h();
             for k in (0..).map(|k| x0 + k as f64 * xstep).take_while(|v| *v <= x1 + 1e-9) {

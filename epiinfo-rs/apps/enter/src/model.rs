@@ -1152,7 +1152,18 @@ mod tests {
     #[test]
     fn clinic_entry_and_analysis() {
         use epi_analysis::program::{parse, Session};
-        let path = std::env::temp_dir().join(format!("clinic-{}.db", epi_data::project::new_guid()));
+        let id = epi_data::project::new_guid().replace('-', "");
+        let database = format!("epitest_clinic_{id}");
+        let mut admin = None;
+        let sample = std::env::var_os("CLINIC_OUT").map(std::path::PathBuf::from);
+        let path = if let Ok(server) = std::env::var("EPI_PG") {
+            let connection = epi_data::db::Db::postgres(&format!("{server}postgres")).unwrap();
+            connection.batch(&format!("CREATE DATABASE {database}")).unwrap();
+            admin = Some(connection);
+            std::path::PathBuf::from(format!("{server}{database}"))
+        } else {
+            sample.clone().unwrap_or_else(|| std::env::temp_dir().join(format!("clinic-{id}.db")))
+        };
         let project = Project::create_with(&path, "Clinic", crate::clinic::install).unwrap();
         let mut p = Entry::open(project, "Patients").unwrap();
         assert!(epi_data::Date::parse(&get(&p, "RegistrationDate")).is_some());
@@ -1193,7 +1204,11 @@ mod tests {
             session.run(&parse(&format!("READ {{{}}}:{form}\nFREQ {field}", path.display())).unwrap()).unwrap();
             assert!(session.output.lines().any(|l| { let mut cells = l.split_whitespace(); cells.next() == Some(value) && cells.next() == Some("1") }));
         }
-        std::fs::remove_file(path).unwrap();
+        if let Some(connection) = admin {
+            connection.batch(&format!("DROP DATABASE {database}")).unwrap();
+        } else if sample.is_none() {
+            std::fs::remove_file(path).unwrap();
+        }
     }
 
     fn set(e: &mut Entry, field: &str, text: &str) {
@@ -1744,7 +1759,7 @@ mod rule_tests {
         let mut e = with_rules("rules.db");
         assert!(e.rule_problems.is_empty(), "{:?}", e.rule_problems);
         // a new record: the interview date starts as today, and that alone is no change
-        let today = epi_data::DateTime { seconds: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64 }.date().to_string();
+        let today = epi_data::DateTime::local_now().date().to_string();
         assert_eq!(e.buf[idx(&e, "Interview")], today);
         assert!(!e.changed());
         // not ill: Onset and Fever hidden
