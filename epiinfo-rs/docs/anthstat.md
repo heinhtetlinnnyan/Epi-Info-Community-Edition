@@ -2,7 +2,7 @@
 
 Epi Info Sieben is an independent Rust rebuild. CDC has not made, reviewed or endorsed it.
 
-Start with one visit and three WHO child growth scores. Ship the calculator with CDC 2000 data once the source files have been checked. Let users bring the WHO tables to the installation until we can document redistribution rights for those exact files. A saved calculation must name its reference and version. Opening a form must work offline.
+Start with one visit and three WHO child growth scores. The WHO 2006, WHO 2007 and CDC 2000 tables ship inside the download, unmodified, each with its own notice (see below). Everything works offline. A saved calculation names its reference and version.
 
 ## What Epi Info 7 does
 
@@ -29,11 +29,46 @@ For measurement x, L is the transformation power, M the median and S the coeffic
 
 Keep plausibility flags separate from the visit form's H/L labels. WHO flags weight-for-age outside [−6,+5], length/height-for-age outside [−6,+6], and weight-for-size, BMI, head, arm and skinfolds outside [−5,+5] where available. Preserve a flagged score for review. Missing or out-of-domain inputs yield missing with a reason. CDC's current SAS flags use **modified** z and indicator-specific limits (weight −5/+8, height −5/+4, BMI −4/+8). [WHO indicator routines](https://github.com/WorldHealthOrganization/anthro/tree/master/R), [CDC SAS definitions](https://www.cdc.gov/growth-chart-training/hcp/computer-programs/sas.html).
 
-## Which tables can travel with the program?
+## Which tables ship with the program (decided)
 
-- **CDC 2000 — bundle the original NCHS files.** CDC says public-domain material “may be freely used or reproduced without obtaining copyright permission”. Its data page credits CDC/NCHS. Check each file for third-party credits, keep the values unchanged, credit CDC, link to the free originals and show the non-endorsement notice. Pin the eight files by checksum. The public-domain data retain their own notice alongside Apache-2.0 code. [CDC files](https://www.cdc.gov/growthcharts/cdc-data-files.htm), [agency reuse terms and exceptions](https://www.cdc.gov/other/agencymaterials.html).
-- **WHO 2006 and WHO 2007 — local import for both.** Both expanded-table readmes describe reproducing charts for national health cards. Neither gives an unrestricted software redistribution grant. WHO's machine-readable dataset terms allow inclusion “in other products for public health purposes” and restrict modifications and commercial promotion. WHO's publication policy allows licensed works to be adapted “for non-commercial purposes” with attribution and share-alike conditions. The separate data.who.int CC BY 4.0 default covers that portal. I found no file-specific grant placing these two sets of who.int growth workbooks under that default. [2006 table notes](https://cdn.who.int/media/docs/default-source/child-growth/child-growth-standards/indicators/instructions-en.pdf), [2007 table notes](https://cdn.who.int/media/docs/default-source/child-growth/growth-reference-5-19-years/readme-who2007-exp.pdf), [dataset terms](https://www.who.int/about/policies/publishing/data-policy/terms-and-conditions), [publication terms](https://www.who.int/about/policies/publishing/copyright), [portal terms](https://data.who.int/about/data/terms-and-conditions).
-- Link to the official tables. On explicit import, verify the version, schema and checksum before replacing the local reference. Show its terms and any limits on use. Ship a WHO pack only after confirming rights for the exact files, conversions and downstream redistribution, including commercial distributions. WHO's R package licences read “GPL-3” and “GPL (>= 3)”. Use those packages as external test oracles. Their package licences do not establish an Apache grant for separate WHO workbooks. [WHO 2006 tables](https://www.who.int/tools/child-growth-standards/standards), [WHO 2007 tables](https://www.who.int/tools/growth-reference-data-for-5to19-years), [anthro licence](https://github.com/WorldHealthOrganization/anthro/blob/master/DESCRIPTION), [anthroplus licence](https://github.com/WorldHealthOrganization/anthroplus/blob/main/DESCRIPTION), [WHO permissions](https://www.who.int/about/policies/publishing/permissions).
+All three references ship inside the download, as their publishers
+released them. Apache-2.0 covers our code only; each table keeps its own
+terms, the way the fonts keep theirs.
+
+- **CDC 2000 — public domain.** CDC says public-domain material "may be
+  freely used or reproduced without obtaining copyright permission".
+  Ship the original NCHS files unchanged, pinned by checksum, credit
+  CDC/NCHS, link to the originals, and keep the non-endorsement notice.
+  [CDC files](https://www.cdc.gov/growthcharts/cdc-data-files.htm),
+  [reuse terms](https://www.cdc.gov/other/agencymaterials.html).
+- **WHO 2006 (0–5) and WHO 2007 (5–19) — shipped under WHO's terms.**
+  Epi Info Sieben is free, non-commercial public-health software, which
+  is the use WHO's terms allow: inclusion "in other products for public
+  health purposes", with attribution, no modification and no commercial
+  promotion. So we:
+  - ship WHO's expanded tables **byte for byte as published** (the program
+    reads them; it never edits or re-publishes changed copies), pinned by
+    checksum;
+  - credit WHO and link to the official pages and terms;
+  - state in `WHO-NOTICE.txt`, the README and the About/Help text that the
+    tables are © WHO, used for non-commercial public-health purposes under
+    WHO's terms, that WHO does not endorse this program, and that they are
+    **not** covered by Apache-2.0 — anyone redistributing the program
+    commercially must check WHO's terms or remove the tables.
+  [2006 tables](https://www.who.int/tools/child-growth-standards/standards),
+  [2007 tables](https://www.who.int/tools/growth-reference-data-for-5to19-years),
+  [WHO data terms](https://www.who.int/about/policies/publishing/data-policy/terms-and-conditions),
+  [WHO copyright](https://www.who.int/about/policies/publishing/copyright).
+- WHO's R packages (`anthro`, `anthroplus`; GPL-3) are used only as test
+  oracles outside the program, not shipped.
+
+## Other decisions
+
+- **ZSCORE and PFROMZ in Analysis:** restore them as the guide documents
+  them (CDC's last code disabled them in Classic Analysis; Enter kept them).
+  Note the difference in the README.
+- **NCHS 1977/78:** not built. The name is recognised and reported as not
+  available.
 
 ## Build and test in small commits
 
@@ -43,7 +78,7 @@ Each numbered step is one commit. After each, run the workspace test gate with C
 2. **Complete WHO 0–5.** Add BMI, head and arm circumference, subscapular and triceps skinfolds. Check the 91-day lower boundary for arm and skinfolds, missing position and both length/height domains. Compare rounded z to the oracle within 0.005 SD, unrounded values to an independent LMS calculation within 1e−8 SD, percentiles within 0.005 percentage points, flags and missingness exactly. Apply the oracle's rounding before testing its flags. [WHO R functions](https://github.com/WorldHealthOrganization/anthro).
 3. **Add CDC 2000.** Check every series against CDC's SAS output or published LMS values. The 9-month boy weighing 9.7 kg gives z 0.207 and the 58th percentile at CDC's printed precision. Exercise infant/child overlap, half-month bins and modified-z cutoffs. [CDC worked example](https://www.cdc.gov/growthcharts/cdc-data-files.htm).
 4. **Add WHO 2007.** Check fractional months, both sexes and oedema against `anthroplus_zscores`. Pin the oracle: v1.1.0 accepts ages from 60 to under 229 months, with weight-for-age ending before 121. Test these endpoints separately from Enter's limits. [WHO example](https://github.com/WorldHealthOrganization/anthroplus), [release history](https://github.com/WorldHealthOrganization/anthroplus/releases).
-5. **Run saved expressions.** Implement the two function names in epi-analysis's existing evaluator (`src/program/interp.rs:1376`). Enter's check code and calculated fields already call it. Compare a grid of historical calls directly with the C# library, then run the Nutrition project on a copy. Check units, reference switch, rounded fields, parent links, failed saves and recovery. Report an unavailable pack before changing derived fields.
+5. **Run saved expressions.** Implement the two function names in epi-analysis's existing evaluator (`src/program/interp.rs:1376`). Enter's check code and calculated fields already call it. Compare a grid of historical calls directly with the C# library, then run the Nutrition project on a copy. Check units, reference switch, rounded fields, parent links, failed saves and recovery. Report a missing or corrupted table before changing derived fields.
 6. **Expose one visit in StatCalc**, accessible from the start window. Select reference, sex, age or dates, units, position and oedema. Show score, percentile, flag and reference together. Check the display against the same fixtures. A following commit can add a Dashboard growth chart for one child's visits, checked against guide pp. 11-6–11-13.
 
-Owner decisions: approve separate local WHO packs or seek redistribution permission, restore the documented Analysis functions, and choose whether the legacy 1977/78 reference follows the three main sets.
+Decisions taken by the owner (2026-12-02): ship all three references with their own notices; restore ZSCORE and PFROMZ in Analysis; leave out NCHS 1977/78.
