@@ -311,6 +311,8 @@ pub struct Designer {
     /// Name for saving a template.
     pub template_name: String,
     /// A file to choose in the system's window: "template" or "sheet".
+    pub import_draft: Option<Draft>,
+    pub list_import: Option<crate::list_import::Import>,
     pub want_file: Option<&'static str>,
     /// A form about to be made from a spreadsheet.
     pub sheet: Option<SheetPlan>,
@@ -364,6 +366,8 @@ impl Default for Designer {
             ask: None,
             templates_open: false,
             template_name: String::new(),
+            import_draft: None,
+            list_import: None,
             want_file: None,
             sheet: None,
             switch_to: None,
@@ -751,7 +755,7 @@ fn grid_column_line(c: &epi_data::project::GridColumn) -> String {
 /// spreadsheet), else | or , ; blank lines skipped.
 pub fn parse_code_table(text: &str) -> Vec<Vec<String>> {
     let sep: &[char] = if text.contains('\t') { &['\t'] } else if text.contains('|') { &['|'] } else { &[','] };
-    text.lines().map(str::trim_end).filter(|l| !l.trim().is_empty()).map(|l| l.split(sep).map(|c| c.trim().to_string()).collect()).collect()
+    text.lines().filter(|l| !l.trim().is_empty()).map(|l| l.split(sep).map(|c| c.trim().to_string()).collect()).collect()
 }
 
 /// Where a field goes on its page: beside the question before it (same
@@ -822,6 +826,10 @@ pub fn editor(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer) {
         ui.add_space(10.0);
     }
     let form = e.form.clone();
+    if let Some(import) = &mut d.list_import {
+        let result = egui::Modal::new(egui::Id::unique("import-choices")).show(ui.ctx(), |ui| import.show(ui, &mut d.draft, &mut d.message));
+        if result.inner { d.list_import = None; }
+    }
     let new = d.draft.field_id.is_none();
     let mut enter_adds = false;
     ui.label(egui::RichText::new(if new { "New field" } else { "Field" }).heading());
@@ -887,6 +895,14 @@ pub fn editor(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer) {
                 ui.checkbox(&mut d.draft.beside, "Beside the previous question").on_hover_text("On the same line, as on a paper form");
                 ui.end_row();
             }
+        }
+        if matches!(d.draft.kind, FieldType::LegalValues | FieldType::CommentLegal | FieldType::Codes | FieldType::Option) {
+            ui.label("");
+            if ui.button("Load from file…").clicked() {
+                d.import_draft = Some(d.draft.clone());
+                d.want_file = Some("choices");
+            }
+            ui.end_row();
         }
         match d.draft.kind {
             FieldType::Number | FieldType::Date => {

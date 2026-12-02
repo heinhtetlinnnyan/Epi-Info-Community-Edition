@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 mod design;
+mod list_import;
 mod dictionary;
 mod checkcode;
 mod find;
@@ -1206,6 +1207,7 @@ impl App {
         if let Some(w) = self.designer.want_file.take() {
             let ctx = ui.ctx().clone();
             match w {
+                "choices" => self.files.show(&ctx, "choices", "Load choices from a file", epi_ui::files::start_dir(""), ("Choice lists", &["csv", "xlsx", "ods"]), None),
                 "template" => self.files.show(&ctx, "template", "Add a template", templates::folder(), ("Epi Info template (.json)", &["json"]), None),
                 _ => self.files.show(&ctx, "sheet", "Make a form from a spreadsheet", epi_ui::files::start_dir(""), ("Spreadsheet (Excel, CSV)", &["xlsx", "xls", "xlsm", "ods", "csv"]), None),
             }
@@ -1731,6 +1733,16 @@ impl eframe::App for App {
                             (Err(err), _) => err,
                             (_, None) => "Add a page first".into(),
                         };
+                    }
+                }
+                "choices" => {
+                    if self.designer.import_draft.take().as_ref() == Some(&self.designer.draft) {
+                        match list_import::Import::open(&p, &self.designer.draft) {
+                            Ok(import) => self.designer.list_import = Some(import),
+                            Err(err) => self.designer.message = err,
+                        }
+                    } else {
+                        self.designer.message = "The field changed. Choose the file again.".into();
                     }
                 }
                 "sheet" => {

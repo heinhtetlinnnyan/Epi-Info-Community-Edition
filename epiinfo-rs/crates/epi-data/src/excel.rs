@@ -131,3 +131,22 @@ mod tests {
         assert_eq!(excel_datetime(45_000.75).to_string(), "2023-03-15 18:00");
     }
 }
+
+/// Literal choices from a heading row and data rows, before Analysis type inference.
+pub fn list_rows(path: &Path) -> Result<(Vec<String>, Vec<Vec<String>>), DataError> {
+    let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
+    if ext == "csv" {
+        let mut reader = csv::ReaderBuilder::new().trim(csv::Trim::All).from_path(path).map_err(|e| DataError::Csv(e.to_string()))?;
+        let columns = |r: &csv::StringRecord| r.iter().map(str::to_owned).collect::<Vec<_>>();
+        let headers = columns(reader.headers().map_err(|e| DataError::Csv(e.to_string()))?);
+        let rows = reader.records().map(|r| r.map(|r| columns(&r)).map_err(|e| DataError::Csv(e.to_string()))).collect::<Result<_, _>>()?;
+        return Ok((headers, rows));
+    }
+    if !matches!(ext.as_str(), "xlsx" | "ods") {
+        return Err(DataError::Format("Choose a CSV, XLSX or ODS file".into()));
+    }
+    let mut wb = open_workbook_auto(path).map_err(err)?;
+    let range = wb.worksheet_range_at(0).ok_or_else(|| err("no sheets"))?.map_err(err)?;
+    let mut rows = range.rows().map(|r| r.iter().map(|c| cell_text(c).unwrap_or_default()).collect::<Vec<_>>());
+    Ok((rows.next().unwrap_or_default(), rows.collect()))
+}
