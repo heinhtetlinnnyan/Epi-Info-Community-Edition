@@ -820,7 +820,7 @@ impl App {
             self.cc_goto = out.goto.or(self.cc_goto.take());
             None
         };
-        if let Some(p) = out.problems.first() {
+        if let Some(p) = out.problems.first().or(out.notes.first()) {
             self.status = format!("Check code: {p}");
         }
         if let Some(t) = goto {

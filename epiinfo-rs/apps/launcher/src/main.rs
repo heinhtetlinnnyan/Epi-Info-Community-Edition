@@ -21,11 +21,12 @@ struct Tool {
     args: &'static [&'static str],
 }
 
-const TOOLS: [Tool; 5] = [
+const TOOLS: [Tool; 6] = [
     Tool { title: "Create forms and enter data", what: "Form Designer and Enter", exe: "epi-enter", mac_app: "Epi Info Enter", args: &[] },
     Tool { title: "Classic Analysis", what: "READ, FREQ, TABLES, MEANS, GRAPH…", exe: "epi-analysis", mac_app: "Epi Info Analysis", args: &[] },
     Tool { title: "Visual Dashboard", what: "Cards for tables, charts and line lists, kept live", exe: "epi-dashboard", mac_app: "Epi Info Dashboard", args: &[] },
     Tool { title: "Create maps", what: "Shaded areas or points, on a street map if you like", exe: "epi-dashboard", mac_app: "Epi Info Dashboard", args: &["--map"] },
+    Tool { title: "Nutritional anthropometry", what: "Child growth scores for one visit", exe: "epi-statcalc", mac_app: "Epi Info StatCalc", args: &["--open", "9"] },
     Tool { title: "StatCalc", what: "Sample sizes and summary-data calculators", exe: "epi-statcalc", mac_app: "Epi Info StatCalc", args: &[] },
 ];
 

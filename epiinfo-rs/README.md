@@ -23,6 +23,11 @@ own code, R and CDC's sample projects.
 
 ## Release notes for 0.1.4
 
+Nutritional anthropometry scores a visit offline with WHO 2006, WHO 2007
+or CDC 2000. Open it from the start window or StatCalc. Enter and Analysis
+run saved ZSCORE and PFROMZ expressions. The final Epi Info 7 Classic
+Analysis source disabled these functions; its Enter interpreter kept them.
+
 Enter runs check code from Epi Info 7 forms, supports cascading Codes lists,
 and can print a form with its records. Saving a record includes its grid rows
 and parent link in one transaction. If a save fails, Enter keeps the edit.
@@ -92,7 +97,11 @@ location, then accept it to fill both coordinate fields.
 - All eight calculators: population survey, cohort, case-control, trend,
   2×2 (with strata), Poisson, binomial, matched pairs.
 
-Not rebuilt yet: AnthStat (next), data packages, more databases,
+- Nutritional anthropometry shows z-score, percentile and plausibility
+  flag for one visit. WHO 2007 starts at 61 months; use WHO 2006 below
+  that age. NCHS 1977/78 and Dashboard growth charts are unavailable.
+
+Not rebuilt yet: data packages, more databases,
 translations. Left out on purpose: web surveys and the Android app, since
 this is a local, offline tool. See [DEVELOPING.md](DEVELOPING.md#open-work).
 
@@ -168,6 +177,17 @@ slightly different number, usually because it uses a newer or exact method
 where Epi Info uses an approximation. Each difference was checked with R and
 is listed here, so users can judge for themselves.
 
+- **CDC weight for length.** For a boy of 85 cm and 14 kg, the Nutrition
+  form passes cm then kg. Sieben scores the published CDC LMS at 85 cm:
+  +2.001587 SD (97.73rd percentile). Epi Info 7 looks up 14 in the length
+  column and returns −1.011765 SD (15.58th percentile).
+  See `cdc-epi-info-7/AnthStat/NutriDataCalc.cs:5428`.
+- **WHO weight for standing height.** Sieben accepts the published 65–120 cm
+  range. The Enter wrapper checks cm against 0–60 at
+  `Epi.Core.EnterInterpreter/Rules/Functions/Rule_ZSCORE.cs:197`.
+- **Nutrition sample.** The 73-month visit stores BMI 15.8448812, BMIZ
+  0.33 and BMIP 62.93. On recalculation both Sieben and CDC's C# library
+  give 0.336277 SD. The form rounds to 0.34 before computing 63.31.
 - **Very small chi-square p-values.** Epi Info shows 0 below about 1e-7; the
   Rust shows the value (e.g. 7.764e-9 for 100, 50, 50, 100).
 - **Fisher's exact test, M×N tables.** On 22 of 161 test tables the Rust's
@@ -203,3 +223,11 @@ the risk-difference interval.
 
 Apache-2.0, like Epi Info 7 ([LICENSE](LICENSE)). [NOTICE](NOTICE) says where
 the work comes from and that it is independent of CDC.
+
+
+The growth tables keep their own terms. CDC 2000 is public domain,
+credited to CDC/NCHS. The WHO tables are © WHO, used under WHO's terms
+for non-commercial public-health purposes. WHO does not endorse Sieben.
+Apache-2.0 does not cover these tables. Commercial redistributors must
+check WHO's terms or remove them. Each download includes WHO-NOTICE.txt
+and CDC-2000-NOTICE.txt.

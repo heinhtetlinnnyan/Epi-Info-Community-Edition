@@ -25,3 +25,23 @@ fn nutrition_expressions() {
         .unwrap_err()
         .contains("unavailable"));
 }
+
+#[test]
+fn missing_score_explains_the_reference_boundary() {
+    use epi_analysis::program::eval_with_notes;
+    for (expr, expected) in [
+        (r#"ZSCORE("WHO 2007","BMI",14,60,1)"#, "WHO 2006"),
+        (r#"ZSCORE("CDC 2000","WtLgth",30,14,1)"#, "reference range"),
+    ] {
+        let mut message = String::new();
+        let value = eval_with_notes(
+            &parse_expr(expr).unwrap(),
+            &Dataset { columns: vec![] },
+            0,
+            &mut |s| message.push_str(s),
+        )
+        .unwrap();
+        assert!(matches!(value, Val::Missing));
+        assert!(message.contains(expected));
+    }
+}

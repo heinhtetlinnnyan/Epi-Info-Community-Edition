@@ -44,7 +44,7 @@ pub fn score(
     }
     let valid = match (reference, metric) {
         ("CDC", "WtHt") => (77.0..121.5).contains(&key),
-        ("CDC", "WtLgth") => (45.0..103.5).contains(&key),
+        ("CDC", "WtLgth") => (45.0..=103.5).contains(&key),
         ("CDC", "BMI" | "HtAge") => (24.0..=240.).contains(&key),
         ("CDC", "WtAge") => key <= 240.,
         ("CDC", "LgthAge") => key <= 37.,

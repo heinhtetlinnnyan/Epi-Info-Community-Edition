@@ -157,7 +157,7 @@ cargo-1.97 run -p launcher
 | 8 Visual Dashboard | ◐ | Frequency, table, means, chart, map, line-list, logistic and linear regression cards; a dashboard filter and per-card filters; recoded, expression and conditional variables; area and scatter charts; live refresh. |
 | 9 Classic Analysis | ✅ | Command tree with dialogs, program editor, output, all main statistics. Small gaps: WRITE to Excel, NOINTERCEPT. |
 | 10 Maps | ◐ | Shaded areas, case clusters and points over areas. Click the map card to add streets. Dot density, zones, map servers and time series are still open. |
-| 11 Nutritional Anthropometry | ✗ | AnthStat and the Nutrition project. Open work. |
+| 11 Nutritional Anthropometry | Partial | Enter and Analysis growth functions, Nutrition visits and a one-visit calculator. Dashboard growth charts remain open. |
 | 12 StatCalc | ✅ | All eight calculators; calculates as you type. |
 | 13–14 Commands, functions | ◐ | The main commands and functions. Go through chapter 13 one command at a time and tick each off. |
 
@@ -186,10 +186,7 @@ Help opens in the start window.
    before changing a coordinate pair. Dot density is still open.
 2. **Speed comparison.** Verify both programs give the same answers, then
    time the Oswego workload in DEVELOPING.md on one Windows PC.
-3. **AnthStat and the Nutrition project** — the next large piece. Child
-   growth z-scores against the WHO standards, checked against R's `anthro`
-   package. Write a design note first, and check the licence of the WHO
-   reference tables before shipping them. (Ch. 11.)
+3. **Dashboard growth charts.** Plot one child’s visits against reference curves (chapter 11).
 4. **Translations.** Spanish and French first, as in Epi Info; Burmese
    and others are welcome.
 

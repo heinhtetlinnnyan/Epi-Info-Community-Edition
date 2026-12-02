@@ -4244,6 +4244,7 @@ name = "statcalc"
 version = "0.1.4"
 dependencies = [
  "eframe",
+ "epi-data",
  "epi-stats",
  "epi-ui",
  "image",

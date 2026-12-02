@@ -12,6 +12,7 @@ name = "epi-statcalc"
 path = "src/main.rs"
 
 [dependencies]
+epi-data.workspace = true
 epi-stats.workspace = true
 epi-ui.workspace = true
 # persistence: remember the theme choice between launches.
