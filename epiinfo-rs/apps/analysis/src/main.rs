@@ -94,6 +94,7 @@ const COMMANDS: &[(&str, &[(&str, &str)])] = &[
             ("Bar", "GRAPH VARIABLE GRAPHTYPE=\"Bar\""),
             ("Line", "GRAPH VARIABLE GRAPHTYPE=\"Line\""),
             ("Pie", "GRAPH VARIABLE GRAPHTYPE=\"Pie\""),
+            ("Box Plot", "GRAPH <variable> GRAPHTYPE=\"Box Plot\""),
             ("Scatter", "GRAPH X Y GRAPHTYPE=\"Scatter\""),
         ],
     ),

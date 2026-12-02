@@ -54,11 +54,20 @@ pub enum Kind {
     Lines { categories: Vec<String>, series: Vec<Series>, area: bool },
     /// Parts of a whole, as a ring (donut) with each share labelled.
     Pie { slices: Vec<(String, f64)> },
+    BoxPlot { groups: Vec<BoxGroup> },
     /// Points on two numeric axes.
     Scatter { points: Vec<(f64, f64)> },
     /// A map: shaded areas and/or points, already projected (x east,
     /// y north; any units, drawn to fit with the same scale both ways).
     Map(MapPlot),
+}
+
+/// Tukey whiskers, hinges and median in ascending order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BoxGroup {
+    pub name: String,
+    pub five: [f64; 5],
+    pub outliers: Vec<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -719,6 +728,27 @@ pub fn svg(c: &Chart, theme: Theme, width: f64, height: f64) -> String {
                 let share = if total > 0.0 { v / total * 100.0 } else { 0.0 };
                 writeln!(o, r#"<rect x="{lx:.2}" y="{:.2}" width="12" height="12" rx="3" fill="{}"/><text x="{:.2}" y="{y:.2}" {font} font-size="13" fill="{}">{}</text><text x="{:.2}" y="{y:.2}" {font} font-size="13" fill="{}">{} ({share:.1}%)</text>"#, y - 10.0, colour(p, k), lx + 20.0, p.ink, esc(name), lx + 20.0 + text_w(name, 13.0) + 12.0, p.ink2, fmt_tick(*v)).unwrap();
             }
+        }
+        Kind::BoxPlot { groups } => {
+            let values = groups.iter().flat_map(|g| g.five.iter().chain(&g.outliers)).copied();
+            let (lo, step, hi) = nice_range(values.clone().fold(f64::INFINITY, f64::min), values.fold(f64::NEG_INFINITY, f64::max), 6);
+            let f = chrome(&mut o, c, p, width, height, lo, hi, step, &[], false);
+            let y = |v: f64| f.bottom - (v - lo) / (hi - lo) * f.h();
+            let slot = f.w() / groups.len().max(1) as f64;
+            let half_width = (slot * 0.3).min(40.0);
+            for (i, group) in groups.iter().enumerate() {
+                let x = f.left + slot * (i as f64 + 0.5);
+                let (left, right) = (x - half_width, x + half_width);
+                let [low, q1, median, q3, high] = group.five.map(y);
+                writeln!(o, r#"<g stroke="{}"><title>{}: {}</title>"#, p.ink, esc(&group.name), group.five.map(fmt_tick).join(", ")).unwrap();
+                writeln!(o, r#"<path d="M{x} {low} V{high} M{left} {low} H{right} M{left} {high} H{right}" fill="none"/>"#).unwrap();
+                writeln!(o, r#"<rect x="{left}" y="{q3}" width="{}" height="{}" fill="{}"/><path d="M{left} {median} H{right}" stroke-width="2"/>"#, 2.0 * half_width, q1-q3, colour(p, 0)).unwrap();
+                for value in &group.outliers {
+                    writeln!(o, r#"<circle cx="{x}" cy="{}" r="3" fill="{}"><title>{}</title></circle>"#, y(*value), p.surface, fmt_tick(*value)).unwrap();
+                }
+                o.push_str("</g>");
+            }
+            x_labels(&mut o, &f, p, &groups.iter().map(|g| g.name.clone()).collect::<Vec<_>>(), slot);
         }
         Kind::Map(m) => draw_map(&mut o, c, p, m, theme == Theme::Dark, width, height),
         Kind::Scatter { points } => {

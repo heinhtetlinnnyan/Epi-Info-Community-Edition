@@ -44,7 +44,7 @@ pub const MAPS: [&str; 2] = ["Shaded areas", "Points"];
 pub const AGGS: [&str; 5] = ["COUNT", "SUM", "AVG", "MIN", "MAX"];
 
 /// Chart types offered (GRAPHTYPE values).
-pub const CHARTS: [&str; 7] = ["Epi Curve", "Column", "Bar", "Pie", "Line", "Area", "Scatter"];
+pub const CHARTS: [&str; 8] = ["Epi Curve", "Column", "Bar", "Pie", "Line", "Area", "Scatter", "Box Plot"];
 
 /// One card.
 #[derive(Debug, Clone, PartialEq)]

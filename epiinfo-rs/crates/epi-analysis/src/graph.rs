@@ -84,7 +84,7 @@ impl std::fmt::Display for GraphError {
         match self {
             GraphError::NoSuchVariable(v) => write!(f, "there is no variable called \"{v}\""),
             GraphError::NotTimeLike(v) => write!(f, "an epidemic curve needs a date, date-time or number; \"{v}\" is none of these"),
-            GraphError::NotNumeric(v) => write!(f, "a scatter needs numbers; \"{v}\" is text"),
+            GraphError::NotNumeric(v) => write!(f, "choose a numeric variable for this graph: {v}"),
             GraphError::NoData => write!(f, "no records with a value to graph"),
             GraphError::TooManyIntervals(n) => write!(f, "that makes {n} intervals; choose a longer INTERVAL"),
         }
@@ -319,6 +319,51 @@ pub fn counts(data: &Dataset, var: &str, by: Option<&str>, chart: CountChart) ->
     Ok(g)
 }
 
+/// R's fivenum hinges include the median in both halves for odd sample sizes.
+fn box_group(name: String, mut values: Vec<f64>) -> epi_graph::BoxGroup {
+    values.sort_by(f64::total_cmp);
+    let median = |xs: &[f64]| xs[(xs.len() - 1) / 2].midpoint(xs[xs.len() / 2]);
+    let half = values.len().div_ceil(2);
+    let (q1, q3) = (median(&values[..half]), median(&values[values.len() - half..]));
+    let fence = 1.5 * (q3 - q1);
+    let low = values.partition_point(|v| *v < q1 - fence);
+    let end = values.partition_point(|v| *v <= q3 + fence);
+    let five = [values[low], q1, median(&values), q3, values[end - 1]];
+    let outliers = values[..low].iter().chain(&values[end..]).copied().collect();
+    epi_graph::BoxGroup { name, five, outliers }
+}
+
+pub fn box_plot(data: &Dataset, var: &str, by: Option<&str>) -> Result<Graph, GraphError> {
+    let column = |name: &str| data.column(name).ok_or_else(|| GraphError::NoSuchVariable(name.into()));
+    let ColumnData::Number(numbers) = &column(var)?.data else { return Err(GraphError::NotNumeric(var.into())); };
+    let group = by.map(column).transpose()?;
+    let mut samples = std::collections::BTreeMap::<String, Vec<f64>>::new();
+    let mut missing = 0;
+    for (i, value) in numbers.iter().enumerate() {
+        let label = group.map_or_else(|| Some(var.into()), |g| g.label(i));
+        if let (Some(name), Some(value)) = (label, value.filter(|v| v.is_finite())) {
+            samples.entry(name).or_default().push(value);
+        } else { missing += 1; }
+    }
+    if samples.is_empty() { return Err(GraphError::NoData); }
+    let groups = samples.into_iter().map(|(name, values)| box_group(name, values)).collect();
+    let title = by.map_or_else(|| var.into(), |g| format!("{var} by {g}"));
+    Ok(Graph { chart: Chart { title, x_title: by.unwrap_or("").into(), y_title: var.into(), kind: Kind::BoxPlot { groups } }, labels: Vec::new(), missing })
+}
+
+#[cfg(test)]
+#[test]
+fn boxplot_matches_r_fixtures() {
+    // Generated with grDevices::boxplot.stats(x), default coef = 1.5.
+    for line in include_str!("../tests/boxplot-r.txt").lines() {
+        let cols: Vec<_> = line.split('|').collect();
+        let nums = |s: &str| s.split(',').filter(|x| !x.is_empty()).map(|x| x.parse::<f64>().unwrap()).collect::<Vec<_>>();
+        let g = box_group(String::new(), nums(cols[0]));
+        assert_eq!(g.five.as_slice(), nums(cols[1]));
+        assert_eq!(g.outliers, nums(cols[2]));
+    }
+}
+
 /// Scatter of two numeric variables (records missing either are left out).
 pub fn scatter(data: &Dataset, x: &str, y: &str) -> Result<(Chart, u64), GraphError> {
     let num = |n: &str| -> Result<Vec<Option<f64>>, GraphError> {
@@ -366,6 +411,15 @@ pub fn table(g: &Graph) -> String {
     use std::fmt::Write;
     let series = match &g.chart.kind {
         Kind::EpiCurve { series, .. } | Kind::Columns { series, .. } | Kind::Bars { series, .. } | Kind::Lines { series, .. } => series,
+        Kind::BoxPlot { groups } => {
+            let mut out = String::from("  Group   Lower whisker   Q1   Median   Q3   Upper whisker   Outliers\n");
+            for g in groups {
+                let [lo, q1, median, q3, hi] = g.five;
+                writeln!(out, "  {}   {lo}   {q1}   {median}   {q3}   {hi}   {}", g.name, g.outliers.len()).unwrap();
+            }
+            if g.missing > 0 { writeln!(out, "  ({} records with a missing value left out)", g.missing).unwrap(); }
+            return out;
+        }
         Kind::Pie { slices } => {
             use std::fmt::Write as _;
             let total: f64 = slices.iter().map(|s| s.1).sum();

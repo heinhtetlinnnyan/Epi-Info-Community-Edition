@@ -188,7 +188,7 @@ impl Default for GraphD {
     }
 }
 
-pub const GRAPH_TYPES: [&str; 7] = ["Epi Curve", "Column", "Bar", "Line", "Area", "Pie", "Scatter"];
+pub const GRAPH_TYPES: [&str; 8] = ["Epi Curve", "Column", "Bar", "Line", "Area", "Pie", "Scatter", "Box Plot"];
 const UNITS: [&str; 6] = ["Minutes", "Hours", "Days", "Weeks", "Months", "Years"];
 
 #[derive(Debug, Clone, Default)]
@@ -481,6 +481,7 @@ impl Dialog {
                 let (main_label, keep): (&str, fn(&str) -> bool) = match d.kind {
                     "Epi Curve" => ("Date or time", time_like),
                     "Scatter" => ("Horizontal (x)", numeric),
+                    "Box Plot" => ("Number", numeric),
                     _ => ("Variable", any),
                 };
                 ui.label(main_label);

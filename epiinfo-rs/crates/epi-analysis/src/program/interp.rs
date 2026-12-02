@@ -682,7 +682,7 @@ impl Session {
                     self.add_graph(chart);
                     return Ok(());
                 }
-                if count_chart.is_none() && !matches!(kind.as_str(), "epicurve" | "histogram") {
+                if count_chart.is_none() && !matches!(kind.as_str(), "epicurve" | "histogram" | "boxplot") {
                     self.say(format!("\n  (GRAPH type \"{}\" is not drawn yet; skipped)\n", g.kind));
                     return Ok(());
                 }
@@ -708,7 +708,9 @@ impl Session {
                     }
                 };
                 for (stratum, d) in parts {
-                    let made = if matches!(kind.as_str(), "epicurve" | "histogram") {
+                    let made = if kind == "boxplot" {
+                        crate::graph::box_plot(&d, &g.var, g.by.as_deref())
+                    } else if matches!(kind.as_str(), "epicurve" | "histogram") {
                         crate::graph::epi_curve(&d, &g.var, g.by.as_deref(), interval, g.start.as_deref())
                     } else {
                         crate::graph::counts(&d, &g.var, g.by.as_deref(), count_chart.expect("checked"))
