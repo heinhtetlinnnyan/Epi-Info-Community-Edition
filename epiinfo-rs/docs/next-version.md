@@ -57,7 +57,29 @@ Loading again **adds new entries and keeps existing ones**, so old
 records stay valid. Deleting entries stays manual; the guidance is to
 rename an outdated entry (for example "… (old code)") rather than delete it.
 
-## 3. Small fixes and loose ends
+## 3. Clean, readable interface
+
+Clarity over decoration: tired eyes, cheap screens, sunlight, Burmese
+script. Learn from Apple's principles (clarity, space, one consistent
+system), not its look.
+
+- A text-size setting (Normal / Large / Larger) for every tool, base about
+  15–16 px, following the system's scaling.
+- Contrast: all text at least WCAG AA (4.5:1) in light and dark; an
+  optional high-contrast theme for sunlight. No pale-grey-on-grey hints.
+- One spacing grid (8 px steps): same margins and paddings everywhere.
+- Calmer toolbars: main actions visible, the rest in a "More" menu; form
+  labels in one column with aligned inputs.
+- A clear focus ring on the field being typed in; a clear saved /
+  not-saved mark.
+- Results as real tables (aligned numbers, light row stripes), the plain
+  text view kept.
+- Myanmar and other scripts: enough line height; the fallback font sized
+  to match.
+- Check every window with --screenshot, light and dark, at each text
+  size, before release.
+
+## 4. Small fixes and loose ends
 
 From the reviews of 0.1.4 (all open, none blocking):
 
@@ -78,7 +100,7 @@ From the reviews of 0.1.4 (all open, none blocking):
 - Run the Windows and macOS downloads on real machines; record the
   Windows speed comparison (protocol in DEVELOPING.md).
 
-## 4. Later
+## 5. Later
 
 Data Packager (maybe), translations (Burmese first welcome), more
 databases. Web Survey and the Android companion stay out on purpose.
