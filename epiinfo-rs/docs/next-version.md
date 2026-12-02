@@ -26,6 +26,7 @@ Nutrition project (one patient, many visits).
 | SubVillage | Codes | Narrowed by HeadVillage; narrows Village. |
 | Village | Codes | Narrowed by SubVillage; fills VillageID. |
 | VillageID | Text, filled | The code for analysis and maps (stable even if a name is spelled differently). |
+| NewVillage | Text, shown only if "Other / new village" is chosen | Each address list has that entry, so entry never stops for an unlisted village. A supervisor later adds the village to the list with its ID (Load from file or the Designer) and can update those records. Analysis shows them as "Other", with a list of the names to add. Free typing straight into the list is not allowed: it would create spelling duplicates with different IDs. |
 | Visits | Related form button | Opens this patient's visits. |
 
 **Visits** — many per patient, linked to the patient record
@@ -34,7 +35,8 @@ Nutrition project (one patient, many visits).
 |---|---|---|
 | VisitDate | Date, required | Starts as today. |
 | ChiefComplaint | Multiline text | Free text, as said. |
-| DiagnosisCode | Codes | Fills DiagnosisName. A visit can have one main diagnosis; a second optional pair can be added by the user. |
+| ClinicalDiagnosis | Multiline text | What the clinician writes, in their own words. |
+| DiagnosisCode | Codes | The standard diagnosis for reporting; fills DiagnosisName. A second optional pair can be added by the user. |
 | DiagnosisName | Text, filled | |
 | FollowUpDate | Date, optional | Check: on or after VisitDate. |
 | Notes | Multiline text | |
@@ -43,7 +45,7 @@ The address and diagnosis lists ship as short examples, meant to be
 replaced with the programme's own lists (see 2).
 
 What this gives for analysis: by place (VillageID, and up the hierarchy),
-by disease (DiagnosisCode), and over time per patient (PatientID through
+by disease (DiagnosisCode for reporting, ClinicalDiagnosis to read), and over time per patient (PatientID through
 the visits). A malaria programme adds its own fields (RDT result,
 species, treatment) to Visits.
 
