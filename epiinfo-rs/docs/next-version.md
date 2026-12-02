@@ -104,6 +104,9 @@ From the reviews of 0.1.4 (all open, none blocking):
 - Check code not yet run: AUTOSEARCH (useful for duplicate PatientID),
   QUIT, DIALOG that asks for a value, EXECUTE, GEOCODE (needs a
   user-chosen provider and consent).
+- Analysis: running a selected line with no data open (no READ yet this
+  session) runs the program's first READ line first, then the selection,
+  and says so; today it stops with "READ required".
 - Dashboard recodes: overlapping ranges (last one wins); compare with
   Epi Info.
 - Location picker: a street map underneath (opt-in, needs internet once);
