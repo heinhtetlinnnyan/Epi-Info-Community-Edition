@@ -1,4 +1,5 @@
 //! Child growth measurements (Epi Info 7 AnthStat/NutriDataCalc.cs).
+pub mod cdc;
 use calamine::{DataType, Reader, Xlsx};
 use sha2::{Digest,Sha256};
 use std::{collections::HashMap,io::Cursor,sync::OnceLock};
