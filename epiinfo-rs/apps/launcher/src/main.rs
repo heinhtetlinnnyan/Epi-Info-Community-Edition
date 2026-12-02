@@ -147,7 +147,7 @@ impl eframe::App for App {
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new(if self.status.is_empty() { "Independent rebuild — not made or supported by CDC." } else { &self.status }).weak());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    egui::widgets::global_theme_preference_buttons(ui);
+                    epi_ui::fonts::display_menu(ui);
                     ui.separator();
                     if ui.button("Help").on_hover_text("A short guide to every tool (opens in your browser; works offline)").clicked() {
                         self.status = open_guide();

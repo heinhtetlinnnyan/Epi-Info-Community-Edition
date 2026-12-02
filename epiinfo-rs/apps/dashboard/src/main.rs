@@ -32,6 +32,7 @@ struct App {
     auto: bool,
     /// The recoded-variables panel is open; Fill ranges boxes per recode.
     recoding: bool,
+    filtering: bool,
     fill: std::collections::HashMap<usize, (String, String, String)>,
     last_run: Instant,
     /// Bumped on every run so graph images are redrawn.
@@ -67,6 +68,7 @@ impl App {
             editing: None,
             auto: false,
             recoding: false,
+            filtering: false,
             fill: Default::default(),
             last_run: Instant::now(),
             run_id: 0,
@@ -237,14 +239,7 @@ impl App {
                 }
             }
             ui.separator();
-            ui.label("Filter");
-            let r = ui.add(egui::TextEdit::singleline(&mut self.dash.filter).hint_text("e.g. AGE >= 15 AND ILL = (+)").desired_width(200.0));
-            if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                self.dirty = true;
-            }
-            if ui.button("Apply").clicked() {
-                self.dirty = true;
-            }
+            ui.toggle_value(&mut self.filtering, if self.dash.filter.trim().is_empty() { "Data filters" } else { "Data filters ●" });
             ui.separator();
             if ui.button("⟳ Refresh").on_hover_text("Read the data again (new records from Enter appear)").clicked() {
                 self.dirty = true;
@@ -263,7 +258,7 @@ impl App {
             }
             ui.separator();
             let n = self.dash.recodes.len();
-            let label = if n == 0 { "Recode…".to_string() } else { format!("Recoded ({n})") };
+            let label = if n == 0 { "Defined variables".to_string() } else { format!("Defined variables ({n})") };
             if ui.selectable_label(self.recoding, label).on_hover_text("New variables made from others, such as age groups (Epi Info's Defined Variables)").clicked() {
                 self.recoding = !self.recoding;
             }
@@ -276,15 +271,17 @@ impl App {
             if ui.button("Save").on_hover_text(format!("Save to {} (it also runs in Analysis)", self.file)).clicked() {
                 self.save_file();
             }
-            if ui.button("Save as…").clicked() {
-                let ctx = ui.ctx().clone();
-                self.choose(&ctx, "save");
-            }
-            if ui.button("Save as web page").clicked() {
-                self.save_page();
-            }
+            ui.menu_button("More", |ui| {
+                if ui.button("Save as…").clicked() {
+                    let ctx = ui.ctx().clone();
+                    self.choose(&ctx, "save");
+                }
+                if ui.button("Save as web page").clicked() {
+                    self.save_page();
+                }
+            });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                egui::widgets::global_theme_preference_buttons(ui);
+                epi_ui::fonts::display_menu(ui);
             });
         });
     }
@@ -435,9 +432,6 @@ impl App {
         if let Some(e) = &self.error {
             ui.label(egui::RichText::new(e).color(ui.visuals().error_fg_color));
         }
-        if self.recoding {
-            self.recodes(ui);
-        }
         if self.dash.cards.is_empty() {
             ui.add_space(30.0);
             ui.vertical_centered(|ui| {
@@ -524,7 +518,12 @@ impl App {
                                     }
                                     if o.graphs.is_empty() && !o.text.is_empty() {
                                         egui::ScrollArea::both().id_salt(("card", i)).max_height(380.0).show(ui, |ui| {
-                                            ui.add(egui::Label::new(egui::RichText::new(&o.text).monospace().size(12.0)).extend());
+                                            if o.text.contains("Frequency   Percent  Cum. Percent") {
+                                                epi_ui::report(ui, &o.text);
+                                                ui.collapsing("Plain text", |ui| { ui.add(egui::Label::new(egui::RichText::new(&o.text).monospace().size(12.0)).extend()); });
+                                            } else {
+                                                ui.add(egui::Label::new(egui::RichText::new(&o.text).monospace().size(12.0)).extend());
+                                            }
                                         });
                                     }
                                 }
@@ -838,6 +837,23 @@ impl eframe::App for App {
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.label(egui::RichText::new(&self.status).small());
         });
+        if self.recoding {
+            egui::Panel::left("defined-variables").resizable(true).default_size(400.0).show(ui, |ui| {
+                egui::ScrollArea::both().show(ui, |ui| self.recodes(ui));
+            });
+        }
+        if self.filtering {
+            egui::Panel::right("data-filters").resizable(true).default_size(240.0).show(ui, |ui| {
+            ui.heading("Data filters");
+            let r = ui.add(egui::TextEdit::singleline(&mut self.dash.filter).hint_text("e.g. AGE >= 15 AND ILL = (+)").desired_width(f32::INFINITY));
+            if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                self.dirty = true;
+            }
+            if ui.button("Apply").clicked() {
+                self.dirty = true;
+            }
+            });
+        }
         egui::CentralPanel::default().show(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.cards(ui));
         });

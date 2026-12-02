@@ -527,7 +527,7 @@ impl App {
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                egui::widgets::global_theme_preference_buttons(ui);
+                epi_ui::fonts::display_menu(ui);
             });
         });
     }
@@ -567,26 +567,28 @@ impl App {
                 self.toggle_find();
             }
             // as Epi Info 7's Enter toolbar: this form in the other tools
-            let local = !epi_data::db::is_url(&self.path);
-            let why = if local { "" } else { " (for a project file; on a server, open it from the Dashboard)" };
-            if ui.add_enabled(local, egui::Button::new("Dashboard")).on_hover_text(format!("Open this form in the Dashboard{why}")).clicked() {
-                self.open_in("Dashboard", &[]);
-            }
-            if ui.add_enabled(local, egui::Button::new("Map")).on_hover_text(format!("Map this form's records{why}")).clicked() {
-                self.open_in("Map", &["--map"]);
-            }
-            if ui.add_enabled(local, egui::Button::new("Line list")).on_hover_text(format!("All records in a table, in the Dashboard{why}")).clicked() {
-                self.open_in("Line list", &["--list"]);
-            }
-            ui.menu_button("Print", |ui| {
-                if ui.button("This record").clicked() {
-                    self.print(false);
-                    ui.close();
+            ui.menu_button("More", |ui| {
+                let local = !epi_data::db::is_url(&self.path);
+                let why = if local { "" } else { " (for a project file; on a server, open it from the Dashboard)" };
+                if ui.add_enabled(local, egui::Button::new("Dashboard")).on_hover_text(format!("Open this form in the Dashboard{why}")).clicked() {
+                    self.open_in("Dashboard", &[]);
                 }
-                if ui.button("All records").clicked() {
-                    self.print(true);
-                    ui.close();
+                if ui.add_enabled(local, egui::Button::new("Map")).on_hover_text(format!("Map this form's records{why}")).clicked() {
+                    self.open_in("Map", &["--map"]);
                 }
+                if ui.add_enabled(local, egui::Button::new("Line list")).on_hover_text(format!("All records in a table, in the Dashboard{why}")).clicked() {
+                    self.open_in("Line list", &["--list"]);
+                }
+                ui.menu_button("Print", |ui| {
+                    if ui.button("This record").clicked() {
+                        self.print(false);
+                        ui.close();
+                    }
+                    if ui.button("All records").clicked() {
+                        self.print(true);
+                        ui.close();
+                    }
+                });
             });
             if ui.button("New").on_hover_text("New record (Ctrl+N)").clicked() {
                 self.act("New record", |e| e.go(Position::New));
@@ -609,6 +611,7 @@ impl App {
             if changed {
                 ui.label(egui::RichText::new("● not saved").small().color(ui.visuals().warn_fg_color));
             }
+            if !changed && in_record { ui.label("Saved"); }
             if deleted {
                 ui.label(egui::RichText::new("DELETED").strong().color(ui.visuals().error_fg_color));
             }
@@ -1295,7 +1298,7 @@ fn fields_grid(
     for (k, (g, rows)) in blocks.iter().enumerate() {
         let grid = |ui: &mut egui::Ui, buf: &mut [String], clicked: &mut Option<usize>| {
             let cols = rows.iter().map(Vec::len).max().unwrap_or(1) * 2;
-            egui::Grid::new((id, k)).num_columns(cols).spacing([18.0, 10.0]).min_col_width(if cols > 2 { 110.0 } else { 150.0 }).show(ui, |ui| {
+            egui::Grid::new((id, k)).num_columns(cols).spacing([16.0, 8.0]).min_col_width(if cols > 2 { 110.0 } else { 150.0 }).show(ui, |ui| {
                 for row in rows {
                     for &i in row {
                         if cell(ui, id, form, i, buf, errors, calc, extra, &gps, row.len() > 1) {
@@ -1309,7 +1312,7 @@ fn fields_grid(
         match g {
             Some(g) => {
                 ui.add_space(4.0);
-                egui::Frame::group(ui.style()).corner_radius(6.0).inner_margin(10.0).show(ui, |ui| {
+                egui::Frame::group(ui.style()).corner_radius(6.0).inner_margin(8.0).show(ui, |ui| {
                     let t = &form.fields[*g].def;
                     ui.label(egui::RichText::new(if t.prompt.is_empty() { &t.name } else { &t.prompt }).strong());
                     ui.add_space(4.0);

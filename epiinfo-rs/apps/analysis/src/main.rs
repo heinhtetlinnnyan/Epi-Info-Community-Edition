@@ -863,8 +863,7 @@ impl eframe::App for App {
                 ui.add_space(14.0);
                 ui.separator();
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new("Theme").weak());
-                    egui::widgets::global_theme_preference_buttons(ui);
+                    epi_ui::fonts::display_menu(ui);
                 });
             });
         });
@@ -894,15 +893,17 @@ impl eframe::App for App {
                         self.save();
                     }
                 }
-                if ui.button("Save as…").clicked() {
-                    let name = epi_ui::files::file_name(&self.path, "analysis.pgm");
-                    self.files.show(&ctx, "save", "Save the program", epi_ui::files::start_dir(&self.path), epi_ui::files::PROGRAM, Some(&name));
-                }
-                ui.add(egui::TextEdit::singleline(&mut self.path).hint_text("no file yet").desired_width(220.0));
-                if ui.button("New").clicked() {
-                    self.program.clear();
-                    self.path.clear();
-                }
+                ui.menu_button("More", |ui| {
+                    if ui.button("Save as…").clicked() {
+                        let name = epi_ui::files::file_name(&self.path, "analysis.pgm");
+                        self.files.show(&ctx, "save", "Save the program", epi_ui::files::start_dir(&self.path), epi_ui::files::PROGRAM, Some(&name));
+                    }
+                    ui.add(egui::TextEdit::singleline(&mut self.path).hint_text("no file yet").desired_width(220.0));
+                    if ui.button("New").clicked() {
+                        self.program.clear();
+                        self.path.clear();
+                    }
+                });
                 ui.separator();
                 ui.label(egui::RichText::new(&self.status).weak());
             });
@@ -953,7 +954,12 @@ impl eframe::App for App {
                 for b in &self.output {
                     match b {
                         Block::Text(t) => {
-                            ui.add(egui::Label::new(egui::RichText::new(t.trim_end_matches('\n')).monospace()).extend());
+                            if t.contains("Frequency   Percent  Cum. Percent") {
+                                                epi_ui::report(ui, t);
+                                                ui.collapsing("Plain text", |ui| { ui.add(egui::Label::new(egui::RichText::new(t.trim_end_matches('\n')).monospace()).extend()); });
+                                            } else {
+                                                ui.add(egui::Label::new(egui::RichText::new(t.trim_end_matches('\n')).monospace()).extend());
+                                            }
                         }
                         Block::Error(e) => {
                             ui.colored_label(ui.visuals().error_fg_color, format!("Error: {e}"));

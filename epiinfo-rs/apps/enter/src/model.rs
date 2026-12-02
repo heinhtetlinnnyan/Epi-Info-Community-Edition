@@ -336,8 +336,9 @@ pub fn page_blocks(form: &Form, page_id: Option<i64>, visible: impl Fn(usize) ->
             blocks.push((g, Vec::new()));
         }
         let rows = &mut blocks.last_mut().expect("pushed").1;
+        let columns = g.and_then(|g| form.fields[g].def.group_columns);
         match rows.last_mut() {
-            Some(row) if epi_data::project::beside_previous(form, i) => row.push(i),
+            Some(row) if columns.map_or_else(|| epi_data::project::beside_previous(form, i), |n| row.len() < n) => row.push(i),
             _ => rows.push(vec![i]),
         }
     }

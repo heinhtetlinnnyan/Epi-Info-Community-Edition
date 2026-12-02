@@ -182,8 +182,7 @@ impl eframe::App for StatCalcApp {
             ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new("Theme").weak());
-                    egui::widgets::global_theme_preference_buttons(ui);
+                    epi_ui::fonts::display_menu(ui);
                 });
                 ui.separator();
             });

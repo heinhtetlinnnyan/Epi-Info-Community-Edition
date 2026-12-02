@@ -38,6 +38,7 @@ pub struct Draft {
     pub name_auto: bool,
     /// Shown beside the previous question (same line on the page).
     pub beside: bool,
+    pub group_columns: Option<usize>,
     /// Where the field is on the page (kept as Epi Info keeps it).
     pub top: f64,
     pub left: f64,
@@ -121,6 +122,7 @@ impl Draft {
             name_auto: true,
             focus: true,
             beside: false,
+            group_columns: None,
             top: 0.0,
             left: 0.0,
         }
@@ -183,6 +185,7 @@ impl Draft {
             required: d.required,
             read_only: d.read_only,
             repeat_last: d.repeat_last,
+            group_columns: d.group_columns,
             lower: d.lower.clone().unwrap_or_default(),
             upper: d.upper.clone().unwrap_or_default(),
             max_length: d.max_length.map(|m| m.to_string()).unwrap_or_default(),
@@ -266,6 +269,7 @@ impl Draft {
                 }
             }
             FieldType::Group => {
+                d.group_columns = self.group_columns;
                 d.choices = self.choices.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect();
                 if d.choices.is_empty() {
                     return Err("tick the questions that go in the box".into());
@@ -825,7 +829,17 @@ pub fn editor(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer) {
         ui.label("Type");
         egui::ComboBox::from_id_salt("kind").width(220.0).selected_text(d.draft.kind.label()).show_ui(ui, |ui| {
             for k in FieldType::ALL {
-                ui.selectable_value(&mut d.draft.kind, k, k.label());
+                let icon = match k {
+                    FieldType::Number | FieldType::AutoId => "#",
+                    FieldType::Date | FieldType::Time | FieldType::DateTime => "◷",
+                    FieldType::Group | FieldType::Grid => "▦",
+                    FieldType::YesNo | FieldType::Checkbox => "☑",
+                    FieldType::Related | FieldType::Mirror => "→",
+                    FieldType::LegalValues | FieldType::Codes | FieldType::CommentLegal | FieldType::Option => "≡",
+                    FieldType::Image => "▣",
+                    _ => "Aa",
+                };
+                ui.selectable_value(&mut d.draft.kind, k, format!("{icon}  {}", k.label()));
             }
         });
         ui.end_row();
@@ -931,6 +945,14 @@ pub fn editor(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer) {
                 ui.end_row();
             }
             FieldType::Group => {
+                ui.label("Columns");
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut d.draft.group_columns, None, "As arranged");
+                    for n in 1..=3 {
+                        ui.selectable_value(&mut d.draft.group_columns, Some(n), n.to_string());
+                    }
+                });
+                ui.end_row();
                 ui.label("In the box");
                 ui.vertical(|ui| {
                     let page_id = form.pages.get(d.page).map(|p| p.page_id);

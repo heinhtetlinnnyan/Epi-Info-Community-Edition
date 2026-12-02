@@ -169,6 +169,7 @@ pub struct FieldDef {
     pub upper: Option<String>,
     pub max_length: Option<u32>,
     /// Option / legal values / comment legal choices, in order.
+    pub group_columns: Option<usize>,
     pub choices: Vec<String>,
     /// A new record starts with the last record's value (Epi Info's
     /// "Repeat last value"): the same village, interviewer, date…
@@ -214,6 +215,7 @@ impl FieldDef {
             lower: None,
             upper: None,
             max_length: None,
+            group_columns: None,
             choices: Vec::new(),
             repeat_last: false,
             top: 0.0,
@@ -925,6 +927,7 @@ impl Project {
                     lower: opt(&r[8]),
                     upper: opt(&r[9]),
                     max_length: r[10].int().filter(|x| *x > 0).and_then(|x| u32::try_from(x).ok()),
+                    group_columns: list.as_deref().and_then(|v| v.split_once("||columns=")).and_then(|(_, n)| n.parse().ok()).filter(|n| (1..=3).contains(n)),
                     choices,
                     repeat_last: r[19].int().unwrap_or(0) != 0,
                     mirror_of: if kind == FieldType::Mirror { r[21].text() } else { None },
@@ -1307,6 +1310,7 @@ impl Project {
     /// the code table for legal values / comment legal.
     fn store_choices(&self, form: &str, def: &FieldDef) -> Result<(Option<String>, Option<String>, Option<String>), DataError> {
         Ok(match def.kind {
+            FieldType::Group if def.group_columns.is_some() => (Some(format!("{}||columns={}", def.choices.join(","), def.group_columns.unwrap_or(1))), None, None),
             FieldType::Option | FieldType::Group => (Some(def.choices.join(",")), None, None),
             FieldType::LegalValues | FieldType::CommentLegal => {
                 let table = format!("code{form}{}", def.name).to_lowercase();
