@@ -1,0 +1,9 @@
+WHO child growth tables are © World Health Organization. This independent
+rebuild is not made or endorsed by CDC or WHO. The original tables are
+included unmodified for non-commercial public-health use under WHO's
+terms. They are not covered by Apache-2.0. Commercial redistributors
+must check WHO's terms or remove the tables.
+https://www.who.int/tools/child-growth-standards/standards
+https://www.who.int/tools/growth-reference-data-for-5to19-years
+https://www.who.int/about/policies/publishing/data-policy/terms-and-conditions
+https://www.who.int/about/policies/publishing/copyright

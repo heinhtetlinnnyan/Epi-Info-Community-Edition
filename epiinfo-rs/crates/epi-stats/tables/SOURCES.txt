@@ -1,0 +1,36 @@
+Epi Info Sieben is an independent rebuild. CDC has not made or endorsed it.
+
+Original reference files; the three SHA256SUMS files pin the downloaded bytes.
+
+who2006/wfa-boys-zscore-expanded-tables.xlsx https://cdn.who.int/media/docs/default-source/child-growth/child-growth-standards/indicators/weight-for-age/expanded-tables/wfa-boys-zscore-expanded-tables.xlsx
+who2006/lhfa-girls-zscore-expanded-tables.xlsx https://cdn.who.int/media/docs/default-source/child-growth/child-growth-standards/indicators/length-height-for-age/expandable-tables/lhfa-girls-zscore-expanded-tables.xlsx
+who2006/lhfa-boys-zscore-expanded-tables.xlsx https://cdn.who.int/media/docs/default-source/child-growth/child-growth-standards/indicators/length-height-for-age/expandable-tables/lhfa-boys-zscore-expanded-tables.xlsx
+who2006/wfl-girls-zscore-expanded-table.xlsx https://cdn.who.int/media/docs/default-source/child-growth/child-growth-standards/indicators/weight-for-length-height/expanded-tables/wfl-girls-zscore-expanded-table.xlsx
+who2006/wfl-boys-zscore-expanded-table.xlsx https://cdn.who.int/media/docs/default-source/child-growth/child-growth-standards/indicators/weight-for-length-height/expanded-tables/wfl-boys-zscore-expanded-table.xlsx
+who2006/wfh-girls-zscore-expanded-tables.xlsx https://cdn.who.int/media/docs/default-source/child-growth/child-growth-standards/indicators/weight-for-length-height/expanded-tables/wfh-girls-zscore-expanded-tables.xlsx
+who2006/wfh-boys-zscore-expanded-tables.xlsx https://cdn.who.int/media/docs/default-source/child-growth/child-growth-standards/indicators/weight-for-length-height/expanded-tables/wfh-boys-zscore-expanded-tables.xlsx
+who2006/wfa-girls-zscore-expanded-tables.xlsx https://cdn.who.int/media/docs/default-source/child-growth/child-growth-standards/indicators/weight-for-age/expanded-tables/wfa-girls-zscore-expanded-tables.xlsx
+who2006/hcfa-girls-zscore-expanded-tables.xlsx https://cdn.who.int/media/docs/default-source/child-growth/child-growth-standards/indicators/head-circumference-for-age/expanded-tables/hcfa-girls-zscore-expanded-tables.xlsx
+who2006/hcfa-boys-zscore-expanded-tables.xlsx https://cdn.who.int/media/docs/default-source/child-growth/child-growth-standards/indicators/head-circumference-for-age/expanded-tables/hcfa-boys-zscore-expanded-tables.xlsx
+who2006/acfa-girls-zscore-expanded-tables.xlsx https://cdn.who.int/media/docs/default-source/child-growth/child-growth-standards/indicators/arm-circumference-for-age/expanded-tables/acfa-girls-zscore-expanded-tables.xlsx
+who2006/acfa-boys-zscore-expanded-tables.xlsx https://cdn.who.int/media/docs/default-source/child-growth/child-growth-standards/indicators/arm-circumference-for-age/expanded-tables/acfa-boys-zscore-expanded-tables.xlsx
+who2006/tsfa-girls-zscore-expanded-tables.xlsx https://cdn.who.int/media/docs/default-source/child-growth/child-growth-standards/indicators/triceps-skinfold-for-age/expanded-tables/tsfa-girls-zscore-expanded-tables.xlsx
+who2006/tsfa-boys-zscore-expanded-tables.xlsx https://cdn.who.int/media/docs/default-source/child-growth/child-growth-standards/indicators/triceps-skinfold-for-age/expanded-tables/tsfa-boys-zscore-expanded-tables.xlsx
+who2006/ssfa-girls-zscore-expanded-table.xlsx https://cdn.who.int/media/docs/default-source/child-growth/child-growth-standards/indicators/subscapular-skinfold-for-age/expanded-tables/ssfa-girls-zscore-expanded-table.xlsx
+who2006/ssfa-boys-zscore-expanded-table.xlsx https://cdn.who.int/media/docs/default-source/child-growth/child-growth-standards/indicators/subscapular-skinfold-for-age/expanded-tables/ssfa-boys-zscore-expanded-table.xlsx
+who2006/bfa-girls-zscore-expanded-tables.xlsx https://cdn.who.int/media/docs/default-source/child-growth/child-growth-standards/indicators/body-mass-index-for-age/expanded-tables/bfa-girls-zscore-expanded-tables.xlsx
+who2006/bfa-boys-zscore-expanded-tables.xlsx https://cdn.who.int/media/docs/default-source/child-growth/child-growth-standards/indicators/body-mass-index-for-age/expanded-tables/bfa-boys-zscore-expanded-tables.xlsx
+who2007/hfa-girls-z-who-2007-exp.xlsx https://cdn.who.int/media/docs/default-source/child-growth/growth-reference-5-19-years/height-for-age-%285-19-years%29/hfa-girls-z-who-2007-exp.xlsx
+who2007/hfa-boys-z-who-2007-exp.xlsx https://cdn.who.int/media/docs/default-source/child-growth/growth-reference-5-19-years/height-for-age-%285-19-years%29/hfa-boys-z-who-2007-exp.xlsx
+who2007/bmi-girls-z-who-2007-exp.xlsx https://cdn.who.int/media/docs/default-source/child-growth/growth-reference-5-19-years/bmi-for-age-%285-19-years%29/bmi-girls-z-who-2007-exp.xlsx
+who2007/bmi-boys-z-who-2007-exp.xlsx https://cdn.who.int/media/docs/default-source/child-growth/growth-reference-5-19-years/bmi-for-age-%285-19-years%29/bmi-boys-z-who-2007-exp.xlsx
+who2007/wfa-girls-z-who-2007-exp.xlsx https://cdn.who.int/media/docs/default-source/child-growth/growth-reference-5-19-years/weight-for-age-%285-10-years%29/hfa-girls-z-who-2007-exp_7ea58763-36a2-436d-bef0-7fcfbadd2820.xlsx
+who2007/wfa-boys-z-who-2007-exp.xlsx https://cdn.who.int/media/docs/default-source/child-growth/growth-reference-5-19-years/weight-for-age-%285-10-years%29/hfa-boys-z-who-2007-exp_0ff9c43c-8cc0-4c23-9fc6-81290675e08b.xlsx
+cdc2000/wtage.csv https://www.cdc.gov/growthcharts/data/zscore/wtage.csv
+cdc2000/statage.csv https://www.cdc.gov/growthcharts/data/zscore/statage.csv
+cdc2000/bmiagerev.csv https://www.cdc.gov/growthcharts/data/zscore/bmiagerev.csv
+cdc2000/wtageinf.csv https://www.cdc.gov/growthcharts/data/zscore/wtageinf.csv
+cdc2000/lenageinf.csv https://www.cdc.gov/growthcharts/data/zscore/lenageinf.csv
+cdc2000/wtleninf.csv https://www.cdc.gov/growthcharts/data/zscore/wtleninf.csv
+cdc2000/hcageinf.csv https://www.cdc.gov/growthcharts/data/zscore/hcageinf.csv
+cdc2000/wtstat.csv https://www.cdc.gov/growthcharts/data/zscore/wtstat.csv

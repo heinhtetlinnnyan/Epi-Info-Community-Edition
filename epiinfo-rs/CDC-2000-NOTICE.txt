@@ -1,0 +1,6 @@
+CDC 2000 growth charts. Source: U.S. Centers for Disease Control and
+Prevention, National Center for Health Statistics. The published CSV
+tables are public domain and included unmodified. Epi Info Sieben is
+an independent rebuild. CDC has not made, reviewed or endorsed it.
+https://www.cdc.gov/growthcharts/cdc-data-files.htm
+https://www.cdc.gov/other/agencymaterials.html

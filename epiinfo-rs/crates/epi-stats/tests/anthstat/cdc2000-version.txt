@@ -1,0 +1,4 @@
+R version 4.5.2 (2025-10-31)
+CDC 2000 published P3/P50/P97; months or cm, kg or cm or BMI (kg/m2).
+https://www.cdc.gov/growthcharts/cdc-data-files.htm
+Original table versions pinned in tables/cdc2000/SHA256SUMS.

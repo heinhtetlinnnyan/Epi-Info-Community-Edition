@@ -307,9 +307,11 @@ impl App {
         };
         let back = Back { form: e.form.name.clone(), parent: e.parent.clone(), record: gid.clone(), title: format!("{} {}", e.form.name, e.position_text().to_lowercase()) };
         let e = self.entry.take().unwrap();
+        let parent_values=e.parent_values();
         let project = e.project;
         match Entry::open_with(project, &target, Some(gid)) {
-            Ok(child) => {
+            Ok(mut child) => {
+                child.inherit_parent(parent_values);
                 self.status = format!("{title}: {} record(s) for this {}", child.records.len(), back.form);
                 self.trail.push(back);
                 self.entry = Some(child);
@@ -818,7 +820,7 @@ impl App {
             self.cc_goto = out.goto.or(self.cc_goto.take());
             None
         };
-        if let Some(p) = out.problems.first() {
+        if let Some(p) = out.problems.first().or(out.notes.first()) {
             self.status = format!("Check code: {p}");
         }
         if let Some(t) = goto {

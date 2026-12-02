@@ -550,6 +550,8 @@ pub struct Effects {
     pub new_record: bool,
     pub save_record: bool,
     pub goto_form: Option<String>,
+    /// A calculated missing value can carry a reference-range explanation.
+    pub notes: Vec<String>,
     /// Statements that could not run (why).
     pub problems: Vec<String>,
 }
@@ -618,7 +620,7 @@ fn exec(p: &Program, body: &[Stmt], rec: &mut Record, fx: &mut Effects, depth: u
             }
             Stmt::Assign { field, expr } => {
                 let d = rec.dataset();
-                match eval(expr, &d, 0) {
+                match epi_analysis::program::eval_with_notes(expr, &d, 0, &mut |s| fx.notes.push(format!("{field}: {s}"))) {
                     Ok(v) => {
                         if let Some(i) = rec.field(field) {
                             let kind = rec.form.fields[i].def.kind;

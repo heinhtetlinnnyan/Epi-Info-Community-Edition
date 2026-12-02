@@ -390,13 +390,15 @@ impl Session {
             Stmt::Assign { name, expr } => {
                 let d = self.data(line)?;
                 let sel = self.selection();
+                let mut notes = std::collections::BTreeSet::new();
                 let mut vals: Vec<Option<Val>> = vec![None; d.rows()];
                 for i in 0..d.rows() {
                     if sel[i] && mask[i] {
-                        vals[i] = Some(eval(expr, d, i).map_err(|m| fail(m))?);
+                        vals[i] = Some(eval_with_notes(expr, d, i, &mut |s| { notes.insert(s.to_owned()); }).map_err(|m| fail(m))?);
                     }
                 }
                 self.store(name, vals).map_err(|m| fail(m))?;
+                for message in notes { self.say(format!("{name}: {message}\n")); }
             }
             Stmt::If { cond, then, otherwise } => {
                 let d = self.data(line)?;
@@ -1348,6 +1350,11 @@ fn like(text: &str, pat: &str) -> bool {
 
 /// Evaluate an expression for record `i`.
 pub fn eval(e: &Expr, d: &Dataset, i: usize) -> Result<Val, String> {
+    eval_with_notes(e, d, i, &mut |_| {})
+}
+
+/// Retain missing-value explanations when a caller can show them to the user.
+pub fn eval_with_notes(e: &Expr, d: &Dataset, i: usize, note: &mut dyn FnMut(&str)) -> Result<Val, String> {
     Ok(match e {
         Expr::Num(x) => Val::Num(*x),
         Expr::Str(s) => Val::Text(s.clone()),
@@ -1357,25 +1364,25 @@ pub fn eval(e: &Expr, d: &Dataset, i: usize) -> Result<Val, String> {
         Expr::Var(name) => match d.column(name) {
             Some(c) => value_of(&c.data, i),
             // Epi Info writes these without brackets
-            None if name.eq_ignore_ascii_case("SYSTEMDATE") => call("SYSTEMDATE", &[])?,
-            None if name.eq_ignore_ascii_case("SYSTEMTIME") => call("SYSTEMTIME", &[])?,
+            None if name.eq_ignore_ascii_case("SYSTEMDATE") => call("SYSTEMDATE", &[], note)?,
+            None if name.eq_ignore_ascii_case("SYSTEMTIME") => call("SYSTEMTIME", &[], note)?,
             None => return Err(format!("there is no variable called \"{name}\"")),
         },
-        Expr::Neg(x) => match eval(x, d, i)? {
+        Expr::Neg(x) => match eval_with_notes(x, d, i, note)? {
             Val::Missing => Val::Missing,
             v => Val::Num(-num(&v).ok_or_else(|| format!("cannot negate {}", show(&v)))?),
         },
-        Expr::Not(x) => match eval(x, d, i)? {
+        Expr::Not(x) => match eval_with_notes(x, d, i, note)? {
             Val::Missing => Val::Missing,
             v => Val::Bool(!truthy(&v)),
         },
         Expr::Bin(op, l, r) => {
-            let (a, b) = (eval(l, d, i)?, eval(r, d, i)?);
+            let (a, b) = (eval_with_notes(l, d, i, note)?, eval_with_notes(r, d, i, note)?);
             binary(*op, a, b)?
         }
         Expr::Call(f, args) => {
-            let vals: Vec<Val> = args.iter().map(|a| eval(a, d, i)).collect::<Result<_, _>>()?;
-            call(f, &vals)?
+            let vals: Vec<Val> = args.iter().map(|a| eval_with_notes(a, d, i, note)).collect::<Result<_, _>>()?;
+            call(f, &vals, note)?
         }
     })
 }
@@ -1446,7 +1453,7 @@ fn binary(op: BinOp, a: Val, b: Val) -> Result<Val, String> {
 }
 
 /// Epi Info functions.
-fn call(f: &str, a: &[Val]) -> Result<Val, String> {
+fn call(f: &str, a: &[Val], note: &mut dyn FnMut(&str)) -> Result<Val, String> {
     let argc = |n: usize| if a.len() == n { Ok(()) } else { Err(format!("{f}() takes {n} value{}", if n == 1 { "" } else { "s" })) };
     if a.iter().any(|v| matches!(v, Val::Missing)) && f != "SYSTEMDATE" && f != "SYSTEMTIME" {
         return Ok(Val::Missing);
@@ -1454,6 +1461,43 @@ fn call(f: &str, a: &[Val]) -> Result<Val, String> {
     let n = |v: &Val| num(v).ok_or_else(|| format!("{f}(): {} is not a number", show(v)));
     let dt = |v: &Val| as_datetime(v).ok_or_else(|| format!("{f}(): {} is not a date", show(v)));
     Ok(match f {
+        "ZSCORE" => {
+            argc(5)?;
+            use epi_stats::anthstat::{enter, Missing, Sex};
+            let number = |v: &Val| match v { Val::Text(t) => t.trim().parse::<f64>().ok(), _ => num(v) };
+            let (Some(x), Some(key)) = (number(&a[2]), number(&a[3])) else {
+                note("ZSCORE needs numeric measurements.");
+                return Ok(Val::Missing);
+            };
+            let sex = match number(&a[4]) {
+                Some(1.) => Sex::Boy,
+                Some(2.) => Sex::Girl,
+                _ => { note("ZSCORE needs sex code 1 or 2."); return Ok(Val::Missing); }
+            };
+            let reference = show_text(&a[0]);
+            let metric = show_text(&a[1]);
+            match enter::score(&reference, &metric, x, key, sex)? {
+                Some(z) => Val::Num(z),
+                None => {
+                    if ["WHO 2007", "WHO GROWTH REFERENCE"].iter().any(|r| reference.trim().eq_ignore_ascii_case(r)) && (0.0..61.).contains(&key) {
+                        note(Missing::UseWho2006.message());
+                    } else {
+                        note(&format!("No applicable {reference} row for {metric}. Check the indicator, units and reference range."));
+                    }
+                    Val::Missing
+                }
+            }
+        }
+        "PFROMZ" => {
+            argc(1)?;
+            let z=match &a[0] {Val::Text(t)=>t.trim().parse().ok(),v=>num(v)};
+            z.and_then(epi_stats::anthstat::enter::percentile).map_or(Val::Missing,Val::Num)
+        }
+        "FORMAT" => {
+            argc(2)?;
+            if !show_text(&a[1]).eq_ignore_ascii_case("Fixed") {return Err("FORMAT expects Fixed".into());}
+            Val::Text(format!("{:.2}",n(&a[0])?))
+        }
         "HOURS" | "MINUTES" | "SECONDS" | "DAYS" => {
             argc(2)?;
             let s = (dt(&a[1])?.seconds - dt(&a[0])?.seconds) as f64;

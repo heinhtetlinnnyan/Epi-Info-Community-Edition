@@ -85,6 +85,12 @@ GRAPH ONSET GRAPHTYPE="Epi Curve" INTERVAL="1 day"</pre>
 <h2 id="statcalc">StatCalc</h2>
 <p>Calculators for summary numbers: sample size for a survey, a cohort or a case-control study; 2×2 tables with strata; chi-square for trend; Poisson; binomial; matched pairs. Results change as you type.</p>
 
+<h3>Nutritional anthropometry</h3>
+<p>Choose a reference and sex, then enter age in days or months, or the birth and visit dates. Enter the measured weight and length or height in the displayed units. Select the measurement position and record oedema. Each result shows the z-score, percentile and plausibility flag. A flagged score stays visible for review.</p>
+<p>WHO 2007 starts at 61 months. Use WHO 2006 for younger children through day 1856. Before nine months, a standing measurement keeps its recorded value, following anthro 1.1.0. From nine months through day 730, add 0.7 cm to standing height. From day 731, subtract 0.7 cm from recumbent length. The calculator shows the adjusted measurement. CDC age scores use completed-month bins.</p>
+<p>For saved Nutrition visits, open the child in Enter and choose Enter Measurement Data. Enter and Analysis accept <code>ZSCORE("CDC 2000", "BMI", BMI, AgeMonths, Gender)</code> and <code>PFROMZ(BMIZ)</code>. Sex codes are 1 for male and 2 for female. A missing score can mean an unavailable measurement, sex or reference row.</p>
+<p>CDC 2000 tables are public domain, credited to CDC/NCHS. WHO tables are © WHO and used under WHO’s terms for non-commercial public-health purposes. WHO does not endorse this program. Apache-2.0 does not cover the WHO tables. Commercial redistributors must check WHO’s terms or remove the tables. Both notices accompany the download.</p>
+
 <h2 id="files">Your files</h2>
 <p>Projects and output go in <code>Documents/EpiInfo</code>. In the portable Windows copy (with <code>portable.txt</code> beside the programs), everything goes in its <code>Data</code> folder instead, and nothing is written elsewhere on the computer: copy the whole folder to move it.</p>
 <p>A project is one <code>.db</code> file in Epi Info 7's layout. Back it up like any file.</p>

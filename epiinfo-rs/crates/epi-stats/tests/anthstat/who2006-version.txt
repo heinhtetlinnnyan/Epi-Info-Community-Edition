@@ -1,0 +1,3 @@
+R version 4.5.2 (2025-10-31)
+anthro 1.1.0
+Inputs: sex 1 male 2 female; days, kg, cm; L recumbent H standing.

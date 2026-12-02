@@ -5,6 +5,7 @@
 //! Replaces `StatCalc/` (WinForms + WPF menu). The menu lists the same eight
 //! calculators as Epi Info 7.
 
+mod anthstat;
 mod binomial;
 mod case_control;
 mod cohort;
@@ -30,10 +31,11 @@ enum Calculator {
     Poisson,
     Binomial,
     MatchedPair,
+    AnthStat,
 }
 
 impl Calculator {
-    const ALL: [Calculator; 8] = [
+    const ALL: [Calculator; 9] = [
         Calculator::PopulationSurvey,
         Calculator::Cohort,
         Calculator::UnmatchedCaseControl,
@@ -42,6 +44,7 @@ impl Calculator {
         Calculator::Poisson,
         Calculator::Binomial,
         Calculator::MatchedPair,
+        Calculator::AnthStat,
     ];
 
     fn label(self) -> &'static str {
@@ -54,6 +57,7 @@ impl Calculator {
             Calculator::Poisson => "Poisson (rare event vs. std.)",
             Calculator::Binomial => "Binomial (proportion vs. std.)",
             Calculator::MatchedPair => "Matched pair case-control",
+            Calculator::AnthStat => "Nutritional anthropometry",
         }
     }
 
@@ -62,6 +66,7 @@ impl Calculator {
             Calculator::PopulationSurvey | Calculator::Cohort | Calculator::UnmatchedCaseControl => {
                 "Sample size and power"
             }
+            Calculator::AnthStat => "Child growth",
             _ => "Analysis of summary data",
         }
     }
@@ -69,6 +74,7 @@ impl Calculator {
 
 struct StatCalcApp {
     current: Calculator,
+    anthstat: anthstat::Panel,
     two_by_two: two_by_two::TwoByTwoPanel,
     population_survey: population_survey::PopulationSurveyPanel,
     cohort: cohort::CohortPanel,
@@ -95,6 +101,7 @@ impl StatCalcApp {
     fn new(shot: Option<PathBuf>, start: Option<Calculator>) -> Self {
         let mut app = Self {
             current: Calculator::TwoByTwo,
+            anthstat: Default::default(),
             two_by_two: Default::default(),
             population_survey: Default::default(),
             cohort: Default::default(),
@@ -112,6 +119,7 @@ impl StatCalcApp {
             }),
         };
         if app.shot.is_some() {
+            app.anthstat = anthstat::Panel::example();
             app.two_by_two.fill_example();
             app.trend.fill_example();
         }
@@ -195,6 +203,7 @@ impl eframe::App for StatCalcApp {
                 Calculator::Poisson => self.poisson.ui(ui),
                 Calculator::Binomial => self.binomial.ui(ui),
                 Calculator::MatchedPair => self.matched_pair.ui(ui),
+                Calculator::AnthStat => self.anthstat.ui(ui),
             });
         });
     }
@@ -225,7 +234,7 @@ fn main() -> eframe::Result {
                     _ => None,
                 }
             }
-            // --open <n>: start on the n-th calculator in the menu (1-8).
+            // --open <n>: start on the n-th calculator in the menu (1-9).
             "--open" => {
                 start = args
                     .next()
