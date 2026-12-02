@@ -198,6 +198,18 @@ Help opens in the start window.
 Left out on purpose: Web Survey and the Android companion (online and
 mobile collection; this is a local tool). Maybe later: Data Packager.
 
+### Clinic and Analysis in 0.1.5
+
+The clinic starter uses the same fields, rules and related forms as Designer.
+The database enforces unique patient IDs. RegistrationDate anchors the
+patient’s age so later visits preserve the registration measurement.
+The clinic test enters a patient and visit, checks a failed save, and runs
+FREQ on the stored village and diagnosis codes.
+
+The list loader reads literal choices before Analysis infers column types.
+Box plot tests compare hinges, whiskers and outliers with fixtures from
+R’s `boxplot.stats`, including tied values and a single observation.
+
 ## 6. Rules for anyone working on it
 
 - Epi Info 7 is the reference. Read the guide chapter and CDC's code

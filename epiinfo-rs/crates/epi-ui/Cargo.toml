@@ -1,6 +1,6 @@
 [package]
 name = "epi-ui"
-description = "Shared look of the Epi Info Sieben windows: bundled fonts (Poppins, Lato) and text styles"
+description = "Shared look of the Epi Info Sieben windows: bundled fonts (Noto Sans and Noto Sans Myanmar) and text styles"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

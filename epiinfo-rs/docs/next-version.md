@@ -19,9 +19,10 @@ Nutrition project (one patient, many visits).
 | PatientName | Text | |
 | Sex | Coded list | `M- Male`, `F- Female` (codes stored, as Epi Info's comment-legal). |
 | DateOfBirth | Date, optional | When known, age is worked out from it. |
+| RegistrationDate | Date, required | Starts as today. |
 | AgeValue | Number | Age as told when the date of birth is not known. |
 | AgeUnit | List | `Years`, `Months`, `Days`. Children under 2 in months, babies under 1 month in days (WHO/IMCI practice). |
-| AgeYears, AgeMonths | Calculated numbers | From DateOfBirth and the visit date, else from AgeValue and AgeUnit. Analysis uses these, never the free pair. |
+| AgeYears, AgeMonths | Calculated numbers | Age at registration from DateOfBirth and RegistrationDate, else from AgeValue and AgeUnit. Analysis uses these, never the free pair. |
 | HeadVillage | Codes | Top level of the address list (village tract, or the local name for it). Choosing it narrows the next list. |
 | SubVillage | Codes | Narrowed by HeadVillage; narrows Village. |
 | Village | Codes | Narrowed by SubVillage; fills VillageID. |

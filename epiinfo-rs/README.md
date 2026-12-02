@@ -21,6 +21,13 @@ own code, R and CDC's sample projects.
   [HOW_WE_BUILT.md](HOW_WE_BUILT.md) for how it was made, measured against
   the Epi Info 7 user guide, and what to build next.
 
+## Draft release notes for 0.1.5
+
+- Start a clinic project with one Patients record per person and linked Visits. Patient IDs are unique. The patient form records age at registration, and the visit form keeps the clinician's words beside a reporting code.
+- Load list choices from CSV, XLSX or ODS in Designer. Preview the columns and add entries while keeping earlier choices.
+- Use Display to choose text size, theme and high contrast. Designer supports column groups. Dashboard has separate panels for defined variables and filters.
+- Analysis can summarize real variables, resize the variable list, and show frequency counts and exact 95% limits together. Analysis and Dashboard can draw grouped box plots.
+
 ## Release notes for 0.1.4
 
 Nutritional anthropometry scores a visit offline with WHO 2006, WHO 2007
@@ -139,8 +146,9 @@ StatCalc:
 
 ![StatCalc, Tables (2 x 2)](docs/statcalc-2x2.png)
 
-The fonts are Poppins and Lato. Burmese, Thai, Chinese and Arabic use the
-system's fonts and render correctly:
+The windows bundle Noto Sans and Noto Sans Myanmar. Additional scripts use system fonts where available.
+
+Earlier font sample:
 
 ![Font check](docs/statcalc-fonts.png)
 

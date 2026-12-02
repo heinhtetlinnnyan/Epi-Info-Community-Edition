@@ -11,6 +11,8 @@ Epi Info 7 with a new engine: Rust instead of Windows .NET. It runs on
 Windows, macOS and Linux, offline. Same forms, files and commands; every
 number checked against CDC's own code, R and CDC's sample projects.
 
+The draft 0.1.5 notes cover clinic registration and visits, editable choice lists, frequency tables and box plots.
+
 - **What's in it:** [`epiinfo-rs/README.md`](epiinfo-rs/README.md)
 - **Work on it:** [`epiinfo-rs/DEVELOPING.md`](epiinfo-rs/DEVELOPING.md)
 - **Download:** [Releases](../../releases)

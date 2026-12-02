@@ -28,7 +28,7 @@ OTHER MATERIAL
 
 - Growth references: WHO-NOTICE.txt and CDC-2000-NOTICE.txt state their terms.
 
-- Fonts: Lato and Poppins, under the SIL Open Font License 1.1
+- Fonts: Noto Sans and Noto Sans Myanmar, under the SIL Open Font License 1.1
   (crates/epi-ui/assets/fonts/OFL-*.txt).
 - Street maps, when chosen: tiles from OpenStreetMap, data © OpenStreetMap
   contributors, under the Open Database License; the credit is shown on
