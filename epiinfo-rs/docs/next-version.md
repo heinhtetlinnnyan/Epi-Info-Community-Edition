@@ -1,0 +1,82 @@
+# Next version (after 0.1.4)
+
+Epi Info Sieben is an independent rebuild. CDC has not made, reviewed or endorsed it.
+
+Goal: a usable field tool for clinics and community programmes. Work in
+small commits, each tested, as before.
+
+## 1. Clinic template (ready-made, fully editable)
+
+A template people add and then change: rename, add, remove fields, edit
+lists and rules. Two forms in one project, linked as Epi Info 7 links its
+Nutrition project (one patient, many visits).
+
+**Patients** — one record per person
+
+| Field | Type | Notes |
+|---|---|---|
+| PatientID | Uppercase text, required | The clinic's own ID, searched with Find. Must be unique in the form (check before saving). |
+| PatientName | Text | |
+| Sex | Coded list | `M- Male`, `F- Female` (codes stored, as Epi Info's comment-legal). |
+| DateOfBirth | Date, optional | When known, age is worked out from it. |
+| AgeValue | Number | Age as told when the date of birth is not known. |
+| AgeUnit | List | `Years`, `Months`, `Days`. Children under 2 in months, babies under 1 month in days (WHO/IMCI practice). |
+| AgeYears, AgeMonths | Calculated numbers | From DateOfBirth and the visit date, else from AgeValue and AgeUnit. Analysis uses these, never the free pair. |
+| HeadVillage | Codes | Top level of the address list (village tract, or the local name for it). Choosing it narrows the next list. |
+| SubVillage | Codes | Narrowed by HeadVillage; narrows Village. |
+| Village | Codes | Narrowed by SubVillage; fills VillageID. |
+| VillageID | Text, filled | The code for analysis and maps (stable even if a name is spelled differently). |
+| Visits | Related form button | Opens this patient's visits. |
+
+**Visits** — many per patient, linked to the patient record
+
+| Field | Type | Notes |
+|---|---|---|
+| VisitDate | Date, required | Starts as today. |
+| ChiefComplaint | Multiline text | Free text, as said. |
+| DiagnosisCode | Codes | Fills DiagnosisName. A visit can have one main diagnosis; a second optional pair can be added by the user. |
+| DiagnosisName | Text, filled | |
+| FollowUpDate | Date, optional | Check: on or after VisitDate. |
+| Notes | Multiline text | |
+
+The address and diagnosis lists ship as short examples, meant to be
+replaced with the programme's own lists (see 2).
+
+What this gives for analysis: by place (VillageID, and up the hierarchy),
+by disease (DiagnosisCode), and over time per patient (PatientID through
+the visits). A malaria programme adds its own fields (RDT result,
+species, treatment) to Visits.
+
+## 2. Load lists from a file
+
+In the Form Designer, for list and Codes fields: **Load from file…**
+(`.csv`, `.xlsx`, `.ods`), choose the column(s), preview, then load.
+Loading again **adds new entries and keeps existing ones**, so old
+records stay valid. Deleting entries stays manual; the guidance is to
+rename an outdated entry (for example "… (old code)") rather than delete it.
+
+## 3. Small fixes and loose ends
+
+From the reviews of 0.1.4 (all open, none blocking):
+
+- An existing record's opening check-code rules (Record/Page Before) can
+  mark it changed just by viewing it; check what Epi Info 7 does first.
+- Renaming a field does not update a form's own Epi Info check code; warn
+  the designer which lines need attention.
+- Check code: bracketed names in ASSIGN/CLEAR targets; a block written
+  twice (only the first runs); compare with CDC fixtures.
+- Check code not yet run: AUTOSEARCH (useful for duplicate PatientID),
+  QUIT, DIALOG that asks for a value, EXECUTE, GEOCODE (needs a
+  user-chosen provider and consent).
+- Dashboard recodes: overlapping ranges (last one wins); compare with
+  Epi Info.
+- Location picker: a street map underneath (opt-in, needs internet once);
+  accept more `.prj` spellings of WGS84 for shapefiles.
+- Dashboard growth chart for one child's visits (AnthStat, optional).
+- Run the Windows and macOS downloads on real machines; record the
+  Windows speed comparison (protocol in DEVELOPING.md).
+
+## 4. Later
+
+Data Packager (maybe), translations (Burmese first welcome), more
+databases. Web Survey and the Android companion stay out on purpose.

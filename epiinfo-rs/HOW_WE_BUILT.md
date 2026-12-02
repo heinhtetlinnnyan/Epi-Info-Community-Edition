@@ -173,6 +173,9 @@ overlap, the last matching row wins (`EpiDashboard/Rules/Rule_Recode.cs`).
 
 ## 5. Where to focus next
 
+The plan for the next version (clinic template, loading lists from a
+file, small fixes) is in [docs/next-version.md](docs/next-version.md).
+
 In order of value to someone in the field. Each item names the guide
 chapter and the CDC code to read first.
 
