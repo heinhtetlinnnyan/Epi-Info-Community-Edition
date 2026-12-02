@@ -218,6 +218,7 @@ pub struct WriteD {
 pub enum Dialog {
     Read(ReadD),
     Freq(FreqD),
+    Summarize { mean: String, group: String, table: String },
     Tables(TablesD),
     Means(MeansD),
     Logistic(ModelD),
@@ -236,6 +237,7 @@ impl Dialog {
     pub fn for_command(label: &str) -> Option<Dialog> {
         Some(match label {
             "READ" => Dialog::Read(ReadD::default()),
+            "SUMMARIZE" => Dialog::Summarize { mean: String::new(), group: String::new(), table: "Summary".into() },
             "FREQ" => Dialog::Freq(FreqD::default()),
             "TABLES" => Dialog::Tables(TablesD::default()),
             "MEANS" => Dialog::Means(MeansD::default()),
@@ -258,6 +260,7 @@ impl Dialog {
     pub fn title(&self) -> &'static str {
         match self {
             Dialog::Read(_) => "READ: open data",
+            Dialog::Summarize { .. } => "SUMMARIZE: count records",
             Dialog::Freq(_) => "FREQ: frequencies",
             Dialog::Tables(_) => "TABLES: cross-tabulation",
             Dialog::Means(_) => "MEANS",
@@ -280,6 +283,11 @@ impl Dialog {
                 need(&d.path, "a file")?;
                 let part = if d.part.is_empty() { String::new() } else { format!(":{}", q(&d.part)) };
                 Ok(format!("READ {{{}}}{part}", d.path.trim()))
+            }
+            Dialog::Summarize { mean, group, table } => {
+                need(table, "a name for the summary table")?;
+                let average = if mean.is_empty() { String::new() } else { format!(", Mean::AVG({})", q(mean)) };
+                Ok(format!("SUMMARIZE N::COUNT(){average} TO {}{}", q(table.trim()), opt_strata(group)))
             }
             Dialog::Freq(d) => {
                 if d.vars.is_empty() {
@@ -402,6 +410,17 @@ impl Dialog {
                     ui.label(egui::RichText::new(&d.note).weak());
                     ui.end_row();
                 }
+            }
+            Dialog::Summarize { mean, group, table } => {
+                ui.label("Group by");
+                combo(ui, "summary-group", group, &vars.names(any), true);
+                ui.end_row();
+                ui.label("Also average");
+                combo(ui, "summary-mean", mean, &vars.names(numeric), true);
+                ui.end_row();
+                ui.label("Output table");
+                ui.text_edit_singleline(table);
+                ui.end_row();
             }
             Dialog::Freq(d) => {
                 ui.label("Variables");
