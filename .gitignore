@@ -313,3 +313,7 @@ OpenCover/
 
 
 /setup-log.txt
+
+# saved Analysis output pages (local results, not source)
+epiinfo-rs/*-output.html
+epiinfo-rs/analysis-output*.html
