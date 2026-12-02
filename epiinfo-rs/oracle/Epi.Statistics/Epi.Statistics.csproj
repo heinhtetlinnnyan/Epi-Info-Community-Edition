@@ -8,10 +8,10 @@
   </PropertyGroup>
   <ItemGroup>
     <!-- Only the self-contained files (SharedResources, pmccTable, SingleMxN); the rest of Epi.Statistics needs R.NET and Epi.Core. -->
-    <Compile Include="../../../Epi.Statistics/SharedResources.cs" Link="SharedResources.cs" />
-    <Compile Include="../../../Epi.Statistics/pmccTable.cs" Link="pmccTable.cs" />
-    <Compile Include="../../../Epi.Statistics/SingleMxN.cs" Link="SingleMxN.cs" />
-    <Compile Include="../../../Epi.Statistics/Single2x2.cs" Link="Single2x2.cs" />
+    <Compile Include="../../../cdc-epi-info-7/Epi.Statistics/SharedResources.cs" Link="SharedResources.cs" />
+    <Compile Include="../../../cdc-epi-info-7/Epi.Statistics/pmccTable.cs" Link="pmccTable.cs" />
+    <Compile Include="../../../cdc-epi-info-7/Epi.Statistics/SingleMxN.cs" Link="SingleMxN.cs" />
+    <Compile Include="../../../cdc-epi-info-7/Epi.Statistics/Single2x2.cs" Link="Single2x2.cs" />
     <Compile Include="RDotNetShim.cs" />
   </ItemGroup>
 </Project>

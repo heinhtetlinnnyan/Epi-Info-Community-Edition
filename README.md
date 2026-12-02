@@ -15,8 +15,13 @@ number checked against CDC's own code, R and CDC's sample projects.
 - **Work on it:** [`epiinfo-rs/DEVELOPING.md`](epiinfo-rs/DEVELOPING.md)
 - **Download:** [Releases](../../releases)
 
-Below is CDC's original README. The C# and VB.NET code in this repository is
-CDC's original Epi Info 7, kept as the reference (`master` is unchanged).
+The repository has two parts:
+
+- `epiinfo-rs/` — Epi Info Sieben, the Rust rebuild.
+- `cdc-epi-info-7/` — CDC's original Epi Info 7 (C# and VB.NET), unchanged,
+  kept as the reference. The `master` branch holds it as CDC published it.
+
+Below is CDC's original README.
 
 ---
 

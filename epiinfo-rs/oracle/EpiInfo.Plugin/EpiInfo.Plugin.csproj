@@ -7,6 +7,6 @@
     <ImplicitUsings>disable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../../EpiInfoPlugin/*.cs" Exclude="../../../EpiInfoPlugin/IEnterInterpreterHost.cs;../../../EpiInfoPlugin/IEnterInterpreter.cs" />
+    <Compile Include="../../../cdc-epi-info-7/EpiInfoPlugin/*.cs" Exclude="../../../cdc-epi-info-7/EpiInfoPlugin/IEnterInterpreterHost.cs;../../../cdc-epi-info-7/EpiInfoPlugin/IEnterInterpreter.cs" />
   </ItemGroup>
 </Project>

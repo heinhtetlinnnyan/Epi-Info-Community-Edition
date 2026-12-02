@@ -81,8 +81,8 @@ Every feature goes through the same five questions, in this order.
 
 1. **What does Epi Info 7 really do?** Read the user guide chapter, then
    read CDC's C# or VB.NET. The code is the specification; the guide
-   says what the code is for. Both are in the repository (`master` is
-   CDC's code, unchanged).
+   says what the code is for. The code is in `cdc-epi-info-7/` (CDC's
+   original, unchanged; the `master` branch holds it as CDC published it).
 2. **How will I know it is right?** Decide the check before writing the
    code. Statistics are checked three ways:
    - CDC's own code runs on the same inputs.

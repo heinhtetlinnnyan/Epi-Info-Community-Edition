@@ -31,8 +31,8 @@ Form Designer → Enter → project (a .db file, or a shared PostgreSQL server)
 
 Five rules guided the work:
 
-1. **CDC's code is the specification.** The original C# and VB.NET sit beside
-   this folder. Each Rust module names the file it replaces.
+1. **CDC's code is the specification.** The original C# and VB.NET are in
+   `cdc-epi-info-7/`, next to this folder. Each Rust module names the file it replaces.
 2. **Every number is cross-checked.** CDC's own code runs on the same inputs
    as the Rust. R gives an independent answer. Python makes test inputs and,
    when CDC and R disagree, settles it by brute force. CDC's sample projects
@@ -187,7 +187,7 @@ The priorities, chapter by chapter against the user guide, are in
 
 Epi Info 7 is about 613,000 lines in 45 projects. This rebuild is about
 28,500. Some of the gap is a leaner design. The rest is work not done yet.
-The original code for each item is in this repository.
+The original code for each item is in `cdc-epi-info-7/`.
 
 - **AnthStat** — child growth and nutrition (`AnthStat`). The next large
   piece; a design note comes first.

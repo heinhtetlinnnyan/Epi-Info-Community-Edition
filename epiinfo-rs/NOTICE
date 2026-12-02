@@ -16,8 +16,8 @@ This work is based on Epi Info 7 Community Edition by CDC
 (https://github.com/Epi-Info/Epi-Info-Community-Edition), released under the
 Apache License, Version 2.0. The Rust code in this folder (epiinfo-rs/) is a
 new implementation written for this project, following the behaviour of the
-original C# and VB.NET code, which is kept unchanged elsewhere in this
-repository as the reference. The repository's top-level README.md was
+original C# and VB.NET code, which is kept unchanged in this repository's
+cdc-epi-info-7/ folder as the reference. The repository's top-level README.md was
 changed to introduce this rebuild.
 
 This rebuild is also released under the Apache License, Version 2.0 (see

@@ -11,11 +11,11 @@
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../../StatisticsRepository/Strat2X2.vb" Link="Strat2X2.vb" />
-    <Compile Include="../../../StatisticsRepository/Table.vb" Link="Table.vb" />
-    <Compile Include="../../../StatisticsRepository/StatLib.vb" Link="StatLib.vb" />
-    <Compile Include="../../../StatisticsRepository/EIExact.vb" Link="EIExact.vb" />
-    <Compile Include="../../../StatisticsRepository/freq.vb" Link="freq.vb" />
+    <Compile Include="../../../cdc-epi-info-7/StatisticsRepository/Strat2X2.vb" Link="Strat2X2.vb" />
+    <Compile Include="../../../cdc-epi-info-7/StatisticsRepository/Table.vb" Link="Table.vb" />
+    <Compile Include="../../../cdc-epi-info-7/StatisticsRepository/StatLib.vb" Link="StatLib.vb" />
+    <Compile Include="../../../cdc-epi-info-7/StatisticsRepository/EIExact.vb" Link="EIExact.vb" />
+    <Compile Include="../../../cdc-epi-info-7/StatisticsRepository/freq.vb" Link="freq.vb" />
     <Compile Include="Compat.vb" />
   </ItemGroup>
   <ItemGroup>
