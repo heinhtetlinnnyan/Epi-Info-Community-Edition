@@ -76,6 +76,16 @@ system), not its look.
   text view kept.
 - Myanmar and other scripts: enough line height; the fallback font sized
   to match.
+- Closer to Epi Info 7's look where it helps (owner, 2026-12-02; see the
+  Quick Start Guide, /home/hein-htet/Documents/HHLN/MyOldProjects/07_EpiInfo7/Evaluation_EpiInfo7QuickStartGuide_022.pdf,
+  pp. 7–21 and ch. 4):
+  - field-type picker with small icons, as in Epi Info 7's list;
+  - group boxes with a title and a chosen number of columns (2–3), like
+    the guide's "Demographics" group; no free drag-and-drop placement;
+  - Dashboard: "Defined variables" (recodes) as a left side panel and
+    "Data filters" as a right side panel, leaving a clean canvas;
+  - font: Noto Sans (OFL, has Myanmar) in place of Lato for body text —
+    Epi Info 7's Segoe UI cannot be redistributed.
 - Check every window with --screenshot, light and dark, at each text
   size, before release.
 
