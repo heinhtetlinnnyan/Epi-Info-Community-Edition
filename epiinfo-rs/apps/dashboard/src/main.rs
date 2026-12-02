@@ -123,6 +123,9 @@ impl App {
 
     /// A map file's attributes, read once.
     fn attrs(&mut self, file: &str) -> Result<Vec<String>, String> {
+        if file == epi_map::COUNTRIES {
+            return Ok(vec!["country".into()]);
+        }
         let path = epi_data::resolve(&self.base(), file.trim());
         let key = path.display().to_string();
         self.map_attrs.entry(key).or_insert_with(|| epi_map::read(&path).map(|f| epi_map::attribute_names(&f))).clone()
@@ -702,6 +705,11 @@ fn edit_card(ui: &mut egui::Ui, i: usize, c: &mut Card, vars: &[String], attrs: 
                 ui.label(if points { "Areas under (optional)" } else { "Map file" });
                 ui.horizontal(|ui| {
                     browse = ui.button("Choose…").on_hover_text("A .kml, .geojson or .shp file of the areas").clicked();
+                    if ui.button("Built-in countries").clicked() {
+                        c.file = epi_map::COUNTRIES.into();
+                        if !points { c.c = "country".into(); }
+                        changed = true;
+                    }
                     let name = std::path::Path::new(c.file.trim()).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                     ui.label(if name.is_empty() { "none".to_string() } else { name });
                     if points && !c.file.is_empty() && ui.small_button("✕").clicked() {

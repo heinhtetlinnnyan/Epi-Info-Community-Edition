@@ -939,6 +939,21 @@ mod map_tests {
     }
 
     #[test]
+    fn country_card_reopens_offline() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../crates/epi-analysis/tests");
+        let saved = "READ {country_keys.csv}\nMAP COUNT(ID) place :: {builtin:countries} : country\n";
+        let dashboard = Dashboard::from_program(saved).unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("countries.pgm");
+        dashboard.save(&file).unwrap();
+        let reopened = Dashboard::from_program(&std::fs::read_to_string(file).unwrap()).unwrap();
+        let result = reopened.run(&dir).unwrap();
+        let epi_graph::Kind::Map(plot) = &result.cards[0].graphs[0].kind else { panic!() };
+        assert!(plot.background.is_empty());
+        assert_eq!(plot.areas.iter().filter(|a| a.class.is_some()).count(), 1);
+    }
+
+    #[test]
     fn map_cards_round_trip_and_run() {
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../crates/epi-analysis/tests");
         let mut areas = Card::new(Kind::Map);
