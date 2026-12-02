@@ -271,7 +271,7 @@ fn header(o: &mut String, c: &Chart, p: &Palette, width: f64, names: &[String]) 
         writeln!(o, r#"<text x="16" y="30" font-family="Poppins, Lato, sans-serif" font-weight="600" font-size="18" fill="{}">{}</text>"#, p.ink, esc(&c.title)).unwrap();
         top = 44.0;
     }
-    if names.len() >= 2 {
+    if names.len() >= 2 || (!names.is_empty() && matches!(c.kind, Kind::Map(_))) {
         let mut x = 16.0;
         let y = top + 6.0;
         for (i, n) in names.iter().enumerate() {
@@ -352,8 +352,8 @@ fn x_labels(o: &mut String, f: &Frame, p: &Palette, labels: &[String], slot: f64
 /// Draw the chart as a standalone SVG document.
 fn draw_map(o: &mut String, c: &Chart, p: &Palette, m: &MapPlot, dark: bool, width: f64, height: f64) {
     let font = r#"font-family="Lato, 'Noto Sans', 'Noto Sans Myanmar', sans-serif""#;
-    let groups: Vec<String> = if m.groups.len() >= 2 { m.groups.clone() } else { Vec::new() };
-    let head = header(o, c, p, width, &groups);
+    let groups = &m.groups;
+    let head = header(o, c, p, width, groups);
     let legend_h = if m.classes.is_empty() { 0.0 } else { 26.0 };
     let note_h = if m.note.is_empty() { 0.0 } else { 18.0 };
     let (left, right, top, bottom) = (16.0, width - 16.0, head + 8.0, height - 12.0 - legend_h - note_h);

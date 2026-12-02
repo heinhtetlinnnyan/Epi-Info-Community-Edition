@@ -701,6 +701,11 @@ fn edit_card(ui: &mut egui::Ui, i: usize, c: &mut Card, vars: &[String], attrs: 
                     .response
                     .on_hover_text("Latitude and longitude: the records as points over the shaded areas");
                     ui.end_row();
+                    if !c.lat.is_empty() && !c.lon.is_empty() {
+                        ui.label("Colour points by");
+                        changed |= pick(ui, (i, "point_group"), &mut c.point_group, vars, true);
+                        ui.end_row();
+                    }
                 }
                 ui.label(if points { "Areas under (optional)" } else { "Map file" });
                 ui.horizontal(|ui| {
