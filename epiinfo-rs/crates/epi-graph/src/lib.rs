@@ -350,6 +350,33 @@ fn x_labels(o: &mut String, f: &Frame, p: &Palette, labels: &[String], slot: f64
 }
 
 /// Draw the chart as a standalone SVG document.
+/// Uniform map scale and translation in screen pixels. Y increases downward.
+pub struct MapView {
+    scale: f64,
+    origin: (f64, f64),
+}
+
+impl MapView {
+    pub fn fit(bounds: [f64; 4], frame: [f64; 4], zoom: f64, pan: (f64, f64)) -> Option<Self> {
+        let [x0, y0, x1, y1] = bounds;
+        let [left, top, right, bottom] = frame;
+        let (w, h) = (x1 - x0, y1 - y0);
+        if w < 0.0 || h < 0.0 || right <= left || bottom <= top { return None; }
+        let pad = (w.max(h) * 0.05).max(1e-6);
+        let scale = zoom * ((right-left)/(w+2.0*pad)).min((bottom-top)/(h+2.0*pad));
+        let origin = ((left+right-(x0+x1)*scale)/2.0+pan.0, (top+bottom+(y0+y1)*scale)/2.0+pan.1);
+        (scale.is_finite() && scale > 0.0 && origin.0.is_finite() && origin.1.is_finite()).then_some(Self {scale, origin})
+    }
+
+    pub fn screen(&self, x: f64, y: f64) -> (f64,f64) {
+        (self.origin.0+x*self.scale, self.origin.1-y*self.scale)
+    }
+
+    pub fn projected(&self, x: f64, y: f64) -> (f64,f64) {
+        ((x-self.origin.0)/self.scale, (self.origin.1-y)/self.scale)
+    }
+}
+
 fn draw_map(o: &mut String, c: &Chart, p: &Palette, m: &MapPlot, dark: bool, width: f64, height: f64) {
     let font = r#"font-family="Lato, 'Noto Sans', 'Noto Sans Myanmar', sans-serif""#;
     let groups = &m.groups;
@@ -368,14 +395,10 @@ fn draw_map(o: &mut String, c: &Chart, p: &Palette, m: &MapPlot, dark: bool, wid
         writeln!(o, r#"<text x="{left}" y="{}" {font} font-size="13" fill="{}">Nothing to draw</text>"#, top + 20.0, p.muted).unwrap();
         return;
     }
-    // a little room around points-only maps
-    let pad = ((x1 - x0).max(y1 - y0) * 0.05).max(1e-6);
-    (x0, y0, x1, y1) = (x0 - pad, y0 - pad, x1 + pad, y1 + pad);
-    let scale = ((right - left) / (x1 - x0)).min((bottom - top) / (y1 - y0));
-    let ox = left + ((right - left) - (x1 - x0) * scale) / 2.0;
-    let oy = top + ((bottom - top) - (y1 - y0) * scale) / 2.0;
-    let px = |x: f64| ox + (x - x0) * scale;
-    let py = |y: f64| oy + (y1 - y) * scale;
+    let Some(view) = MapView::fit([x0, y0, x1, y1], [left, top, right, bottom], 1.0, (0.0, 0.0)) else { return };
+    let scale = view.scale;
+    let px = |x| view.screen(x, 0.0).0;
+    let py = |y| view.screen(0.0, y).1;
     let bg = !m.background.is_empty();
     // street tiles are light whatever the theme: shade as on light, so darker is always more
     let dark = dark && !bg;

@@ -121,3 +121,18 @@ fn saved_country_layer_joins_names_and_codes() {
     assert_eq!(m.areas.iter().find(|a| a.name == "Myanmar").unwrap().value.as_deref(), Some("3"));
     assert!(m.background.is_empty());
 }
+
+#[test]
+fn pin_round_trip_under_zoom_and_pan() {
+    for (zoom, pan) in [(1., (0., 0.)), (4., (-83., 53.))] {
+        let view = epi_graph::MapView::fit([-2e7,-2e7,2e7,2e7], [10.,30.,610.,430.], zoom, pan).unwrap();
+        for (lon,lat) in [(-0.1276,51.5072), (97.2,19.6), (-58.4,-34.6)] {
+            let (x,y) = epi_map::mercator(lon,lat);
+            let (u,v) = view.screen(x,y);
+            let (x,y) = view.projected(u,v);
+            let (actual_lon,actual_lat) = epi_map::lon_lat(x,y,true).unwrap();
+            assert!((lon-actual_lon).abs()<1e-9 && (lat-actual_lat).abs()<1e-9);
+            assert!(epi_map::lon_lat(x,y,false).is_none());
+        }
+    }
+}

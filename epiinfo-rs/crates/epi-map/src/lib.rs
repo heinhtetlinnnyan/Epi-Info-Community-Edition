@@ -74,6 +74,13 @@ pub fn mercator(lon: f64, lat: f64) -> (f64, f64) {
     (r * lon.to_radians(), r * (std::f64::consts::FRAC_PI_4 + lat / 2.0).tan().ln())
 }
 
+/// Invert only known Web Mercator coordinates inside the displayed world.
+pub fn lon_lat(x: f64, y: f64, web_mercator: bool) -> Option<(f64, f64)> {
+    let lon = (x / 6_378_137.0).to_degrees();
+    let lat = (y / 6_378_137.0).sinh().atan().to_degrees();
+    (web_mercator && lon.abs() <= 180.0 && lat.abs() <= 85.05).then_some((lon, lat))
+}
+
 fn coords(text: &str) -> Vec<(f64, f64)> {
     text.split_whitespace()
         .filter_map(|t| {
