@@ -3,6 +3,7 @@
 //! Each module names the Epi Info source it replaces. Results are checked
 //! against CDC's own code (see `oracle/` and `tests/`).
 
+pub mod anthstat;
 pub mod binomial;
 pub mod dist;
 pub mod exact;

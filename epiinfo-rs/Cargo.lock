@@ -1508,7 +1508,9 @@ dependencies = [
 name = "epi-stats"
 version = "0.1.4"
 dependencies = [
+ "calamine",
  "libm",
+ "sha2 0.10.9",
 ]
 
 [[package]]
