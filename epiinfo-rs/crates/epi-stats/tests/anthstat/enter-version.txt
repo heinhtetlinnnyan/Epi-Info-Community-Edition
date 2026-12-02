@@ -1,0 +1,5 @@
+CDC Epi Info 7 NutriDataCalc.cs, repository revision 13cb8993.
+SHA-256 2e3bdcdcb99d33c488abb85c88e65d9300c0b157101da74b77887e243a582eca
+.NET SDK 10.0.115. Run dotnet run --project oracle/AnthStatOracle.
+Age in months, weight kg, height and head cm, skinfold mm, BMI kg/m2.
+CDC weight by size takes cm then kg; WHO takes kg then cm.

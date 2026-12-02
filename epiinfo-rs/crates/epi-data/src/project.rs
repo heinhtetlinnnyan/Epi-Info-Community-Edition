@@ -924,7 +924,7 @@ impl Project {
                     read_only: r[7].int().unwrap_or(0) != 0,
                     lower: opt(&r[8]),
                     upper: opt(&r[9]),
-                    max_length: r[10].int().map(|x| x as u32),
+                    max_length: r[10].int().filter(|x| *x > 0).and_then(|x| u32::try_from(x).ok()),
                     choices,
                     repeat_last: r[19].int().unwrap_or(0) != 0,
                     mirror_of: if kind == FieldType::Mirror { r[21].text() } else { None },

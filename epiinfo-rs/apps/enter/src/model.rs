@@ -508,6 +508,22 @@ impl Entry {
         Ok(e)
     }
 
+    pub fn parent_values(&self)->Vec<(String,String)> {
+        self.form.fields.iter().zip(&self.buf).filter(|(f,_)|f.def.kind.has_data()).map(|(f,v)|{
+            let value=if f.def.kind==FieldType::CommentLegal {comment_code(v).to_string()}else{v.clone()};
+            (f.def.name.clone(),value)
+        }).collect()
+    }
+
+    pub fn inherit_parent(&mut self, values:Vec<(String,String)>) {
+        for (name,value) in values {
+            if !self.form.fields.iter().any(|f| f.def.name.eq_ignore_ascii_case(&name)) &&
+               !self.cc_vars.iter().any(|(n,_)|n.eq_ignore_ascii_case(&name)) {
+                self.cc_vars.push((name,value));
+            }
+        }
+    }
+
     /// The GlobalRecordId of the record shown (None for an unsaved one).
     pub fn current_id(&self) -> Option<String> {
         match self.at {
@@ -1024,6 +1040,67 @@ mod tests {
         let _ = std::fs::remove_file(&p);
         create_demo(&p).unwrap();
         Entry::open(Project::open(&p).unwrap(), "Outbreak").unwrap()
+    }
+
+    #[test]
+    fn nutrition_visits_recalculate_on_a_copy() {
+        use crate::checkcode::{Scope, When};
+        let root=PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let source=root.join("../../../cdc-epi-info-7/Epi.Core/Projects/Nutrition/Nutrition.mdb");
+        let dir=root.join("../../target/tmp-enter-tests");
+        std::fs::create_dir_all(&dir).unwrap();
+        let dest=dir.join(format!("nutrition-{}.db",epi_data::project::new_guid()));
+        let project=Project::import_mdb(&source,&dest).unwrap();
+        let mut parents=Entry::open(project,"Nutrition").unwrap();
+        assert_eq!(parents.records.len(),3);
+        let mut count=0;
+        let mut example=false;
+        for i in 0..parents.records.len() {
+            parents.go(Position::Record(i)).unwrap();
+            let parent=&parents.records[i];
+            let mut child=Entry::open_with(Project::open(&dest).unwrap(),"PatientVisits",Some(parent.global_id.clone())).unwrap();
+            child.inherit_parent(parents.parent_values());
+            assert!(child.cc.problems.is_empty(),"{:?}",child.cc.problems);
+            for i in 0..child.records.len() {
+                assert!(child.go(Position::Record(i)).unwrap(),"{:?}",child.errors);
+                let original=get(&child,"BMIZ");
+                let age=get(&child,"AgeMonths");
+                if age=="73" {assert_eq!(original.parse::<f64>().unwrap(),0.33);assert_eq!(get(&child,"BMIP").parse::<f64>().unwrap(),62.93);}
+                child.cc_run(&Scope::Sub("LoadVariables".into()),When::Before);
+                child.cc_run(&Scope::Field("AgeMonths".into()),When::After);
+                assert!(child.cc_out.problems.is_empty(),"{:?}",child.cc_out.problems);
+                let new=get(&child,"BMIZ");
+                if original.is_empty() {assert!(new.is_empty());}
+                else {assert!((new.parse::<f64>().unwrap()-original.parse::<f64>().unwrap()).abs()<0.011,"age {age}: {new} vs {original}");}
+                if age=="73" {
+                    assert!((get(&child,"BMI").parse::<f64>().unwrap()-15.8448812).abs()<1e-6);
+                    assert_eq!(new.parse::<f64>().unwrap(),0.34);
+                    assert_eq!(get(&child,"BMIP").parse::<f64>().unwrap(),63.31);
+                    let record=child.current_id().unwrap();
+                    let prior=child.project.load(&child.form,&record).unwrap();
+                    set(&mut child,"WeightPounds","invalid");
+                    let pending=crate::recovery::Pending {
+                        project:dest.display().to_string(),form:"PatientVisits".into(),record:Some(record.clone()),
+                        values:child.form.fields.iter().zip(&child.buf).map(|(f,v)|(f.def.name.clone(),v.clone())).collect(),
+                    };
+                    let recovery=dest.with_extension("json");
+                    crate::recovery::keep_in(&recovery,&pending);
+                    assert!(!child.save().unwrap());
+                    assert_eq!(get(&child,"WeightPounds"),"invalid");
+                    assert_eq!(child.project.load(&child.form,&record).unwrap(),prior);
+                    assert_eq!(crate::recovery::read_in(&recovery),Some(pending));
+                    std::fs::remove_file(recovery).unwrap();
+                    set(&mut child,"WeightPounds","47.9");
+                    assert!(child.save().unwrap());
+                    example=true;
+                }
+                count+=1;
+            }
+        }
+        assert!(example);
+        assert_eq!(count,11);
+        drop(parents);
+        std::fs::remove_file(dest).unwrap();
     }
 
     fn set(e: &mut Entry, field: &str, text: &str) {

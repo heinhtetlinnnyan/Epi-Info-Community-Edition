@@ -1454,6 +1454,24 @@ fn call(f: &str, a: &[Val]) -> Result<Val, String> {
     let n = |v: &Val| num(v).ok_or_else(|| format!("{f}(): {} is not a number", show(v)));
     let dt = |v: &Val| as_datetime(v).ok_or_else(|| format!("{f}(): {} is not a date", show(v)));
     Ok(match f {
+        "ZSCORE" => {
+            argc(5)?;
+            use epi_stats::anthstat::{enter,Sex};
+            let number=|v:&Val| match v {Val::Text(t)=>t.trim().parse::<f64>().ok(),_=>num(v)};
+            let (Some(x),Some(key),Some(gender))=(number(&a[2]),number(&a[3]),number(&a[4])) else{return Ok(Val::Missing)};
+            let sex=match gender {1.=>Sex::Boy,2.=>Sex::Girl,_=>return Ok(Val::Missing)};
+            enter::score(&show_text(&a[0]),&show_text(&a[1]),x,key,sex)?.map_or(Val::Missing,Val::Num)
+        }
+        "PFROMZ" => {
+            argc(1)?;
+            let z=match &a[0] {Val::Text(t)=>t.trim().parse().ok(),v=>num(v)};
+            z.and_then(epi_stats::anthstat::enter::percentile).map_or(Val::Missing,Val::Num)
+        }
+        "FORMAT" => {
+            argc(2)?;
+            if !show_text(&a[1]).eq_ignore_ascii_case("Fixed") {return Err("FORMAT expects Fixed".into());}
+            Val::Text(format!("{:.2}",n(&a[0])?))
+        }
         "HOURS" | "MINUTES" | "SECONDS" | "DAYS" => {
             argc(2)?;
             let s = (dt(&a[1])?.seconds - dt(&a[0])?.seconds) as f64;

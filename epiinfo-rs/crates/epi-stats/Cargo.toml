@@ -11,3 +11,6 @@ rust-version.workspace = true
 libm.workspace = true
 calamine.workspace = true
 sha2 = "0.10"
+
+[build-dependencies]
+sha2 = "0.10"

@@ -30,3 +30,14 @@ for (series in names(limits)) {
   }
 }
 write.table(do.call(rbind,rows),file.path(fixtures,"cdc-flags.tsv"),sep="\t",row.names=FALSE,quote=FALSE)
+# Nutrition supplies length then weight for CDC. Use published LMS at that length.
+w <- read.csv(file.path(folder,"wtleninf.csv"))
+rows <- list()
+for(sex in 1:2) for(cm in c(85,85.25,85.5,85.75)) {
+ d <- w[w$Sex==sex,]
+ lookup <- function(col) approx(d$Length,d[[col]],cm)$y
+ l <- lookup("L"); m <- lookup("M"); s <- lookup("S")
+ z <- ((14/m)^l-1)/(l*s)
+ rows[[length(rows)+1]] <- data.frame(sex,cm,kg=14,z,pct=round(100*pnorm(z),2))
+}
+write.table(do.call(rbind,rows),file.path(fixtures,"cdc-wtlgth.tsv"),sep="\t",row.names=FALSE,quote=FALSE)
