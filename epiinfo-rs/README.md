@@ -21,7 +21,7 @@ own code, R and CDC's sample projects.
   [HOW_WE_BUILT.md](HOW_WE_BUILT.md) for how it was made, measured against
   the Epi Info 7 user guide, and what to build next.
 
-## Next release notes (draft)
+## Release notes for 0.1.4
 
 Enter runs check code from Epi Info 7 forms, supports cascading Codes lists,
 and can print a form with its records. Saving a record includes its grid rows
@@ -32,6 +32,9 @@ The Dashboard adds recoded, expression and conditional variables, card filters,
 regression cards, and area and scatter charts. It checks filters before saving.
 Maps can show case clusters and points over shaded areas. To add streets, click
 **Show street background** on the map card. Opening a saved map starts offline.
+Built-in country boundaries match country names and ISO codes. A point
+layer can colour records by group. In Enter, click a map to preview a
+location, then accept it to fill both coordinate fields.
 
 ## What's in it
 
