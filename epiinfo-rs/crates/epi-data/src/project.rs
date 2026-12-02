@@ -163,6 +163,7 @@ pub struct FieldDef {
     pub prompt: String,
     pub kind: FieldType,
     pub required: bool,
+    pub unique: bool,
     pub read_only: bool,
     /// Range for numbers and dates (as text, Epi Info's Lower/Upper).
     pub lower: Option<String>,
@@ -211,6 +212,7 @@ impl FieldDef {
             prompt: prompt.into(),
             kind,
             required: false,
+            unique: false,
             read_only: false,
             lower: None,
             upper: None,
@@ -673,6 +675,11 @@ impl Project {
     /// Create a new project: a file (it must not exist yet), or in a
     /// PostgreSQL database (postgresql://…; it must not hold one yet).
     pub fn create(path: &Path, name: &str) -> Result<Project, DataError> {
+        Self::create_with(path, name, |_| Ok(()))
+    }
+
+    /// Create the schema and all starter forms together.
+    pub fn create_with(path: &Path, name: &str, init: impl FnOnce(&mut Project) -> Result<(), DataError>) -> Result<Project, DataError> {
         let loc = path.to_string_lossy().to_string();
         let db = if crate::db::is_url(&loc) {
             let db = Db::postgres(&loc)?;
@@ -687,17 +694,28 @@ impl Project {
             if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
                 std::fs::create_dir_all(dir).map_err(|e| DataError::Format(e.to_string()))?;
             }
+            std::fs::File::create_new(path)?;
             Db::sqlite(path)?
         };
-        let tx = db.begin()?;
-        db.batch(META)?;
-        let location = if db.is_pg() { "PostgreSQL".to_string() } else { path.parent().map(|p| p.display().to_string()).unwrap_or_default() };
-        db.exec(
-            "INSERT INTO metaDbInfo VALUES (?1, ?2, ?3, '7.2 (Epi Info Rust rebuild)', 0)",
-            &vals![format!("{{{}}}", new_guid().to_uppercase()), location, name],
-        )?;
-        tx.commit()?;
-        Ok(Project { path: path.to_path_buf(), db })
+        let local = !db.is_pg();
+        let make = || -> Result<Project, DataError> {
+            let mut project = Project { path: path.to_path_buf(), db };
+            project.db.batch("BEGIN")?;
+            project.db.initializing = true;
+            project.db.batch(META)?;
+            let location = if local { path.parent().map(|p| p.display().to_string()).unwrap_or_default() } else { "PostgreSQL".into() };
+            project.db.exec(
+                "INSERT INTO metaDbInfo VALUES (?1, ?2, ?3, '7.2 (Epi Info Rust rebuild)', 0)",
+                &vals![format!("{{{}}}", new_guid().to_uppercase()), location, name],
+            )?;
+            init(&mut project)?;
+            project.db.batch("COMMIT")?;
+            project.db.initializing = false;
+            Ok(project)
+        };
+        let result = make();
+        if local && result.is_err() { let _ = std::fs::remove_file(path); }
+        result
     }
 
     /// Import an Epi Info 7 Access project (.mdb) as a new SQLite project at
@@ -875,6 +893,9 @@ impl Project {
         if def.kind.has_data() {
             self.db.batch(&format!("ALTER TABLE {} ADD COLUMN {} {};", q(&f.page_table(page_id)), q(&def.name), def.kind.sql_type()))?;
         }
+        if def.unique {
+            self.unique_index(&f.page_table(page_id), field_id, &def.name)?;
+        }
         tx.commit()?;
         self.store_fills(&f.name, field_id, def)?;
         Ok(StoredField { field_id, page_id, tab_index: tab, def: def.clone() })
@@ -901,6 +922,12 @@ impl Project {
              WHERE f.ViewId = ?1 ORDER BY p.Position, f.TabIndex, f.FieldId",
             &vals![view_id],
         )?;
+        let index_sql = if self.db.is_pg() {
+            "SELECT indexname FROM pg_indexes WHERE schemaname = current_schema() AND indexname LIKE 'epi_unique_%'"
+        } else {
+            "SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'epi_unique_%'"
+        };
+        let unique: std::collections::HashSet<i64> = self.db.rows(index_sql, &[])?.iter().filter_map(|r| r[0].text()?.strip_prefix("epi_unique_")?.parse().ok()).collect();
         let mut fields = Vec::new();
         for r in rows {
             let Some(kind) = FieldType::from_id(r[5].int().unwrap_or(0)) else { continue };
@@ -922,6 +949,7 @@ impl Project {
                     name: txt(&r[3]),
                     prompt: txt(&r[4]),
                     kind,
+                    unique: unique.contains(&r[0].int().unwrap_or(0)),
                     required: r[6].int().unwrap_or(0) != 0,
                     read_only: r[7].int().unwrap_or(0) != 0,
                     lower: opt(&r[8]),
@@ -1193,6 +1221,11 @@ impl Project {
     fn write_record(&self, form: &Form, global_id: Option<&str>, values: &[(String, FieldValue)]) -> Result<String, DataError> {
         for (name, v) in values {
             let f = form.field(name).ok_or_else(|| DataError::Format(format!("no field called \"{name}\" in {}", form.name)))?;
+            if let FieldValue::Text(text) = v {
+                if f.def.unique && self.db.value(&format!("SELECT COUNT(*) FROM {} WHERE {} = ?1 AND GlobalRecordId <> ?2", q(&form.page_table(f.page_id)), q(name)), &vals![text, global_id.unwrap_or("")])?.int().unwrap_or(0) > 0 {
+                    return Err(DataError::Format(format!("{name} already exists. Find the existing record or enter a different ID.")));
+                }
+            }
             validate(&f.def, v).map_err(DataError::Format)?;
         }
         let gid = match global_id {
@@ -1362,6 +1395,10 @@ impl Project {
         Ok(())
     }
 
+    fn unique_index(&self, table: &str, id: i64, field: &str) -> Result<(), DataError> {
+        self.db.batch(&format!("CREATE UNIQUE INDEX epi_unique_{id} ON {} ({})", q(table), q(field)))
+    }
+
     /// Change a field's design. Its prompt, rules and choices can change at
     /// any time; its name and type only while the form has no records (so
     /// entered data never changes meaning or disappears).
@@ -1388,6 +1425,9 @@ impl Project {
         let related_id = self.related_view(form, def)?;
         check_links(form, def)?;
         let tx = self.db.begin()?;
+        if old.def.unique && (!def.unique || retyped) {
+            self.db.batch(&format!("DROP INDEX epi_unique_{field_id}"))?;
+        }
         if retyped {
             if old.def.kind.has_data() {
                 self.db.batch(&format!("ALTER TABLE {} DROP COLUMN {};", q(&table), q(&old.def.name)))?;
@@ -1397,6 +1437,9 @@ impl Project {
             }
         } else if renamed && def.kind.has_data() {
             self.db.batch(&format!("ALTER TABLE {} RENAME COLUMN {} TO {};", q(&table), q(&old.def.name), q(&def.name)))?;
+        }
+        if def.unique && (!old.def.unique || retyped) {
+            self.unique_index(&table, field_id, &def.name)?;
         }
         if renamed || retyped {
             // an old code table goes with the old name
@@ -1449,6 +1492,7 @@ impl Project {
         }
         let foreign = self.foreign_check_code(form)?;
         let tx = self.db.begin()?;
+        if f.def.unique { self.db.batch(&format!("DROP INDEX epi_unique_{field_id}"))?; }
         if f.def.kind.has_data() {
             self.db.batch(&format!("ALTER TABLE {} DROP COLUMN {};", q(&table), q(&f.def.name)))?;
         }

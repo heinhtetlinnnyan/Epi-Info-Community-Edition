@@ -89,7 +89,7 @@ impl Template {
                     .map(|d| {
                         json!({"name": d.name, "question": d.prompt, "type": kind_name(d.kind), "required": d.required, "read_only": d.read_only,
                                "repeat_last": d.repeat_last, "lower": d.lower, "upper": d.upper, "max_length": d.max_length, "choices": d.choices, "related": d.related, "code_table": d.code_table, "mirror_of": d.mirror_of,
-                               "group_columns": d.group_columns, "grid": d.grid.iter().map(|c| json!({"name": c.name, "heading": c.text, "type": kind_name(c.kind), "choices": c.choices})).collect::<Vec<_>>()})
+                               "unique": d.unique, "group_columns": d.group_columns, "grid": d.grid.iter().map(|c| json!({"name": c.name, "heading": c.text, "type": kind_name(c.kind), "choices": c.choices})).collect::<Vec<_>>()})
                     })
                     .collect();
                 json!({"name": name, "fields": fs})
@@ -114,6 +114,7 @@ impl Template {
                 let mut d = FieldDef::new(&s(f, "name").unwrap_or_default(), &s(f, "question").unwrap_or_default(), kind);
                 (d.required, d.read_only, d.repeat_last) = (b(f, "required"), b(f, "read_only"), b(f, "repeat_last"));
                 (d.lower, d.upper, d.related, d.mirror_of) = (s(f, "lower"), s(f, "upper"), s(f, "related"), s(f, "mirror_of"));
+                d.unique = b(f, "unique");
                 d.group_columns = f.get("group_columns").and_then(Value::as_u64).filter(|n| (1..=3).contains(n)).map(|n| n as usize);
                 d.max_length = f.get("max_length").and_then(Value::as_u64).map(|m| m as u32);
                 d.choices = f.get("choices").and_then(Value::as_array).map(|a| a.iter().filter_map(|c| c.as_str().map(str::to_string)).collect()).unwrap_or_default();

@@ -112,6 +112,7 @@ enum Backend {
 /// a time), so readers need not be mutable.
 pub struct Db {
     b: RefCell<Backend>,
+    pub(crate) initializing: bool,
 }
 
 fn sqlerr(e: impl std::fmt::Display) -> DataError {
@@ -229,14 +230,14 @@ impl Db {
     /// Open a SQLite file.
     pub fn sqlite(path: &std::path::Path) -> Result<Db, DataError> {
         let c = rusqlite::Connection::open(path).map_err(sqlerr)?;
-        Ok(Db { b: RefCell::new(Backend::Sqlite(c)) })
+        Ok(Db { initializing: false, b: RefCell::new(Backend::Sqlite(c)) })
     }
 
     /// Open a SQLite file for reading only.
     pub fn sqlite_read(path: &std::path::Path) -> Result<Db, DataError> {
         use rusqlite::OpenFlags as F;
         let c = rusqlite::Connection::open_with_flags(path, F::SQLITE_OPEN_READ_ONLY | F::SQLITE_OPEN_NO_MUTEX).map_err(sqlerr)?;
-        Ok(Db { b: RefCell::new(Backend::Sqlite(c)) })
+        Ok(Db { initializing: false, b: RefCell::new(Backend::Sqlite(c)) })
     }
 
     /// Connect to PostgreSQL: postgresql://user:password@host:port/database
@@ -267,7 +268,7 @@ impl Db {
         cfg.connect_timeout(std::time::Duration::from_secs(10));
         cfg.application_name("Epi Info Sieben");
         let c = cfg.connect(postgres::NoTls).map_err(|e| DataError::Sql(format!("could not connect to the database: {e}")))?;
-        Ok(Db { b: RefCell::new(Backend::Pg(c)) })
+        Ok(Db { initializing: false, b: RefCell::new(Backend::Pg(c)) })
     }
 
     /// A file path or a postgresql:// address.
@@ -359,7 +360,7 @@ impl Db {
 
     /// Start a transaction: it is rolled back unless `commit` is called.
     pub fn begin(&self) -> Result<Tx<'_>, DataError> {
-        self.batch("BEGIN")?;
+        self.batch(if self.initializing { "SAVEPOINT design_step" } else { "BEGIN" })?;
         Ok(Tx { db: self, done: false })
     }
 
@@ -407,7 +408,7 @@ pub struct Tx<'a> {
 
 impl Tx<'_> {
     pub fn commit(mut self) -> Result<(), DataError> {
-        self.db.batch("COMMIT")?;
+        self.db.batch(if self.db.initializing { "RELEASE design_step" } else { "COMMIT" })?;
         self.done = true;
         Ok(())
     }
@@ -416,7 +417,7 @@ impl Tx<'_> {
 impl Drop for Tx<'_> {
     fn drop(&mut self) {
         if !self.done {
-            let _ = self.db.batch("ROLLBACK");
+            let _ = self.db.batch(if self.db.initializing { "ROLLBACK TO design_step; RELEASE design_step" } else { "ROLLBACK" });
         }
     }
 }

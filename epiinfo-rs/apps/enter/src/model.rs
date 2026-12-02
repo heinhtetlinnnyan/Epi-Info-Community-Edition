@@ -1149,6 +1149,53 @@ mod tests {
         std::fs::remove_file(dest).unwrap();
     }
 
+    #[test]
+    fn clinic_entry_and_analysis() {
+        use epi_analysis::program::{parse, Session};
+        let path = std::env::temp_dir().join(format!("clinic-{}.db", epi_data::project::new_guid()));
+        let project = Project::create_with(&path, "Clinic", crate::clinic::install).unwrap();
+        let mut p = Entry::open(project, "Patients").unwrap();
+        assert!(epi_data::Date::parse(&get(&p, "RegistrationDate")).is_some());
+        set(&mut p, "PatientID", "p01");
+        set(&mut p, "AgeValue", "18");
+        set(&mut p, "AgeUnit", "Months");
+        p.calculate();
+        assert_eq!((get(&p, "AgeYears"), get(&p, "AgeMonths")), ("1".into(), "18".into()));
+        set(&mut p, "DateOfBirth", "2020-03-02");
+        set(&mut p, "RegistrationDate", "2025-03-01");
+        set(&mut p, "HeadVillage", "Other / new village");
+        p.calculate();
+        assert!(p.visible()[p.form.fields.iter().position(|f| f.def.name == "NewVillage").unwrap()]);
+        assert_eq!(get(&p, "VillageID"), "Other");
+        set(&mut p, "HeadVillage", "North");
+        set(&mut p, "SubVillage", "Hill");
+        set(&mut p, "Village", "Pine");
+        let gid = p.save_for_link().unwrap().unwrap();
+        assert_eq!(get(&p, "VillageID"), "V001");
+        assert_eq!((get(&p, "AgeYears"), get(&p, "AgeMonths")), ("4".into(), "59".into()));
+        p.go(Position::New).unwrap();
+        set(&mut p, "PatientID", "P01");
+        assert!(p.save().unwrap_err().to_string().contains("already exists"));
+        assert_eq!(p.records.len(), 1);
+        let mut v = Entry::open_with(p.project, "Visits", Some(gid)).unwrap();
+        assert!(epi_data::Date::parse(&get(&v, "VisitDate")).is_some());
+        set(&mut v, "VisitDate", "2025-08-01");
+        set(&mut v, "FollowUpDate", "2025-07-31");
+        set(&mut v, "DiagnosisCode", "J00");
+        set(&mut v, "ClinicalDiagnosis", "Runny nose");
+        assert!(!v.save().unwrap());
+        set(&mut v, "FollowUpDate", "2025-08-01");
+        assert!(v.save().unwrap());
+        assert_eq!(get(&v, "DiagnosisName"), "Common cold");
+        drop(v);
+        let mut session = Session::new(path.parent().unwrap());
+        for (form, field, value) in [("Patients", "VillageID", "V001"), ("Visits", "DiagnosisCode", "J00")] {
+            session.run(&parse(&format!("READ {{{}}}:{form}\nFREQ {field}", path.display())).unwrap()).unwrap();
+            assert!(session.output.lines().any(|l| { let mut cells = l.split_whitespace(); cells.next() == Some(value) && cells.next() == Some("1") }));
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+
     fn set(e: &mut Entry, field: &str, text: &str) {
         let i = e.form.fields.iter().position(|f| f.def.name == field).unwrap();
         e.buf[i] = text.into();

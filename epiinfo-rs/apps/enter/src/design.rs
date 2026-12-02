@@ -17,6 +17,7 @@ pub struct Draft {
     pub prompt: String,
     pub kind: FieldType,
     pub required: bool,
+    pub unique: bool,
     pub read_only: bool,
     pub repeat_last: bool,
     pub lower: String,
@@ -106,6 +107,7 @@ impl Draft {
             prompt: String::new(),
             kind: FieldType::Text,
             required: false,
+            unique: false,
             read_only: false,
             repeat_last: false,
             lower: String::new(),
@@ -183,6 +185,7 @@ impl Draft {
             prompt: d.prompt.clone(),
             kind: d.kind,
             required: d.required,
+            unique: d.unique,
             read_only: d.read_only,
             repeat_last: d.repeat_last,
             group_columns: d.group_columns,
@@ -209,6 +212,7 @@ impl Draft {
         }
         epi_data::project::check_name(name)?;
         let mut d = FieldDef::new(name, if self.prompt.trim().is_empty() { name } else { self.prompt.trim() }, self.kind);
+        d.unique = self.unique && matches!(self.kind, FieldType::Text | FieldType::Uppercase);
         d.required = self.required && self.kind.has_data();
         d.read_only = self.read_only || self.kind == FieldType::AutoId;
         (d.top, d.left) = (self.top, self.left);
@@ -296,6 +300,7 @@ pub struct Designer {
     pub page_name: String,
     pub new_form: String,
     pub new_project: String,
+    pub clinic: bool,
     pub new_project_form: String,
     pub message: String,
     /// Why the last Create failed, shown under the button.
@@ -358,6 +363,7 @@ impl Default for Designer {
             page_name: String::new(),
             new_form: String::new(),
             new_project: free_project_name(),
+            clinic: false,
             new_project_form: "Cases".into(),
             message: String::new(),
             create_error: None,
@@ -880,6 +886,7 @@ pub fn editor(ui: &mut egui::Ui, e: &mut Entry, d: &mut Designer) {
             ui.label("");
             ui.horizontal(|ui| {
                 ui.checkbox(&mut d.draft.required, "Required");
+                if matches!(d.draft.kind, FieldType::Text | FieldType::Uppercase) { ui.checkbox(&mut d.draft.unique, "Unique"); }
                 ui.checkbox(&mut d.draft.read_only, "Read only");
                 if !matches!(d.draft.kind, FieldType::Image | FieldType::AutoId) {
                     ui.checkbox(&mut d.draft.repeat_last, "Repeat last value").on_hover_text("A new record starts with the last record's answer (same village, interviewer, date…)");
@@ -1252,8 +1259,14 @@ pub fn new_project_panel(ui: &mut egui::Ui, d: &mut Designer) -> Action {
             }
         });
         ui.end_row();
+        ui.label("Start with");
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut d.clinic, false, "Blank form");
+            ui.selectable_value(&mut d.clinic, true, "Clinic");
+        });
+        ui.end_row();
         ui.label("First form");
-        ui.add(egui::TextEdit::singleline(&mut d.new_project_form).desired_width(160.0));
+        if d.clinic { ui.label("Patients and related Visits"); } else { ui.add(egui::TextEdit::singleline(&mut d.new_project_form).desired_width(160.0)); }
         ui.end_row();
     });
     if ui.button("Create").clicked() {

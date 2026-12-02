@@ -20,6 +20,7 @@ mod design;
 mod list_import;
 mod dictionary;
 mod checkcode;
+mod clinic;
 mod find;
 mod recovery;
 mod pin;
@@ -1168,7 +1169,7 @@ impl App {
         }
         // what is shown: never the password
         let shown = if url { redact(path) } else { p.display().to_string() };
-        let form = form.trim();
+        let form = if self.designer.clinic { "Patients" } else { form.trim() };
         self.designer.create_error = None;
         self.designer.existing = None;
         // check everything first, so a failed Create leaves no half-made file
@@ -1186,7 +1187,10 @@ impl App {
         } else {
             p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Project".into())
         };
-        let made = Project::create(&p, &name).and_then(|mut pr| pr.add_form(form).map(|_| pr));
+        let made = Project::create_with(&p, &name, |pr| {
+            if self.designer.clinic { clinic::install(pr)?; } else { pr.add_form(form)?; }
+            Ok(())
+        });
         match made {
             Ok(_) => {
                 self.path = if url { shown.clone() } else { p.display().to_string() };
@@ -1195,9 +1199,6 @@ impl App {
                 self.designer = Designer { message: format!("Project made: {shown}. Add fields to {form}.", ), ..Designer::default() };
             }
             Err(e) => {
-                if !url {
-                    let _ = std::fs::remove_file(&p);
-                }
                 self.designer.create_error = Some(format!("Could not make the project: {e}"));
             }
         }

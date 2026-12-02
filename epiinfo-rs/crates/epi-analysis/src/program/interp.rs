@@ -1380,6 +1380,11 @@ pub fn eval_with_notes(e: &Expr, d: &Dataset, i: usize, note: &mut dyn FnMut(&st
             let (a, b) = (eval_with_notes(l, d, i, note)?, eval_with_notes(r, d, i, note)?);
             binary(*op, a, b)?
         }
+        Expr::Call(f, args) if f.eq_ignore_ascii_case("IIF") => {
+            let [condition, yes, no] = args.as_slice() else { return Err("IIF takes a condition and two values".into()); };
+            let branch = if truthy(&eval_with_notes(condition, d, i, note)?) { yes } else { no };
+            eval_with_notes(branch, d, i, note)?
+        }
         Expr::Call(f, args) => {
             let vals: Vec<Val> = args.iter().map(|a| eval_with_notes(a, d, i, note)).collect::<Result<_, _>>()?;
             call(f, &vals, note)?
