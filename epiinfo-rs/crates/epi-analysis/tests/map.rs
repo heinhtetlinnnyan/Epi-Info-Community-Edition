@@ -112,3 +112,12 @@ fn layers_and_clusters() {
     assert!(s.output.contains("records mapped, in"), "{}", s.output);
     assert!(parse("READ {a.csv}\nMAP COUNT(ID) V :: {m.kml} : NAME CLUSTER\n").is_err());
 }
+
+#[test]
+fn saved_country_layer_joins_names_and_codes() {
+    let s = run("READ {country_keys.csv}\nMAP COUNT(ID) place :: {builtin:countries} : country\n").unwrap();
+    let m = plot(&s, 0);
+    assert!(s.output.contains("3 matched, 1 unmatched, 1 ambiguous"), "{}", s.output);
+    assert_eq!(m.areas.iter().find(|a| a.name == "Myanmar").unwrap().value.as_deref(), Some("3"));
+    assert!(m.background.is_empty());
+}

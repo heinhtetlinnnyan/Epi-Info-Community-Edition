@@ -7,6 +7,9 @@
 
 pub mod tiles;
 
+/// Reserved layer name in saved MAP commands.
+pub const COUNTRIES: &str = "builtin:countries";
+
 use std::path::Path;
 
 /// One feature: its attributes, its rings (outer boundaries and holes,
@@ -27,6 +30,9 @@ impl Feature {
 
 /// Read a boundary file: .kml, .geojson / .json, or .shp (with its .dbf).
 pub fn read(path: &Path) -> Result<Vec<Feature>, String> {
+    if path == Path::new(COUNTRIES) {
+        return countries();
+    }
     if !path.exists() {
         return Err(format!("there is no map file at \"{}\"", path.display()));
     }
@@ -179,7 +185,12 @@ pub fn countries() -> Result<Vec<Feature>, String> {
     };
     let shapes = shapefile::ShapeReader::new(member("shp")?).map_err(|e| e.to_string())?;
     let attributes = shapefile::dbase::Reader::new(member("dbf")?).map_err(|e| e.to_string())?;
-    read_shapes(shapefile::Reader::new(shapes, attributes))
+    let mut features = read_shapes(shapefile::Reader::new(shapes, attributes))?;
+    // The archive's eastern antimeridian extends a few ULPs past 180.
+    for (x, _) in features.iter_mut().flat_map(|f| f.rings.iter_mut().flatten()) {
+        *x = x.clamp(-180.0, 180.0);
+    }
+    Ok(features)
 }
 
 fn read_shapes<T: std::io::Read + std::io::Seek, D: std::io::Read + std::io::Seek>(mut reader: shapefile::Reader<T,D>) -> Result<Vec<Feature>, String> {
