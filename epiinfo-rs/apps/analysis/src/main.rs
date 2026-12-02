@@ -103,6 +103,7 @@ const COMMANDS: &[(&str, &[(&str, &str)])] = &[
 /// A piece of output: text, an error, or graph `n` of the last run.
 enum Block {
     Text(String),
+    Frequency(epi_analysis::report::FrequencyOutput, String),
     /// A quiet marker, e.g. "Ran lines 3–4".
     Note(String),
     Error(String),
@@ -297,6 +298,7 @@ impl App {
         if let Some(l) = &label {
             self.output.push(Block::Note(format!("Ran {l}")));
         }
+        session.frequency_output = Some(Vec::new());
         let before = session.output.len();
         // DIALOG questions come to the window; the program waits for the answer
         let (qtx, qrx) = channel::<(Ask, Sender<Option<String>>)>();
@@ -401,26 +403,14 @@ impl App {
     fn finish(&mut self, mut session: Session, result: Result<(), RunError>, before: usize, label: Option<String>) {
         session.asker = None;
         // "[graph n: title]" lines mark where each graph goes
-        let mut text = String::new();
-        for line in session.output[before..].lines() {
-            let n = line.trim().strip_prefix("[graph ").and_then(|r| r.split(':').next()).and_then(|n| n.parse::<usize>().ok());
-            match n {
-                Some(n) => {
-                    if !text.trim().is_empty() {
-                        self.output.push(Block::Text(std::mem::take(&mut text)));
-                    }
-                    text.clear();
-                    self.output.push(Block::Graph(n - 1));
-                }
-                None => {
-                    text.push_str(line);
-                    text.push('\n');
-                }
-            }
+        let mut start = before;
+        for table in session.frequency_output.take().unwrap_or_default() {
+            append_output(&mut self.output, &session.output[start..table.range.start]);
+            let plain = session.output[table.range.clone()].to_owned();
+            start = table.range.end;
+            self.output.push(Block::Frequency(table, plain));
         }
-        if !text.trim().is_empty() {
-            self.output.push(Block::Text(text));
-        }
+        append_output(&mut self.output, &session.output[start..]);
         self.graphs = session.graphs.clone();
         if let Some(d) = &session.data {
             self.vars = vars_of(d);
@@ -712,6 +702,18 @@ fn output_html(title: &str, blocks: &[Block], graphs: &[epi_graph::Chart], progr
     let mut body = String::new();
     for b in blocks {
         match b {
+            Block::Frequency(t, plain) => {
+                body.push_str("<table>");
+                for (i, row) in t.rows.iter().enumerate() {
+                    let tag = if i == 0 { "th" } else { "td" };
+                    body.push_str("<tr>");
+                    for cell in row { body.push_str(&format!("<{tag}>{}</{tag}>", esc(cell))); }
+                    body.push_str("</tr>");
+                }
+                body.push_str("</table>");
+                if t.missing > 0 { body.push_str(&format!("<p>{} missing, excluded</p>", t.missing)); }
+                body.push_str(&format!("<details><summary>Plain text</summary><pre>{}</pre></details>", esc(plain)));
+            }
             Block::Text(t) => body.push_str(&format!("<pre>{}</pre>\n", esc(t.trim_end()))),
             Block::Note(t) => body.push_str(&format!("<p class=\"note\">{}</p>\n", esc(t))),
             Block::Error(e) => body.push_str(&format!("<p class=\"error\">Error: {}</p>\n", esc(e))),
@@ -960,12 +962,10 @@ impl eframe::App for App {
                 for b in &self.output {
                     match b {
                         Block::Text(t) => {
-                            if t.contains("Frequency   Percent  Cum. Percent") {
-                                                epi_ui::report(ui, t);
-                                                ui.collapsing("Plain text", |ui| { ui.add(egui::Label::new(egui::RichText::new(t.trim_end_matches('\n')).monospace()).extend()); });
-                                            } else {
-                                                ui.add(egui::Label::new(egui::RichText::new(t.trim_end_matches('\n')).monospace()).extend());
-                                            }
+                            ui.add(egui::Label::new(egui::RichText::new(t.trim_end()).monospace()).extend());
+                        }
+                        Block::Frequency(t, plain) => {
+                            ui.push_id(t.range.start, |ui| epi_ui::report(ui, &t.rows, t.missing, plain));
                         }
                         Block::Error(e) => {
                             ui.colored_label(ui.visuals().error_fg_color, format!("Error: {e}"));
@@ -986,6 +986,29 @@ impl eframe::App for App {
             });
         });
     }
+}
+
+fn append_output(blocks: &mut Vec<Block>, output: &str) {
+        let mut text = String::new();
+        for line in output.lines() {
+            let n = line.trim().strip_prefix("[graph ").and_then(|r| r.split(':').next()).and_then(|n| n.parse::<usize>().ok());
+            match n {
+                Some(n) => {
+                    if !text.trim().is_empty() {
+                        blocks.push(Block::Text(std::mem::take(&mut text)));
+                    }
+                    text.clear();
+                    blocks.push(Block::Graph(n - 1));
+                }
+                None => {
+                    text.push_str(line);
+                    text.push('\n');
+                }
+            }
+        }
+        if !text.trim().is_empty() {
+            blocks.push(Block::Text(text));
+        }
 }
 
 /// An Analysis program (.pgm or plain text), not data to read.

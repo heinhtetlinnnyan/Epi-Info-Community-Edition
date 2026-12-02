@@ -518,12 +518,15 @@ impl App {
                                     }
                                     if o.graphs.is_empty() && !o.text.is_empty() {
                                         egui::ScrollArea::both().id_salt(("card", i)).max_height(380.0).show(ui, |ui| {
-                                            if o.text.contains("Frequency   Percent  Cum. Percent") {
-                                                epi_ui::report(ui, &o.text);
-                                                ui.collapsing("Plain text", |ui| { ui.add(egui::Label::new(egui::RichText::new(&o.text).monospace().size(12.0)).extend()); });
-                                            } else {
-                                                ui.add(egui::Label::new(egui::RichText::new(&o.text).monospace().size(12.0)).extend());
+                                            let mut start = 0;
+                                            for table in &o.frequencies {
+                                                let prefix = o.text[start..table.range.start].trim();
+                                                if !prefix.is_empty() { ui.monospace(prefix); }
+                                                ui.push_id(table.range.start, |ui| epi_ui::report(ui, &table.rows, table.missing, &o.text[table.range.clone()]));
+                                                start = table.range.end;
                                             }
+                                            let tail = o.text[start..].trim();
+                                            if !tail.is_empty() { ui.add(egui::Label::new(egui::RichText::new(tail).monospace()).extend()); }
                                         });
                                     }
                                 }

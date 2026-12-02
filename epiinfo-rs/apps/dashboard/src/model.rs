@@ -480,6 +480,7 @@ impl Recode {
 /// What one card shows after a run.
 #[derive(Debug, Clone, Default)]
 pub struct CardOut {
+    pub frequencies: Vec<epi_analysis::report::FrequencyOutput>,
     pub text: String,
     pub graphs: Vec<epi_graph::Chart>,
     pub error: Option<String>,
@@ -664,10 +665,14 @@ impl Dashboard {
                     continue;
                 }
             }
+            s.frequency_output = Some(Vec::new());
             let (before, graphs_before) = (s.output.len(), s.graphs.len());
             let result = parse(&c.command()).map_err(|e| e.message).and_then(|p| s.run(&p).map_err(|e| e.message));
             let text: String = s.output[before..].lines().filter(|l| !l.trim().starts_with("[graph ")).map(|l| format!("{l}\n")).collect();
-            cards.push(CardOut { text: text.trim_matches('\n').to_string(), graphs: s.graphs[graphs_before..].to_vec(), error: result.err() });
+            let mut frequencies = s.frequency_output.take().unwrap_or_default();
+            for f in &mut frequencies { f.range = f.range.start - before..f.range.end - before; }
+            let text = if frequencies.is_empty() { text.trim_matches('\n').to_owned() } else { s.output[before..].to_owned() };
+            cards.push(CardOut { frequencies, text, graphs: s.graphs[graphs_before..].to_vec(), error: result.err() });
             if !own.is_empty() {
                 let _ = s.run(&parse("SELECT").unwrap_or_default());
                 if !canvas.is_empty() {

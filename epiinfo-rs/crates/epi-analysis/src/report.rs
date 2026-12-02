@@ -220,6 +220,39 @@ pub fn freq(t: &FreqTable) -> String {
     freq_with(t, Show::default())
 }
 
+/// Tabular display of a FREQ result. The text report retains the classic limits.
+#[derive(Clone, Debug)]
+pub struct FrequencyOutput {
+    pub range: std::ops::Range<usize>,
+    pub rows: Vec<Vec<String>>,
+    pub missing: u64,
+}
+
+impl FrequencyOutput {
+    pub fn new(range: std::ops::Range<usize>, table: &FreqTable, limits: bool) -> Self {
+        let mut header = vec![table.variable.clone(), "Frequency".into(), "Percent".into(), "Cum. percent".into()];
+        if limits { header.extend(["Exact 95% lower".into(), "Exact 95% upper".into()]); }
+        let mut rows = vec![header];
+        for r in &table.rows {
+            let mut row = vec![r.label.clone(), r.count.to_string(), format!("{:.2}%", r.percent), format!("{:.2}%", r.cum_percent)];
+            if limits {
+                let (lo, hi) = if table.method == epi_stats::freq::LimitMethod::Exact {
+                    (r.lower, r.upper)
+                } else {
+                    let (lo, hi) = epi_stats::binomial::clopper_pearson(table.total, r.count, 0.95);
+                    (100.0 * lo, 100.0 * hi)
+                };
+                row.extend([format!("{lo:.2}%"), format!("{hi:.2}%")]);
+            }
+            rows.push(row);
+        }
+        let mut total = vec!["Total".into(), table.total.to_string(), "100.00%".into(), "100.00%".into()];
+        total.resize(rows[0].len(), String::new());
+        rows.push(total);
+        Self { range, rows, missing: table.missing }
+    }
+}
+
 pub fn freq_with(t: &FreqTable, show: Show) -> String {
     let mut o = String::new();
     let w = t.rows.iter().map(|r| r.label.chars().count()).max().unwrap_or(0).max(t.variable.len()).max(5);
@@ -607,4 +640,16 @@ pub fn matched(r: &crate::matched::MatchResult) -> String {
     }
     writeln!(o).unwrap();
     o
+}
+
+#[cfg(test)]
+#[test]
+fn displayed_frequency_limits_are_exact_above_the_classic_cutoff() {
+    let data = epi_data::Dataset { columns: vec![epi_data::Column::new("Case", epi_data::ColumnData::Number((0..300).map(|i| Some(if i == 0 { 1.0 } else { 0.0 })).collect()))] };
+    let table = crate::freq(&data, "Case", &Default::default()).unwrap();
+    assert_eq!(table.method, epi_stats::freq::LimitMethod::Wilson);
+    let display = FrequencyOutput::new(0..0, &table, true);
+    // R: 100 * binom.test(1, 300)$conf.int.
+    assert_eq!(display.rows[2][4..], ["0.01%", "1.84%"]);
+    assert_eq!(FrequencyOutput::new(0..0, &table, false).rows[0].len(), 4);
 }

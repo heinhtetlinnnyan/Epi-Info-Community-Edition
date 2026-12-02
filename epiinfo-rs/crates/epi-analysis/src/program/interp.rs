@@ -50,6 +50,8 @@ pub struct Session {
     defined: Vec<(String, Option<String>)>,
     /// Text output so far.
     pub output: String,
+    /// Windows opt in to structured frequency tables alongside the plain report.
+    pub frequency_output: Option<Vec<report::FrequencyOutput>>,
     /// Charts drawn so far (GRAPH, KMSURVIVAL), in order.
     pub graphs: Vec<epi_graph::Chart>,
     /// Tables made in this session (SUMMARIZE ... TO name), for READ name.
@@ -476,7 +478,12 @@ impl Session {
                         for r in &mut t.rows {
                             self.settings.yn(&mut r.label);
                         }
-                        self.say(report::freq_with(&t, self.settings.show()));
+                        let start = self.output.len();
+                        let show = self.settings.show();
+                        self.say(report::freq_with(&t, show));
+                        if let Some(tables) = &mut self.frequency_output {
+                            tables.push(report::FrequencyOutput::new(start..self.output.len(), &t, show.statistics));
+                        }
                     }
                 }
             }
