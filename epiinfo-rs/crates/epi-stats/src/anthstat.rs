@@ -8,10 +8,11 @@ pub enum Sex { Boy, Girl }
 #[derive(Debug,Clone,Copy)]
 pub enum Position { Recumbent, Standing }
 #[derive(Debug,Clone,Copy)]
-pub enum Indicator { WeightForAge, HeightForAge, WeightForSize }
+pub enum Indicator { WeightForAge, HeightForAge, WeightForSize, BmiForAge, HeadForAge, ArmForAge, TricepsForAge, SubscapularForAge }
 #[derive(Default,Clone,Copy)]
 pub struct Visit {
     pub sex: Option<Sex>, pub age_days: Option<f64>, pub kg: Option<f64>,
+    pub head_cm: Option<f64>, pub arm_cm: Option<f64>, pub triceps_mm: Option<f64>, pub subscapular_mm: Option<f64>,
     pub cm: Option<f64>, pub position: Option<Position>, pub oedema: bool,
 }
 #[derive(Debug,PartialEq)]
@@ -69,8 +70,13 @@ pub fn who2006(v:Visit, indicator:Indicator)->Result<Score,Missing> {
         Some(Position::Recumbent) if day>=731. => x-0.7,
         _=>x,
     });
-    if v.oedema && !matches!(indicator,Indicator::HeightForAge) {return Err(Missing::Oedema);}
+    if v.oedema && matches!(indicator,Indicator::WeightForAge|Indicator::WeightForSize|Indicator::BmiForAge) {return Err(Missing::Oedema);}
     let (series,key,x,low,high,restricted)=match indicator {
+        Indicator::BmiForAge=>("bfa",day, v.kg.zip(adjusted_cm).map(|(kg,cm)| kg/(cm/100.).powi(2)), -5.,5.,true),
+        Indicator::HeadForAge=>("hcfa",day,v.head_cm,-5.,5.,false),
+        Indicator::ArmForAge=>("acfa",day,v.arm_cm,-5.,5.,true),
+        Indicator::TricepsForAge=>("tsfa",day,v.triceps_mm,-5.,5.,true),
+        Indicator::SubscapularForAge=>("ssfa",day,v.subscapular_mm,-5.,5.,true),
         Indicator::WeightForAge=>("wfa",day,v.kg,-6.,5.,true),
         Indicator::HeightForAge=>("lhfa",day,adjusted_cm,-6.,6.,false),
         Indicator::WeightForSize=>(if day<731. {"wfl"} else {"wfh"},adjusted_cm.ok_or(Missing::Measurement)?,v.kg,-5.,5.,true),
