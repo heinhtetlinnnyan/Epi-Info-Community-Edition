@@ -147,6 +147,28 @@ The CDC and R results are saved in the repository, so tests need neither.
 6. Look at it with `--screenshot`.
 7. Update the README.
 
+## Windows speed test
+
+Use the same Windows PC, local drive, power mode and copy of CDC's
+`Sample.mdb` for both programs. Record its SHA-256 with
+`Get-FileHash Sample.mdb`. Put `benchmarks/windows/oswego.pgm` beside it.
+Use a release build of Sieben. To check the Rust workload from a terminal,
+run `epi run oswego.pgm`.
+
+For the comparison, open Classic Analysis in each program and load the
+three commands. In Epi Info 7 use its READ dialog to select the same
+Oswego table if its Access connection syntax differs. Time from pressing
+Run to the complete table on screen. Exclude setup and application startup.
+Check 75 records, ILL Yes 46 and No 29. For vanilla Yes, the ill/well
+counts are 43/11. For vanilla No they are 3/18.
+
+Run three cold trials per program, each after a reboot before reading
+Sample.mdb, and five warm repeats in the same open session. Alternate
+which program runs first across trial blocks. Record each trial in
+`benchmarks/windows/results.csv`, including failures. Report median and
+range separately for each condition after the outputs agree. Windows
+comparison timings are pending.
+
 ## Packaging
 
 Each push to `rust-rebuild` builds the downloads. A tag such as `v0.1.0`
