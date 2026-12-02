@@ -547,6 +547,20 @@ impl Entry {
         Ok(self.current_id())
     }
 
+    pub fn can_place_pin(&self, pair: (usize,usize)) -> bool {
+        let calculated = super::calculated(&self.form,&self.rules);
+        let visible = self.visible();
+        gps_pairs(&self.form).contains(&pair) && [pair.0,pair.1].into_iter().all(|i|
+            visible[i] && !self.form.fields[i].def.read_only && !calculated[i] &&
+            !self.cc_disabled.get(i).copied().unwrap_or(false))
+    }
+
+    pub fn place_pin(&mut self, pair: (usize,usize), (lat,lon): (f64,f64)) {
+        if self.can_place_pin(pair) && (-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon) {
+            (self.buf[pair.0],self.buf[pair.1]) = (format!("{lat:.6}"),format!("{lon:.6}"));
+        }
+    }
+
     /// A whole location typed or pasted into a latitude box goes into both
     /// boxes of its pair. True if something was split.
     pub fn split_locations(&mut self) -> bool {
@@ -1286,6 +1300,26 @@ mod tests {
         set(&mut e, "HomeLat", "16.6741, 97.2096");
         assert!(e.split_locations());
         assert_eq!((get(&e, "HomeLat"), get(&e, "HomeLong")), ("16.6741".into(), "97.2096".into()));
+        let pair = gps_pairs(&e.form)[0];
+        let before = e.buf.clone();
+        let mut picker = super::super::pin::Picker::open(std::path::Path::new(epi_map::COUNTRIES),pair,None).unwrap();
+        picker.location = Some((19.5,97.2));
+        drop(picker);
+        assert_eq!(e.buf,before);
+        e.place_pin(pair,(19.5,97.2));
+        set(&mut e, "CaseID", "");
+        assert!(!e.save().unwrap());
+        assert_eq!((&e.buf[pair.0][..],&e.buf[pair.1][..]),("19.500000","97.200000"));
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp-enter-tests");
+        let recovery = dir.join("gps-recovery.json");
+        let snapshot = crate::recovery::Pending {
+            project: dir.join("gps.db").display().to_string(), form: e.form.name.clone(),
+            record: e.current_id(), values: e.form.fields.iter().zip(&e.buf).map(|(f,v)| (f.def.name.clone(),v.clone())).collect(),
+        };
+        crate::recovery::keep_in(&recovery, &snapshot);
+        assert_eq!(crate::recovery::read_in(&recovery).unwrap(), snapshot);
+        set(&mut e, "CaseID", "PIN1");
+        assert!(e.save().unwrap());
         // a plain latitude is left alone
         set(&mut e, "HomeLat", "16.5");
         assert!(!e.split_locations());

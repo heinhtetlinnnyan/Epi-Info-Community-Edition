@@ -1366,6 +1366,8 @@ dependencies = [
  "eframe",
  "epi-analysis",
  "epi-data",
+ "epi-graph",
+ "epi-map",
  "epi-ui",
  "image",
  "serde_json",

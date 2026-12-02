@@ -21,6 +21,7 @@ mod dictionary;
 mod checkcode;
 mod find;
 mod recovery;
+mod pin;
 mod model;
 mod printform;
 mod templates;
@@ -47,6 +48,7 @@ struct App {
     offer: Option<recovery::Pending>,
     /// Keep a recovery copy of unsaved typing (off for screenshots/tests).
     recover_on: bool,
+    pin: Option<pin::Picker>,
     /// What the recovery copy last held.
     kept: Option<Vec<String>>,
     /// Check code: the form, record and page last seen; the field with the
@@ -193,6 +195,7 @@ impl App {
             find: None,
             offer: None,
             recover_on: false,
+            pin: None,
             kept: None,
             cc_key: None,
             cc_focus: None,
@@ -986,6 +989,16 @@ impl App {
         }
         let e = self.entry.as_mut().expect("form is open");
         let page_id = e.form.pages.get(e.page).map(|p| p.page_id);
+        for pair @ (lat, lon) in model::gps_pairs(&e.form) {
+            if Some(e.form.fields[lat].page_id) != page_id || !e.can_place_pin(pair) { continue; }
+            if ui.button(format!("Place pin for {} / {}", e.form.fields[lat].def.name, e.form.fields[lon].def.name)).clicked() {
+                let current = e.buf[lat].parse().ok().zip(e.buf[lon].parse().ok());
+                match pin::Picker::open(std::path::Path::new(epi_map::COUNTRIES), pair, current) {
+                    Ok(picker) => self.pin = Some(picker),
+                    Err(error) => self.status = error,
+                }
+            }
+        }
         let clicked = egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             ui.set_max_width(760.0);
             e.split_locations();
@@ -1640,6 +1653,38 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         // closing: save the field being designed, as moving on does; if it
         // cannot be saved, ask before losing it
+        if ctx.input(|i| i.viewport().close_requested()) || !self.cc_dialogs.is_empty() { self.pin = None; }
+        if let Some(picker) = &mut self.pin {
+            if let Some((tag,path)) = self.files.take() {
+                if tag == "pin" {
+                    match pin::Picker::open(&path, picker.pair, picker.location) {
+                        Ok(next) => *picker = next,
+                        Err(err) => self.status = err,
+                    }
+                }
+            }
+            let mut close = false;
+            egui::CentralPanel::default().show(ui, |ui| {
+                ui.heading("Place a pin");
+                if ui.button("Choose boundary file…").clicked() {
+                    self.files.show(&ctx,"pin","Choose boundaries",epi_ui::files::start_dir(&self.path),epi_ui::files::MAPS,None);
+                }
+                picker.map(ui);
+                ui.horizontal(|ui| {
+                    if ui.add_enabled(picker.location.is_some(),egui::Button::new("Accept")).clicked() {
+                        if let (Some(entry),Some(location)) = (&mut self.entry,picker.location) {
+                            entry.place_pin(picker.pair,location);
+                        }
+                        close = true;
+                    }
+                    close |= ui.button("Cancel").clicked();
+                });
+                ui.label(&self.status);
+            });
+            if close { self.pin = None; }
+            self.track_recovery();
+            return;
+        }
         let message_open = !self.cc_dialogs.is_empty();
         if message_open {
             ui.disable();
