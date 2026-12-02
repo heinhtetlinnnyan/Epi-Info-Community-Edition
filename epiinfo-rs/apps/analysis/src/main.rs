@@ -816,8 +816,11 @@ impl eframe::App for App {
             ui.add_space(8.0);
             ui.heading("Analysis");
             ui.label(egui::RichText::new("Epi Info, rebuilt in Rust").weak());
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                let mut insert = None;
+            let mut insert = None;
+            let height = ui.available_height();
+            egui::Panel::top(("variables-panel", self.dataset.is_some())).resizable(self.dataset.is_some())
+                .default_size(if self.dataset.is_some() { height * 0.55 } else { 72.0 })
+                .min_size(64.0).max_size((height - 96.0).max(64.0)).show(ui, |ui| {
                 // the dataset's variables first: what the commands work on
                 if let Some((summary, vars)) = &self.dataset {
                     ui.add_space(8.0);
@@ -830,7 +833,7 @@ impl eframe::App for App {
                                 ui.add(egui::TextEdit::singleline(&mut self.var_filter).hint_text("find a variable").desired_width(f32::INFINITY));
                             }
                             let f = self.var_filter.to_lowercase();
-                            egui::ScrollArea::vertical().id_salt("vars-scroll").max_height(320.0).show(ui, |ui| {
+                            egui::ScrollArea::vertical().id_salt("vars-scroll").max_height(ui.available_height()).show(ui, |ui| {
                                 for (name, kind) in vars.iter().filter(|(n, _)| f.is_empty() || n.to_lowercase().contains(&f)) {
                                     let r = ui
                                         .selectable_label(false, egui::RichText::new(name).monospace())
@@ -845,6 +848,8 @@ impl eframe::App for App {
                     ui.add_space(8.0);
                     ui.label(egui::RichText::new("No data yet. Use READ to open a file; its variables appear here.").small().weak());
                 }
+            });
+            egui::ScrollArea::vertical().id_salt("commands-scroll").show(ui, |ui| {
                 for (group, cmds) in COMMANDS {
                     ui.add_space(6.0);
                     egui::CollapsingHeader::new(egui::RichText::new(*group).strong()).id_salt(*group).default_open(true).show(ui, |ui| {
