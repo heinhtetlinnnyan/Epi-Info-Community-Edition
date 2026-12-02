@@ -84,8 +84,10 @@ system), not its look.
     the guide's "Demographics" group; no free drag-and-drop placement;
   - Dashboard: "Defined variables" (recodes) as a left side panel and
     "Data filters" as a right side panel, leaving a clean canvas;
-  - font: Noto Sans (OFL, has Myanmar) in place of Lato for body text —
-    Epi Info 7's Segoe UI cannot be redistributed.
+  - font: one family, Noto Sans (OFL), regular for text and bold for
+    headings, replacing both Poppins and Lato; Noto Sans Myanmar beside it
+    for Burmese. Ship the OFL licence; drop the old font files and their
+    licences. (Epi Info 7's Segoe UI cannot be redistributed.)
 - Check every window with --screenshot, light and dark, at each text
   size, before release.
 
