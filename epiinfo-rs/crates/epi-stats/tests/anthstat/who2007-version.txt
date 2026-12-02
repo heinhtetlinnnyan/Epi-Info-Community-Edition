@@ -1,0 +1,3 @@
+R version 4.5.2 (2025-10-31)
+anthroplus 1.1.0
+Sex 1 male 2 female, months, cm, kg. Published tables begin at 61 months.

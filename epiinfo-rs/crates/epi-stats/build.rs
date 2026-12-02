@@ -1,6 +1,6 @@
 use std::{env,fs,path::PathBuf};
 fn main() {
-    for series in ["who2006","cdc2000"] { bundle(series); }
+    for series in ["who2006","cdc2000","who2007"] { bundle(series); }
 }
 fn bundle(series:&str) {
     let root = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("tables").join(series);

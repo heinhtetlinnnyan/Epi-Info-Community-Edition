@@ -82,3 +82,9 @@ Each numbered step is one commit. After each, run the workspace test gate with C
 6. **Expose one visit in StatCalc**, accessible from the start window. Select reference, sex, age or dates, units, position and oedema. Show score, percentile, flag and reference together. Check the display against the same fixtures. A following commit can add a Dashboard growth chart for one child's visits, checked against guide pp. 11-6–11-13.
 
 Decisions taken by the owner (2026-12-02): ship all three references with their own notices; restore ZSCORE and PFROMZ in Analysis; leave out NCHS 1977/78.
+
+WHO 2007 assessments start at 61 months, the first row of the published
+tables. The anthroplus 1.1.0 oracle also scores month 60. For younger
+children use WHO 2006. Its expanded tables reach day 1856, while anthro
+1.1.0 returns missing from 60 months. The final month is checked against
+the published WHO 2006 values.
