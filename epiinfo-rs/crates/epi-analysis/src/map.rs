@@ -54,6 +54,7 @@ pub struct MapSummary {
     /// (area, value) for the areas with data, largest first.
     pub values: Vec<(String, f64)>,
     pub areas: usize,
+    pub country_counts: Option<[usize; 3]>,
     /// Data keys that matched no area.
     pub unmatched: Vec<String>,
     /// Records left out (missing key, value or coordinates).
@@ -137,7 +138,27 @@ pub fn area_map(data: &Dataset, agg: Agg, var: &str, key: &str, shapes: &Path, f
     let (v, k) = (col(var)?, col(key)?);
     let den = denominator.map(col).transpose()?;
     let features = epi_map::read(shapes)?;
-    if !features.iter().any(|f| f.prop(feature_key).is_some()) {
+    let countries = shapes == Path::new(epi_map::COUNTRIES) && feature_key.eq_ignore_ascii_case("country");
+    let mut names = std::collections::HashMap::new();
+    if countries {
+        for (i, f) in features.iter().enumerate() {
+            for field in ["ADMIN", "NAME", "NAME_LONG", "NAME_EN", "FORMAL_EN", "ABBREV", "ISO_A2", "ISO_A2_EH", "ISO_A3", "ISO_A3_EH", "ISO_N3", "ADM0_A3", "BRK_NAME", "NAME_CIAWF", "NAME_SORT"] {
+                let Some(value) = f.prop(field) else { continue };
+                let alias = if field == "NAME_SORT" { value.split(',').next().unwrap_or(value) } else { value };
+                let mut key = key_text(alias.trim_matches(char::from(0)));
+                if field == "ISO_N3" {
+                    if let Ok(n) = key.parse::<u16>() { key = n.to_string(); }
+                }
+                if !key.is_empty() && key != "-99" {
+                    names.entry(key).and_modify(|id| {
+                        if *id != Some(i) { *id = None; }
+                    }).or_insert(Some(i));
+                }
+            }
+        }
+    }
+    let mut counts = [0; 3];
+    if !countries && !features.iter().any(|f| f.prop(feature_key).is_some()) {
         return Err(format!("the map's areas have no attribute \"{feature_key}\" (they have: {})", epi_map::attribute_names(&features).join(", ")));
     }
     // per key: (count, sum, min, max, denominator sum)
@@ -154,7 +175,15 @@ pub fn area_map(data: &Dataset, agg: Agg, var: &str, key: &str, shapes: &Path, f
             continue;
         };
         let d = den.map(|c| num_at(&c.data, i).unwrap_or(0.0)).unwrap_or(0.0);
-        let kt = key_text(&kv);
+        let mut kt = key_text(&kv);
+        if countries {
+            if let Ok(n) = kt.parse::<u16>() { kt = n.to_string(); }
+            match names.get(&kt) {
+                Some(Some(i)) => { kt = i.to_string(); counts[0] += 1; }
+                Some(None) => { counts[2] += 1; continue; }
+                None => { counts[1] += 1; continue; }
+            }
+        }
         match groups.iter_mut().find(|g| g.0 == kt) {
             Some(g) => {
                 let a = &mut g.2;
@@ -176,10 +205,11 @@ pub fn area_map(data: &Dataset, agg: Agg, var: &str, key: &str, shapes: &Path, f
     let geo = geographic(&features);
     let mut areas = Vec::new();
     let mut vals: Vec<(usize, f64)> = Vec::new();
-    let mut summary = MapSummary { areas: features.len(), missing, ..Default::default() };
+    let mut summary = MapSummary { areas: features.len(), country_counts: countries.then_some(counts), missing, ..Default::default() };
     let mut used = vec![false; groups.len()];
-    for f in &features {
-        let fk = key_text(f.prop(feature_key).unwrap_or(""));
+    for (i, f) in features.iter().enumerate() {
+        let fk = if countries { i.to_string() } else { key_text(f.prop(feature_key).unwrap_or("")) };
+        let name = if countries { f.prop("ADMIN").unwrap_or("").to_string() } else { area_name(f, feature_key) };
         let g = groups.iter().position(|g| g.0 == fk && !fk.is_empty());
         let val = g.map(|g| value(&groups[g].2)).filter(|x| x.is_finite());
         if let Some(g) = g {
@@ -187,9 +217,9 @@ pub fn area_map(data: &Dataset, agg: Agg, var: &str, key: &str, shapes: &Path, f
         }
         if let Some(x) = val {
             vals.push((areas.len(), x));
-            summary.values.push((area_name(f, feature_key), x));
+            summary.values.push((name.clone(), x));
         }
-        areas.push(MapArea { name: area_name(f, feature_key), rings: project_rings(f, geo), class: None, value: val.map(label) });
+        areas.push(MapArea { name, rings: project_rings(f, geo), class: None, value: val.map(label) });
     }
     summary.unmatched = groups.iter().zip(&used).filter(|(_, u)| !**u).map(|(g, _)| g.1.clone()).collect();
     let (cls, labels) = classes(&vals.iter().map(|v| v.1).collect::<Vec<_>>());

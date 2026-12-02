@@ -7,6 +7,9 @@
 
 pub mod tiles;
 
+/// Reserved layer name in saved MAP commands.
+pub const COUNTRIES: &str = "builtin:countries";
+
 use std::path::Path;
 
 /// One feature: its attributes, its rings (outer boundaries and holes,
@@ -27,6 +30,9 @@ impl Feature {
 
 /// Read a boundary file: .kml, .geojson / .json, or .shp (with its .dbf).
 pub fn read(path: &Path) -> Result<Vec<Feature>, String> {
+    if path == Path::new(COUNTRIES) {
+        return countries();
+    }
     if !path.exists() {
         return Err(format!("there is no map file at \"{}\"", path.display()));
     }
@@ -66,6 +72,13 @@ pub fn mercator(lon: f64, lat: f64) -> (f64, f64) {
     let r = 6_378_137.0;
     let lat = lat.clamp(-85.05, 85.05).to_radians();
     (r * lon.to_radians(), r * (std::f64::consts::FRAC_PI_4 + lat / 2.0).tan().ln())
+}
+
+/// Invert only known Web Mercator coordinates inside the displayed world.
+pub fn lon_lat(x: f64, y: f64, web_mercator: bool) -> Option<(f64, f64)> {
+    let lon = (x / 6_378_137.0).to_degrees();
+    let lat = (y / 6_378_137.0).sinh().atan().to_degrees();
+    (web_mercator && lon.abs() <= 180.0 && lat.abs() <= 85.05).then_some((lon, lat))
 }
 
 fn coords(text: &str) -> Vec<(f64, f64)> {
@@ -162,9 +175,34 @@ fn geojson(text: &str) -> Result<Vec<Feature>, String> {
 }
 
 fn shp(path: &Path) -> Result<Vec<Feature>, String> {
+    let reader = shapefile::Reader::from_path(path).map_err(|e| format!("the shapefile could not be read (it needs its .dbf beside it): {e}"))?;
+    read_shapes(reader)
+}
+
+/// Decode the embedded Natural Earth shapefile without temporary files.
+pub fn countries() -> Result<Vec<Feature>, String> {
+    use std::io::{Cursor, Read};
+    let bytes = include_bytes!("../assets/ne_110m_admin_0_countries.zip");
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
+    let mut member = |extension: &str| -> Result<_, String> {
+        let mut data = Vec::new();
+        archive.by_name(&format!("ne_110m_admin_0_countries.{extension}"))
+            .map_err(|e| e.to_string())?.read_to_end(&mut data).map_err(|e| e.to_string())?;
+        Ok(Cursor::new(data))
+    };
+    let shapes = shapefile::ShapeReader::new(member("shp")?).map_err(|e| e.to_string())?;
+    let attributes = shapefile::dbase::Reader::new(member("dbf")?).map_err(|e| e.to_string())?;
+    let mut features = read_shapes(shapefile::Reader::new(shapes, attributes))?;
+    // The archive's eastern antimeridian extends a few ULPs past 180.
+    for (x, _) in features.iter_mut().flat_map(|f| f.rings.iter_mut().flatten()) {
+        *x = x.clamp(-180.0, 180.0);
+    }
+    Ok(features)
+}
+
+fn read_shapes<T: std::io::Read + std::io::Seek, D: std::io::Read + std::io::Seek>(mut reader: shapefile::Reader<T,D>) -> Result<Vec<Feature>, String> {
     use shapefile::dbase::FieldValue as F;
     use shapefile::Shape;
-    let mut reader = shapefile::Reader::from_path(path).map_err(|e| format!("the shapefile could not be read (it needs its .dbf beside it): {e}"))?;
     let mut out = Vec::new();
     for r in reader.iter_shapes_and_records() {
         let (shape, rec) = r.map_err(|e| e.to_string())?;
@@ -198,6 +236,14 @@ fn shp(path: &Path) -> Result<Vec<Feature>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bundled_countries() {
+        let features = countries().unwrap();
+        assert_eq!(features.len(), 177);
+        assert!(features.iter().all(|f| !f.rings.is_empty()));
+        assert!(features.iter().any(|f| f.prop("ISO_A3") == Some("MMR")));
+    }
 
     #[test]
     fn kml_placemarks() {

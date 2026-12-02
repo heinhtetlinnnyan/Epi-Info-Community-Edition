@@ -1,0 +1,3 @@
+READ {Sample.mdb}:Oswego
+FREQ ILL
+TABLES VANILLA ILL

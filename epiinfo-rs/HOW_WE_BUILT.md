@@ -177,15 +177,15 @@ In order of value to someone in the field. Each item names the guide
 chapter and the CDC code to read first.
 
 Done in 0.1.3: Find records, Enter's toolbar links, and crash recovery.
-Ready for the next release: Enter runs check code, prints records and handles
+In 0.1.4: Enter runs check code, prints records and handles
 cascading lists. The Dashboard adds recodes, card filters and regression.
 Help opens in the start window.
 
-1. **Offline maps.** Bundle Natural Earth country boundaries. Let people
-   shade records by country, colour the points layer by group, and place a
-   record on a map. Check dot density after the boundary joins work.
+1. **Maps.** Built-in Natural Earth boundaries support offline country
+   joins. Dashboard saves the point colour field. Enter previews a pin
+   before changing a coordinate pair. Dot density is still open.
 2. **Speed comparison.** Verify both programs give the same answers, then
-   time the same work on one Windows PC.
+   time the Oswego workload in DEVELOPING.md on one Windows PC.
 3. **AnthStat and the Nutrition project** — the next large piece. Child
    growth z-scores against the WHO standards, checked against R's `anthro`
    package. Write a design note first, and check the licence of the WHO

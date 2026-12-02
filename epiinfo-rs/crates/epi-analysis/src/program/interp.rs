@@ -867,7 +867,7 @@ impl Session {
             }
             Stmt::MapAreas { agg, var, key, shapes, feature_key, denominator, title, background, points } => {
                 let cur = self.current(line)?;
-                let path = epi_data::resolve(&self.base_dir, shapes);
+                let path = if shapes == epi_map::COUNTRIES { shapes.into() } else { epi_data::resolve(&self.base_dir, shapes) };
                 let a = crate::map::Agg::parse(agg).expect("checked by the parser");
                 let (mut chart, sum) = crate::map::area_map(&cur, a, var, key, &path, feature_key, denominator.as_deref(), title.as_deref(), *background).map_err(|m| fail(m))?;
                 // a second layer: the records as points on top
@@ -880,6 +880,9 @@ impl Session {
                     t.push_str(&format!("; {} records with a missing key or value left out", sum.missing));
                 }
                 t.push('\n');
+                if let Some([matched, unmatched, ambiguous]) = sum.country_counts {
+                    t.push_str(&format!("  Country records: {matched} matched, {unmatched} unmatched, {ambiguous} ambiguous\n"));
+                }
                 if !sum.unmatched.is_empty() {
                     let shown: Vec<&str> = sum.unmatched.iter().take(10).map(String::as_str).collect();
                     t.push_str(&format!("  {} {} match no area: {}{}\n", sum.unmatched.len(), key, shown.join(", "), if sum.unmatched.len() > 10 { ", …" } else { "" }));
@@ -893,7 +896,7 @@ impl Session {
             }
             Stmt::MapPoints { lat, lon, group, shapes, title, background, cluster } => {
                 let cur = self.current(line)?;
-                let path = shapes.as_ref().map(|s| epi_data::resolve(&self.base_dir, s));
+                let path = shapes.as_ref().map(|s| if s == epi_map::COUNTRIES { s.into() } else { epi_data::resolve(&self.base_dir, s) });
                 let (chart, sum) = crate::map::point_map(&cur, lat, lon, group.as_deref(), path.as_deref(), title.as_deref(), *background, *cluster).map_err(|m| fail(m))?;
                 let (n, k) = match &chart.kind {
                     epi_graph::Kind::Map(m) => (m.points.iter().map(|q| q.count).sum::<usize>(), m.points.len()),

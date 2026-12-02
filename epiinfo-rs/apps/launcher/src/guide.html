@@ -77,6 +77,9 @@ GRAPH ONSET GRAPHTYPE="Epi Curve" INTERVAL="1 day"</pre>
 <p>Tick <b>every 30 s</b> to follow data entry live. A saved dashboard is an Analysis program: Analysis can run it too.</p>
 
 <h2 id="maps">Maps</h2>
+<p>Choose <b>Built-in countries</b> for an offline shaded map. Select the data column containing country names or ISO codes. Analysis reports how many records matched, had no match or matched more than one country. For example, <code>MAP COUNT(ID) Place :: {builtin:countries} : country</code>.</p>
+<p>To show records over shaded areas, choose latitude and longitude under <b>Records on top</b>. Choose <b>Colour points by</b> for a group legend.</p>
+<p>In Enter, use <b>Place pin</b> beside a coordinate pair. Use the country outlines or choose a local boundary file. Click to preview coordinates. <b>Accept</b> fills both fields for the next save. <b>Cancel</b> keeps the original values.</p>
 <p><b>Create maps</b> opens the Dashboard with a map card. Shade areas (a <code>.kml</code>, <code>.geojson</code> or <code>.shp</code> file of boundaries, and a variable naming each area), or put records as points from latitude and longitude. Click <b>Show street background</b> on the card to fetch street tiles. Tiles stay cached for 30 days. A saved map opens offline.</p>
 
 <h2 id="statcalc">StatCalc</h2>

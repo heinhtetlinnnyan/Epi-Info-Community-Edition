@@ -73,6 +73,7 @@ pub struct Card {
     /// Shaded map: the records as points on top (latitude, longitude).
     pub lat: String,
     pub lon: String,
+    pub point_group: String,
 }
 
 impl Card {
@@ -82,7 +83,7 @@ impl Card {
             Kind::Map => "Shaded areas",
             _ => "",
         };
-        Card { kind, a: String::new(), b: String::new(), chart: chart.into(), interval: String::new(), file: String::new(), c: String::new(), agg: if kind == Kind::Map { "COUNT".into() } else { String::new() }, background: false, filter: String::new(), cluster: false, lat: String::new(), lon: String::new() }
+        Card { kind, a: String::new(), b: String::new(), chart: chart.into(), interval: String::new(), file: String::new(), c: String::new(), agg: if kind == Kind::Map { "COUNT".into() } else { String::new() }, background: false, filter: String::new(), cluster: false, lat: String::new(), lon: String::new(), point_group: String::new() }
     }
 
     /// The card's heading.
@@ -162,7 +163,13 @@ impl Card {
                 } else {
                     let c = if c.chars().all(|ch| ch.is_alphanumeric() || ch == '_') { c.to_string() } else { format!("\"{c}\"") };
                     let layer = match (self.lat.trim(), self.lon.trim()) {
-                        (la, lo) if !la.is_empty() && !lo.is_empty() => format!(" POINTS {la} {lo}"),
+                        (la, lo) if !la.is_empty() && !lo.is_empty() => {
+                            let mut layer = format!(" POINTS {la} {lo}");
+                            if !self.point_group.trim().is_empty() {
+                                layer.push_str(&format!(" * {}", self.point_group.trim()));
+                            }
+                            layer
+                        }
                         _ => String::new(),
                     };
                     format!("MAP {}({a}) {b} :: {{{file}}} : {c}{layer}{}", self.agg, if self.background { " BACKGROUND=STREETS" } else { "" })
@@ -188,8 +195,8 @@ impl Card {
             Stmt::Means { var, by, .. } => Card { a: var.clone(), b: by.clone().unwrap_or_default(), ..Card::new(Kind::Means) },
             Stmt::List { vars } => Card { a: vars.join(" "), ..Card::new(Kind::List) },
             Stmt::MapAreas { agg, var, key, shapes, feature_key, background, points, .. } => {
-                let (lat, lon) = points.as_ref().map(|(a, b, _)| (a.clone(), b.clone())).unwrap_or_default();
-                Card { a: var.clone(), b: key.clone(), file: shapes.clone(), c: feature_key.clone(), agg: agg.clone(), background: *background, lat, lon, ..Card::new(Kind::Map) }
+                let (lat, lon, point_group) = points.as_ref().map(|(a, b, g)| (a.clone(), b.clone(), g.clone().unwrap_or_default())).unwrap_or_default();
+                Card { a: var.clone(), b: key.clone(), file: shapes.clone(), c: feature_key.clone(), agg: agg.clone(), background: *background, lat, lon, point_group, ..Card::new(Kind::Map) }
             }
             Stmt::MapPoints { lat, lon, group, shapes, background, cluster, .. } => Card { a: lat.clone(), b: lon.clone(), c: group.clone().unwrap_or_default(), file: shapes.clone().unwrap_or_default(), chart: "Points".into(), background: *background, cluster: *cluster, ..Card::new(Kind::Map) },
             Stmt::Graph(g) => Card { a: g.var.clone(), b: g.more.first().cloned().or_else(|| g.by.clone()).unwrap_or_default(), chart: g.kind.clone(), interval: g.interval.clone().unwrap_or_default(), ..Card::new(Kind::Chart) },
@@ -554,6 +561,11 @@ impl Dashboard {
         }
         check_filter("Dashboard filter", &self.filter)?;
         for (i, card) in self.cards.iter().enumerate() {
+            if card.kind == Kind::Map && card.chart != "Points"
+                && (!card.lat.is_empty() || !card.lon.is_empty() || !card.point_group.is_empty())
+                && (card.lat.is_empty() || card.lon.is_empty()) {
+                return Err(format!("Card {}: choose both latitude and longitude for the point layer", i+1));
+            }
             check_filter(&format!("Card {} filter", i + 1), &card.filter)?;
         }
         let program = self.to_program();
@@ -939,6 +951,21 @@ mod map_tests {
     }
 
     #[test]
+    fn country_card_reopens_offline() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../crates/epi-analysis/tests");
+        let saved = "READ {country_keys.csv}\nMAP COUNT(ID) place :: {builtin:countries} : country\n";
+        let dashboard = Dashboard::from_program(saved).unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("countries.pgm");
+        dashboard.save(&file).unwrap();
+        let reopened = Dashboard::from_program(&std::fs::read_to_string(file).unwrap()).unwrap();
+        let result = reopened.run(&dir).unwrap();
+        let epi_graph::Kind::Map(plot) = &result.cards[0].graphs[0].kind else { panic!() };
+        assert!(plot.background.is_empty());
+        assert_eq!(plot.areas.iter().filter(|a| a.class.is_some()).count(), 1);
+    }
+
+    #[test]
     fn map_cards_round_trip_and_run() {
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../crates/epi-analysis/tests");
         let mut areas = Card::new(Kind::Map);
@@ -955,16 +982,19 @@ mod map_tests {
         // layers and clusters
         let mut both = areas.clone();
         (both.lat, both.lon) = ("LAT".into(), "LON".into());
+        let legacy = Dashboard::from_program("READ {cases_gps.csv}\nMAP COUNT(ID) VILLAGE :: {villages.geojson} : name POINTS LAT LON\n").unwrap();
+        assert_eq!(legacy.cards[0], both);
+        both.point_group = "ILL".into();
         let mut cl = pts.clone();
         cl.cluster = true;
         let d2 = Dashboard { source: "cases_gps.csv".into(), cards: vec![both, cl], ..Default::default() };
         let p2 = d2.to_program();
-        assert!(p2.contains("MAP COUNT(ID) VILLAGE :: {villages.geojson} : name POINTS LAT LON\nMAP POINTS LAT LON * ILL CLUSTER\n"), "{p2}");
+        assert!(p2.contains("MAP COUNT(ID) VILLAGE :: {villages.geojson} : name POINTS LAT LON * ILL\nMAP POINTS LAT LON * ILL CLUSTER\n"), "{p2}");
         assert_eq!(Dashboard::from_program(&p2).unwrap(), d2);
         let r2 = d2.run(&dir).unwrap();
         assert!(r2.cards.iter().all(|c| c.error.is_none() && c.graphs.len() == 1), "{:?}", r2.cards.iter().map(|c| &c.error).collect::<Vec<_>>());
         match &r2.cards[0].graphs[0].kind {
-            epi_graph::Kind::Map(m) => assert!(!m.areas.is_empty() && !m.points.is_empty()),
+            epi_graph::Kind::Map(m) => { assert_eq!(m.groups, ["Yes", "No"]); assert_eq!(m.points.iter().map(|p| p.count).sum::<usize>(), 4); },
             _ => panic!("not a map"),
         }
         assert_eq!(Dashboard::from_program(&p).unwrap(), d);
