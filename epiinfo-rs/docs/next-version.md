@@ -14,6 +14,15 @@ Work in `wt-next` on `codex/next-version`. Start with the [AnthStat notes](anths
 3. **Add NCHS 1977/78 separately.** The owner has reopened this item. Trace the historical indicators and lookup rules in CDC’s AnthStat source. Record the table source, version, redistribution terms and independent worked examples before shipping data. Compare both sexes and indicator boundaries. Exercise the historical reference through StatCalc, Enter and Analysis, and the Dashboard where supported. If a table or expected result cannot be verified, record the exact gap and keep that reference unavailable.
 4. Run Gate G after each commit, one Cargo build at a time. Update the guide and the chapter 11 row in HOW_WE_BUILT.md to match verified coverage.
 
+## Next round: performance review
+
+Review the Rust workspace, including shared data readers, statistics, and each desktop tool. Start with the reported Analysis lag.
+
+- Benchmark a release build on synthetic data with 287,783 rows and 47 columns. Include numbers, text, dates and missing values. Record file format, hardware, elapsed time and peak memory.
+- Time file selection, first READ, Run all and Run selection separately. Compare a one-column FREQ before and after SELECT. Check whether the window still responds while the file opens.
+- Trace repeated reads and copies first. The READ dialog loads data to list variables. FREQ constructs the selected dataset twice. Check which other commands share those paths, then inspect Dashboard refresh, Enter navigation and result rendering.
+- Make small fixes where measurements show a cost. Repeat the same benchmarks and compare counts, row order, missing values and statistical results. Record before and after figures and run Gate G.
+
 ## 1. Clinic template (ready-made, fully editable)
 
 A template people add and then change: rename, add, remove fields, edit
