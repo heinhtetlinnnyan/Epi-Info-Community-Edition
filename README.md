@@ -18,9 +18,10 @@ For v0.1.5, we estimate the rebuild covers about **70% of the whole Epi Info 7 s
 project estimates based on the workflows the tools support.
 
 - **Ready today.** Design a form, register patients, record linked visits, and use the same data for frequency tables, charts and maps. StatCalc includes sample size calculations and nutritional anthropometry.
+- **Tested on Mac.** A tester ran v0.1.6 on macOS 15.7 on Apple Silicon. The Analysis and StatCalc results they checked against R agreed to the displayed precision on a 120-record dataset. [Mac installation guide for v0.1.6](epiinfo-rs/docs/macos-0.1.6.md).
 - **Out by design.** Web Survey and the Android companion fall outside this offline desktop project.
 - **Maybe later.** Data Packager for exchanging and combining field data.
-- **Still to come.** More check code support, including duplicate searches with AUTOSEARCH, and hands-on checks of the Windows and macOS downloads.
+- **Still to come.** More check code support, including duplicate searches with AUTOSEARCH, and hands-on checks on Windows and Intel Macs.
 
 - **What's in it:** [`epiinfo-rs/README.md`](epiinfo-rs/README.md)
 - **Work on it:** [`epiinfo-rs/DEVELOPING.md`](epiinfo-rs/DEVELOPING.md)

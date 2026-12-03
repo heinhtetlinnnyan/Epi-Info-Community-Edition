@@ -176,8 +176,8 @@ publishes them as a Release.
 
 - **Windows:** a zip. Unzip and run `EpiInfoSieben.exe`. `portable.txt` keeps everything in the
   `Data` folder beside the programs.
-- **macOS:** `.app` bundles for Apple and Intel chips. Unsigned, so
-  right-click → Open the first time.
+- **macOS:** `.app` for Apple and Intel chips with all four tools inside. On macOS 15,
+  a blocked first launch can be approved in System Settings → Privacy & Security.
 - **Linux:** the programs, one menu entry and `install.sh`.
 
 ## Open work

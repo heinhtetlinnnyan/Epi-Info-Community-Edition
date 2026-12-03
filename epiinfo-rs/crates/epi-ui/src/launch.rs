@@ -12,7 +12,7 @@ pub fn launch(exe: &str, mac_app: &str, args: &[String]) -> Result<(), String> {
     let here = me.parent().map(Path::to_path_buf).unwrap_or_default();
     let beside = here.join(format!("{exe}{}", std::env::consts::EXE_SUFFIX));
     if beside.is_file() {
-        return spawn(std::process::Command::new(&beside).args(args), exe);
+        return spawn(std::process::Command::new(&beside).args(args), &beside.display().to_string());
     }
     if cfg!(target_os = "macos") {
         // Some.app/Contents/MacOS/exe → the folder holding the .apps
