@@ -88,3 +88,5 @@ tables. The anthroplus 1.1.0 oracle also scores month 60. For younger
 children use WHO 2006. Its expanded tables reach day 1856, while anthro
 1.1.0 returns missing from 60 months. The final month is checked against
 the published WHO 2006 values.
+
+After v0.1.7 the owner approved the Dashboard growth chart and a separate NCHS 1977/78 implementation once its tables and results are verified. See the [next-version plan](next-version.md).

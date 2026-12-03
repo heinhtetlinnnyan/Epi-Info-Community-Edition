@@ -5,6 +5,15 @@ Epi Info Sieben is an independent rebuild. CDC has not made, reviewed or endorse
 Goal: a usable field tool for clinics and community programmes. Work in
 small commits, each tested, as before.
 
+## Resume here after v0.1.7: Nutritional Anthropometry
+
+Work in `wt-next` on `codex/next-version`. Start with the [AnthStat notes](anthstat.md) and the original Dashboard behavior described there.
+
+1. **Chart one child’s visits.** Add a Dashboard growth chart using the existing graph renderer and the WHO 2006, WHO 2007 and CDC 2000 reference tables. Follow chapter 11 for the reference, indicator, child ID and field pickers. Order measurements by visit age and label units and reference curves. Save and reopen the card with its settings.
+2. **Check the chart.** Use two children and out-of-order visits. Verify that only the chosen child appears, points match the source records, and curves match published reference values. Cover missing measurements and reference age limits. Check the card offline in both themes.
+3. **Add NCHS 1977/78 separately.** The owner has reopened this item. Trace the historical indicators and lookup rules in CDC’s AnthStat source. Record the table source, version, redistribution terms and independent worked examples before shipping data. Compare both sexes and indicator boundaries. Exercise the historical reference through StatCalc, Enter and Analysis, and the Dashboard where supported. If a table or expected result cannot be verified, record the exact gap and keep that reference unavailable.
+4. Run Gate G after each commit, one Cargo build at a time. Update the guide and the chapter 11 row in HOW_WE_BUILT.md to match verified coverage.
+
 ## 1. Clinic template (ready-made, fully editable)
 
 A template people add and then change: rename, add, remove fields, edit
@@ -115,7 +124,6 @@ From the reviews of 0.1.4 (all open, none blocking):
   Epi Info.
 - Location picker: a street map underneath (opt-in, needs internet once);
   accept more `.prj` spellings of WGS84 for shapefiles.
-- Dashboard growth chart for one child's visits (AnthStat, optional).
 - Run the Windows and macOS downloads on real machines; record the
   Windows speed comparison (protocol in DEVELOPING.md).
 
