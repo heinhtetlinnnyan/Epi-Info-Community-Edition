@@ -21,6 +21,10 @@ own code, R and CDC's sample projects.
   [HOW_WE_BUILT.md](HOW_WE_BUILT.md) for how it was made, measured against
   the Epi Info 7 user guide, and what to build next.
 
+## Release notes for 0.1.6
+
+The StatCalc calculator list now scrolls above the Display button so you can reach every calculator at larger text sizes.
+
 ## Release notes for 0.1.5
 
 - Start a clinic project with one Patients record per person and linked Visits. Patient IDs are unique. The patient form records age at registration, and the visit form keeps the clinician's words beside a reporting code.
