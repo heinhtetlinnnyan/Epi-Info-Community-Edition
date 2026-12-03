@@ -210,6 +210,17 @@ The list loader reads literal choices before Analysis infers column types.
 Box plot tests compare hinges, whiskers and outliers with fixtures from
 R’s `boxplot.stats`, including tied values and a single observation.
 
+### Mac testing and the 0.1.7 fix
+
+On macOS 15.7, the four tools in 0.1.6 opened on their own. The launcher
+lost track of them when macOS moved it to a temporary folder. In 0.1.7
+all four tools live inside the launcher app. We checked the layout on Linux.
+The new download still needs testing on Apple Silicon and Intel, and with VoiceOver.
+
+The Mac tester compared Analysis and StatCalc with R on 120 records.
+The results matched to the decimals shown. In one MEANS table, the count
+and total ran together. A test now checks the spacing, rounding and tied modes.
+
 ## 6. Rules for anyone working on it
 
 - Epi Info 7 is the reference. Read the guide chapter and CDC's code
