@@ -163,28 +163,27 @@ impl eframe::App for StatCalcApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.screenshot_step(&ui.ctx().clone());
         egui::Panel::left("menu").resizable(false).exact_size(230.0).show(ui, |ui| {
-            ui.add_space(8.0);
-            ui.heading("StatCalc");
-            ui.label(egui::RichText::new("Epi Info, rebuilt in Rust").weak());
-            let mut group = "";
-            for calc in Calculator::ALL {
-                if calc.group() != group {
-                    group = calc.group();
-                    ui.add_space(12.0);
-                    ui.label(egui::RichText::new(group).small().strong());
-                    ui.separator();
-                }
-                if ui.selectable_label(self.current == calc, calc.label()).clicked() {
-                    self.current = calc;
-                }
-            }
-            // Theme: follow the desktop, or force light / dark (remembered).
-            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                ui.add_space(8.0);
+            egui::Panel::bottom("display-footer").resizable(false).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     epi_ui::fonts::display_menu(ui);
                 });
-                ui.separator();
+            });
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                ui.add_space(8.0);
+                ui.heading("StatCalc");
+                ui.label(egui::RichText::new("Epi Info, rebuilt in Rust").weak());
+                let mut group = "";
+                for calc in Calculator::ALL {
+                    if calc.group() != group {
+                        group = calc.group();
+                        ui.add_space(12.0);
+                        ui.label(egui::RichText::new(group).small().strong());
+                        ui.separator();
+                    }
+                    if ui.selectable_label(self.current == calc, calc.label()).clicked() {
+                        self.current = calc;
+                    }
+                }
             });
         });
 
