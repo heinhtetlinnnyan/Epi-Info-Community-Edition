@@ -21,7 +21,7 @@ own code, R and CDC's sample projects.
   [HOW_WE_BUILT.md](HOW_WE_BUILT.md) for how it was made, measured against
   the Epi Info 7 user guide, and what to build next.
 
-## Draft release notes for 0.1.5
+## Release notes for 0.1.5
 
 - Start a clinic project with one Patients record per person and linked Visits. Patient IDs are unique. The patient form records age at registration, and the visit form keeps the clinician's words beside a reporting code.
 - Load list choices from CSV, XLSX or ODS in Designer. Preview the columns and add entries while keeping earlier choices.

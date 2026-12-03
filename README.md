@@ -11,7 +11,16 @@ Epi Info 7 with a new engine: Rust instead of Windows .NET. It runs on
 Windows, macOS and Linux, offline. Same forms, files and commands; every
 number checked against CDC's own code, R and CDC's sample projects.
 
-The draft 0.1.5 notes cover clinic registration and visits, editable choice lists, frequency tables and box plots.
+## Where it stands
+
+For v0.1.5, we estimate the rebuild covers about **70% of the whole Epi Info 7 suite**,
+**92% of what we set out to build**, and **95% of everyday use**. These are rough
+project estimates based on the workflows the tools support.
+
+- **Ready today.** Design a form, register patients, record linked visits, and use the same data for frequency tables, charts and maps. StatCalc includes sample size calculations and nutritional anthropometry.
+- **Out by design.** Web Survey and the Android companion fall outside this offline desktop project.
+- **Maybe later.** Data Packager for exchanging and combining field data.
+- **Still to come.** More check code support, including duplicate searches with AUTOSEARCH, and hands-on checks of the Windows and macOS downloads.
 
 - **What's in it:** [`epiinfo-rs/README.md`](epiinfo-rs/README.md)
 - **Work on it:** [`epiinfo-rs/DEVELOPING.md`](epiinfo-rs/DEVELOPING.md)
