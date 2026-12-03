@@ -21,6 +21,11 @@ own code, R and CDC's sample projects.
   [HOW_WE_BUILT.md](HOW_WE_BUILT.md) for how it was made, measured against
   the Epi Info 7 user guide, and what to build next.
 
+## Release notes for 0.1.7
+
+- On Mac, drag Epi Info Sieben.app into Applications. The launcher and all four tools travel together.
+- Analysis shows the loaded data and selected count, separates totals from observation counts in MEANS, marks tied modes, and clarifies regression labels and Mac shortcuts.
+
 ## Release notes for 0.1.6
 
 The StatCalc calculator list now scrolls above the Display button so you can reach every calculator at larger text sizes.
