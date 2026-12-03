@@ -143,23 +143,23 @@ cargo-1.97 run -p launcher
 
 ## 4. Where we stand against the user guide
 
-✅ done · ◐ partly · ✗ not yet
+Coverage in v0.1.7. ✅ covered · ◐ partial · ✗ not built · — outside the desktop project
 
-| Guide chapter | Status | Notes |
+| Guide chapter | Status | What works and what’s missing |
 |---|---|---|
-| 1 Main menu | ◐ | Start window with every tool and recent projects. Help opens the built-in guide. Options and logs are still open. |
-| 2 Form Designer | ✅ | Every field type but the Command button; templates; forms from Excel; paper layout; data dictionary. |
-| 3 Check Code | ◐ | Our rules (show only if, calculate, check, starts as) are saved as Epi Info check code. Forms from Epi Info 7 run their own check code: every block and most commands; all 26 coded forms in CDC's samples read. Missing: AUTOSEARCH, GEOCODE, EXECUTE, QUIT, and DIALOG that asks for a value. |
-| 4 Enter | ✅ | Entry, related forms, Grid, Mirror, Codes, GPS, photos, delete/undelete, Find, and toolbar links to the Dashboard, the map and a line list. Print the current record or all records. |
-| 5 Web Survey | — | Left out on purpose: this is a local, offline tool. Online collection is better served by tools built for it (KoboToolbox, ODK). |
-| 6 Companion for Android | — | Left out on purpose, for the same reason. |
-| 7 Data Packager | ✗ | Maybe later. A project is one file that can be copied, and Analysis can merge projects. |
-| 8 Visual Dashboard | ◐ | Frequency, table, means, chart, map, line-list, logistic and linear regression cards; a dashboard filter and per-card filters; recoded, expression and conditional variables; area and scatter charts; live refresh. |
-| 9 Classic Analysis | ✅ | Command tree with dialogs, program editor, output, all main statistics. Small gaps: WRITE to Excel, NOINTERCEPT. |
-| 10 Maps | ◐ | Shaded areas, case clusters and points over areas. Click the map card to add streets. Dot density, zones, map servers and time series are still open. |
-| 11 Nutritional Anthropometry | Partial | Enter and Analysis growth functions, Nutrition visits and a one-visit calculator. Dashboard growth charts remain open. |
-| 12 StatCalc | ✅ | All eight calculators; calculates as you type. |
-| 13–14 Commands, functions | ◐ | The main commands and functions. Go through chapter 13 one command at a time and tick each off. |
+| 1 Main menu | ◐ | Open tools and recent projects, read Help offline, and change text size and contrast. The full Epi Info options and log screens are missing. |
+| 2 Form Designer | ◐ | Build forms from templates or Excel, arrange fields, and print blank forms. Load list and Codes choices from CSV, Excel or ODS. The Command button field is missing. |
+| 3 Check Code | ◐ | Forms can calculate, check values, hide fields and move between questions. All 26 coded sample forms can be read. Enter skips AUTOSEARCH, GEOCODE, EXECUTE, QUIT and DIALOG prompts that ask for input. |
+| 4 Enter | ✅ | Enter, find, edit and print records. Use linked forms, grids, coded lists, photos and GPS. The clinic template links visits to patients and enforces unique patient IDs. |
+| 5 Web Survey | — | Online surveys are outside the desktop project. |
+| 6 Companion for Android | — | Mobile data collection is outside the desktop project. |
+| 7 Data Packager | ✗ | You can copy a project file or merge records in Analysis. The Data Packager itself is missing. |
+| 8 Visual Dashboard | ◐ | Filter and recode data. Show tables, regression results, maps and charts, including grouped box plots. Growth charts for repeat visits are missing. |
+| 9 Classic Analysis | ◐ | Read data, run programs or selected lines, and save results. FREQ shows exact limits, SUMMARIZE lets you pick variables, and GRAPH draws grouped box plots. Excel WRITE and regression without an intercept are missing. |
+| 10 Maps | ◐ | Map points, clusters and shaded areas. Add streets when needed. Dot density, zones, map servers and time series are missing. |
+| 11 Nutritional Anthropometry | ◐ | StatCalc scores one visit using WHO 2006, WHO 2007 or CDC 2000. It shows z-scores, percentiles and plausibility flags. Enter and Analysis run ZSCORE and PFROMZ. The NCHS 1977/78 reference and Dashboard growth charts across visits are missing. |
+| 12 StatCalc | ✅ | All eight calculators work, including sample size, stratified 2×2 tables and matched pairs. The list scrolls at larger text sizes. |
+| 13–14 Commands and functions | ◐ | The main Analysis commands and functions work. A command-by-command check against the guide is still open. |
 
 ---
 
