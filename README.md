@@ -20,7 +20,7 @@ project estimates based on the workflows the tools support.
 - **Ready today.** Design a form, register patients, record linked visits, and use the same data for frequency tables, charts and maps. StatCalc includes sample size calculations and nutritional anthropometry.
 - **Out by design.** Web Survey and the Android companion fall outside this offline desktop project.
 - **Maybe later.** Data Packager for exchanging and combining field data.
-- **Still to come.** More check code support, including duplicate searches with AUTOSEARCH, and hands-on checks of the Windows and macOS downloads.
+
 
 - **What's in it:** [`epiinfo-rs/README.md`](epiinfo-rs/README.md)
 - **Work on it:** [`epiinfo-rs/DEVELOPING.md`](epiinfo-rs/DEVELOPING.md)
