@@ -123,3 +123,22 @@ From the reviews of 0.1.4 (all open, none blocking):
 
 Data Packager (maybe), translations (Burmese first welcome), more
 databases. Web Survey and the Android companion stay out on purpose.
+
+## Mac field test follow-up
+
+A tester used the v0.1.6 browser download on macOS 15.7 (Apple Silicon).
+Standalone tools launched. The launcher could not find its sibling apps under
+App Translocation. The next package puts all four tools inside the launcher.
+Test a fresh browser download from Downloads and Applications on a Mac,
+including all six launcher buttons, recent projects and an old .mdb project.
+Check Run all and Clear with VoiceOver. Intel and older macOS versions still
+need hands-on testing.
+
+The tester compared Analysis and StatCalc with R on 120 records, including
+missing values. All reported comparisons agreed at the displayed precision.
+Dashboard, maps, nutrition, Enter, survival and matched logistic were outside
+that comparison.
+
+Other suggestions for later review include notarization, a disk image and icon,
+recent data files and sheets, locating a moved READ source, and copying results
+as tables.

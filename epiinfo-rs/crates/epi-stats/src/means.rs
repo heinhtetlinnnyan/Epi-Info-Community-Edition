@@ -31,6 +31,7 @@ pub struct Descriptives {
     pub p75: f64,
     pub max: f64,
     pub mode: f64,
+    pub mode_tied: bool,
     /// t-test of mean = 0 (Epi Info's "T Statistic", n − 1 df).
     pub t_zero: f64,
     pub t_zero_p: f64,
@@ -52,6 +53,7 @@ pub fn describe(values: &[f64]) -> Option<Descriptives> {
     let std_dev = variance.sqrt();
     let std_err = std_dev / nf.sqrt();
     let t_zero = mean / std_err;
+    let (mode, mode_tied) = mode(&v);
     Some(Descriptives {
         obs: nf,
         total,
@@ -64,7 +66,8 @@ pub fn describe(values: &[f64]) -> Option<Descriptives> {
         median: percentile(&v, 0.5),
         p75: percentile(&v, 0.75),
         max: v[n - 1],
-        mode: mode(&v),
+        mode,
+        mode_tied,
         t_zero,
         t_zero_p: t_two_sided(t_zero, nf - 1.0),
     })
@@ -82,7 +85,8 @@ fn percentile(sorted: &[f64], p: f64) -> f64 {
     }
 }
 
-fn mode(sorted: &[f64]) -> f64 {
+fn mode(sorted: &[f64]) -> (f64, bool) {
+    let mut tied = false;
     let (mut best, mut best_n) = (sorted[0], 0);
     let mut i = 0;
     while i < sorted.len() {
@@ -90,10 +94,13 @@ fn mode(sorted: &[f64]) -> f64 {
         if j > best_n {
             best = sorted[i];
             best_n = j;
+            tied = false;
+        } else if j == best_n {
+            tied = true;
         }
         i += j;
     }
-    best
+    (best, tied)
 }
 
 /// A test statistic with degrees of freedom and p-value.

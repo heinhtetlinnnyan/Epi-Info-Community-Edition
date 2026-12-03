@@ -2,8 +2,7 @@
 //! as `StatisticsRepository/EIDummyVariables.vb` does.
 //!
 //! * Yes/No → 1 for Yes, named "VAR (Yes/No)".
-//! * Two values → 1 for the higher, "VAR (high/low)" ("VAR (Yes/No)" when the
-//!   values are 0 and 1).
+//! * Two values → 1 for the higher, "VAR (high/low)".
 //! * Text with more values, or a number written in parentheses `(VAR)` →
 //!   one dummy per value except the lowest (the reference), "VAR (value/ref)".
 //! * Other numbers (and dates, as day numbers) are continuous.
@@ -181,12 +180,7 @@ fn code(c: &epi_data::Column, rows: &[usize], discrete: bool) -> Result<Vec<Code
     let base = &levels[0];
     if levels.len() == 2 {
         let hi = &levels[1];
-        let zero_one = matches!((&base.0, &hi.0), (Key::Num(a), Key::Num(b)) if *a == 0.0 && *b == 1.0) && c.labels.is_none();
-        let name = if zero_one {
-            format!("{} (Yes/No)", c.name)
-        } else {
-            format!("{} ({}/{})", c.name, shown(hi.1), shown(base.1))
-        };
+        let name = format!("{} ({}/{})", c.name, shown(hi.1), shown(base.1));
         let values = rows.iter().map(|&i| if key(&c.data, i) == hi.0 { 1.0 } else { 0.0 }).collect();
         return Ok(vec![Coded { name, values }]);
     }

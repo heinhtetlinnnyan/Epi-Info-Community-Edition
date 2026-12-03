@@ -21,7 +21,7 @@ fn addicts_models() {
     assert_eq!((r.fit.n, r.failures), (238, 150));
     let want = [
         ("Clinic (2/1)", -0.9878581079082, 0.21145232748380),
-        ("Prison_Record (Yes/No)", 0.3261332358585, 0.16794445007009),
+        ("Prison_Record (1/0)", 0.3261332358585, 0.16794445007009),
         ("Methadone_dose__mg_day_", -0.0350450856796, 0.00640912494351),
     ];
     for (t, (name, b, se)) in r.fit.terms.iter().zip(want) {

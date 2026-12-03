@@ -137,7 +137,7 @@ fn regress_command() {
     let src = "READ {logistic_data.csv}\nREGRESS DOSE = GROUP SMOKER Y PVALUE=99%\nREGRESS DOSE = Y NOINTERCEPT\n";
     let mut s = epi_analysis::program::Session::new(dir);
     s.run(&epi_analysis::program::parse(src).unwrap()).unwrap();
-    for want in ["Linear Regression: DOSE", "99% LCL", "GROUP (rural/city)", "r^2 = 0.1797", "REGRESS with NOINTERCEPT"] {
+    for want in ["Linear Regression: DOSE", "99% LCL", "GROUP (rural/city)", "R-squared = 0.1797", "REGRESS with NOINTERCEPT"] {
         assert!(s.output.contains(want), "missing {want:?} in\n{}", s.output);
     }
 }
@@ -239,4 +239,16 @@ fn conditions_on_a_record() {
     assert_eq!((0..3).map(|i| holds(&c, &d, i).unwrap()).collect::<Vec<_>>(), [false, true, false]);
     assert!(parse_expr("Age >= ").is_err());
     assert!(parse_expr("Age >= 1 2").is_err());
+}
+
+#[test]
+fn means_shows_rounded_total_and_tied_modes() {
+    let dir = setup("means-display");
+    std::fs::write(dir.join("measure.csv"), "Measurement\n153.1\n159.1\n153.1\n159.1\n").unwrap();
+    let mut session = run(&dir, "READ {measure.csv}\nMEANS Measurement");
+    assert_eq!(session.data_name.as_deref(), Some("measure.csv"));
+    assert!(session.output.lines().any(|line| line.split_whitespace().take(2).eq(["4", "624.4000"])));
+    assert!(session.output.contains("153.1 (multiple)"));
+    let error = session.run(&parse("MEANS Measure").unwrap()).unwrap_err();
+    assert!(error.message.contains("Did you mean Measurement?"));
 }

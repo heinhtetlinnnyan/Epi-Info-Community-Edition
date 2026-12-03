@@ -286,13 +286,14 @@ pub fn means(m: &MeansResult) -> String {
     let w = m.groups.iter().map(|(l, _)| l.chars().count()).max().unwrap_or(0).max(m.by.as_deref().unwrap_or("").len()).max(4) + 2;
     let head = m.by.clone().unwrap_or_default();
     writeln!(o, "\n  {} {}", m.variable, m.by.as_deref().map(|b| format!("by {b}")).unwrap_or_default()).unwrap();
-    writeln!(o, "\n  {:<w$}{:>8}{:>12}{:>12}{:>12}{:>12}", head, "Obs", "Total", "Mean", "Variance", "Std Dev").unwrap();
+    writeln!(o, "\n  {:<w$}{:>8} {:>12} {:>12} {:>12} {:>12}", head, "Obs", "Total", "Mean", "Variance", "Std Dev").unwrap();
     for (l, d) in &m.groups {
-        writeln!(o, "  {:<w$}{:>8}{:>12}{:>12.4}{:>12.4}{:>12.4}", l, d.obs, d.total, d.mean, d.variance, d.std_dev).unwrap();
+        writeln!(o, "  {:<w$}{:>8} {:>12.4} {:>12.4} {:>12.4} {:>12.4}", l, d.obs, d.total, d.mean, d.variance, d.std_dev).unwrap();
     }
     writeln!(o, "\n  {:<w$}{:>10}{:>10}{:>10}{:>10}{:>10}{:>10}", head, "Minimum", "25%", "Median", "75%", "Maximum", "Mode").unwrap();
     for (l, d) in &m.groups {
-        writeln!(o, "  {:<w$}{:>10}{:>10}{:>10}{:>10}{:>10}{:>10}", l, d.min, d.p25, d.median, d.p75, d.max, d.mode).unwrap();
+        let tie = if d.mode_tied { " (multiple)" } else { "" };
+        writeln!(o, "  {:<w$}{:>10}{:>10}{:>10}{:>10}{:>10}{:>10}{tie}", l, d.min, d.p25, d.median, d.p75, d.max, d.mode).unwrap();
     }
     if m.missing > 0 {
         writeln!(o, "  ({} records with a missing value left out)", m.missing).unwrap();
@@ -390,7 +391,7 @@ pub fn regress(r: &RegressResult, confidence: f64) -> String {
     for t in &f.terms {
         writeln!(o, "  {:<w$}{:>13}{:>12}{:>12}{:>12}{:>12}{:>14}", t.name, num(t.coef), num(t.lower), num(t.upper), num(t.se), num(t.f), p(t.p)).unwrap();
     }
-    writeln!(o, "\n  Correlation Coefficient: r^2 = {:.4}", f.r_squared).unwrap();
+    writeln!(o, "\n  R-squared = {:.4}", f.r_squared).unwrap();
     writeln!(o, "\n  {:<12}{:>6}{:>18}{:>16}{:>14}{:>14}", "Source", "df", "Sum of Squares", "Mean Square", "F-statistic", "P-Value").unwrap();
     writeln!(o, "  {:<12}{:>6}{:>18.4}{:>16.4}{:>14}{:>14}", "Regression", f.regression_df, f.regression_ss, f.regression_ms, num(f.f), p(f.f_p)).unwrap();
     writeln!(o, "  {:<12}{:>6}{:>18.4}{:>16.4}", "Residuals", f.residual_df, f.residual_ss, f.residual_ms).unwrap();

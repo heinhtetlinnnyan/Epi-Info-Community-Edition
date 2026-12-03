@@ -182,7 +182,7 @@ impl App {
             graphs: Vec::new(),
             run_id: 0,
             dataset: None,
-            status: "Write a program below, or pick a command on the left. Ctrl+Enter runs it.".into(),
+            status: "Write a program below, or pick a command on the left. Choose Run all to run it.".into(),
             dialog: None,
             vars: Vars::default(),
             session: None,
@@ -210,9 +210,9 @@ impl App {
                     _ => format!("READ {{{}}}\n", f.display()),
                 };
                 app.status = if parts.len() > 1 {
-                    format!("Press Run (Ctrl+Enter) to read the data. Other forms here: {}.", parts[1..].join(", "))
+                    format!("Choose Run all to read the data. Other forms here: {}.", parts[1..].join(", "))
                 } else {
-                    "Press Run (Ctrl+Enter) to read the data, then add commands below.".into()
+                    "Choose Run all to read the data, then add commands below.".into()
                 };
             }
         }
@@ -296,8 +296,8 @@ impl App {
         let program = match parse(src) {
             Ok(p) => p,
             Err(e) => {
-                self.output.push(Block::Error(e.to_string()));
-                self.status = "The program has an error; nothing was run.".into();
+                self.output.push(Block::Error(format!("{e}. No commands ran in this run.")));
+                self.status = "Syntax error. See Output.".into();
                 return;
             }
         };
@@ -425,7 +425,11 @@ impl App {
         }
         self.dataset = session.data.as_ref().map(|d| {
             let vars = d.columns.iter().map(|c| (c.name.clone(), kind_name(&c.data))).collect();
-            (format!("{} records, {} variables", d.rows(), d.columns.len()), vars)
+            let records = match &session.selected {
+                Some(mask) => format!("{} of {} records selected", mask.iter().filter(|v| **v).count(), d.rows()),
+                None => format!("{} records", d.rows()),
+            };
+            (format!("{}{records}, {} variables", session.data_name.as_ref().map(|s| format!("{s} · ")).unwrap_or_default(), d.columns.len()), vars)
         });
         match result {
             Ok(()) => {
@@ -895,14 +899,14 @@ impl eframe::App for App {
 
         egui::Panel::bottom("editor").resizable(true).default_size(260.0).show(ui, |ui| {
             ui.add_space(6.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(egui::RichText::new("Program").strong());
-                if ui.button("▶ Run all").on_hover_text("Run the whole program from the start (Ctrl+Enter)").clicked() {
+                if ui.button("▶ Run all").on_hover_text(if cfg!(target_os = "macos") { "Run the whole program (⌘+Return)" } else { "Run the whole program (Ctrl+Enter)" }).clicked() {
                     self.run();
                 }
                 if ui
                     .button("▶ Run selection")
-                    .on_hover_text("Run the selected lines, or the cursor's line, after what has run (Ctrl+Shift+Enter)")
+                    .on_hover_text(if cfg!(target_os = "macos") { "Run the selection or current line (⌘+Shift+Return)" } else { "Run the selection or current line (Ctrl+Shift+Enter)" })
                     .clicked()
                 {
                     self.run_selection(&ctx);
@@ -972,6 +976,7 @@ impl eframe::App for App {
                 }
             });
             ui.separator();
+            ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
             egui::ScrollArea::both().auto_shrink(false).stick_to_bottom(true).show(ui, |ui| {
                 if self.output.is_empty() {
                     ui.label(egui::RichText::new("Results appear here when the program runs.").weak());

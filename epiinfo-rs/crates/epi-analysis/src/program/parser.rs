@@ -305,6 +305,9 @@ impl Parser {
             self.skip_newlines();
             Ok(())
         } else {
+            if self.is_kw("ELSE") || self.is_kw("END") {
+                return Err(self.err("put ELSE and END on separate lines"));
+            }
             let t = self.peek().expect("not eol");
             Err(self.err_at(t.line, format!("unexpected {} at end of command", describe(&t.tok))))
         }

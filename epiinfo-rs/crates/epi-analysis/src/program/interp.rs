@@ -42,6 +42,7 @@ pub struct Session {
     /// Folder that relative READ paths start from (the program's folder).
     pub base_dir: PathBuf,
     pub data: Option<Dataset>,
+    pub data_name: Option<String>,
     /// Selected records; `None` = all.
     pub selected: Option<Vec<bool>>,
     /// Record order after SORT; `None` = as read.
@@ -192,7 +193,16 @@ impl Session {
                 break;
             }
             let all = self.selection();
-            self.exec(s, &all)?;
+            if let Err(mut error) = self.exec(s, &all) {
+                if let (Some(data), Some(name)) = (&self.data, error.message.strip_prefix("there is no variable called \"").and_then(|s| s.strip_suffix('"'))) {
+                    let prefix = name.to_lowercase();
+                    let mut matches = data.columns.iter().filter(|c| c.name.to_lowercase().starts_with(&prefix));
+                    if let (Some(column), None) = (matches.next(), matches.next()) {
+                        error.message.push_str(&format!(". Did you mean {}?", column.name));
+                    }
+                }
+                return Err(error);
+            }
         }
         Ok(())
     }
@@ -358,6 +368,11 @@ impl Session {
                 self.say(format!("\n  READ {}{}: {} records, {} variables\n", path, what.as_ref().map(|w| format!(":{w}")).unwrap_or_default(), d.rows(), d.columns.len()));
                 self.last_read = Some((path.clone(), what.clone()));
                 self.new_data(d);
+                let file = p.file_name().unwrap_or(p.as_os_str()).to_string_lossy();
+                self.data_name = Some(match what {
+                    Some(part) => format!("{file} › {part}"),
+                    None => file.into_owned(),
+                });
                 self.source_file = Some(p);
                 self.defined.clear();
             }
@@ -540,6 +555,7 @@ impl Session {
                     .ok_or_else(|| fail(format!("there is no table called \"{name}\" in this session (make one with SUMMARIZE ... TO {name}, or READ a file in braces)")))?;
                 self.say(format!("\n  READ {name}: {} records, {} variables\n", d.rows(), d.columns.len()));
                 self.new_data(d);
+                self.data_name = Some(name.clone());
             }
             Stmt::Summarize { aggs, to, strata, weight } => {
                 let cur = weighted(self.current(line)?, weight).map_err(|m| fail(m))?;
@@ -987,6 +1003,7 @@ impl Session {
                     if let Some((path, what)) = self.last_read.clone() {
                         let p = epi_data::resolve(&self.base_dir, &path);
                         let d = epi_data::open_scoped(&p, what.as_deref(), self.settings.process).map_err(|e| fail(e.to_string()))?;
+                        self.data_name = Some(what.map_or_else(|| path.clone(), |part| format!("{path} › {part}")));
                         self.say(format!("  READ again: {} records\n", d.rows()));
                         self.new_data(d);
                         self.defined.clear();
