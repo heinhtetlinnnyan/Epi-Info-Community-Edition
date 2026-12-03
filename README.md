@@ -13,7 +13,7 @@ number checked against CDC's own code, R and CDC's sample projects.
 
 ## Where it stands
 
-For v0.1.5, we estimate the rebuild covers about **70% of the whole Epi Info 7 suite**,
+For v0.1.6, we estimate the rebuild covers about **70% of the whole Epi Info 7 suite**,
 **92% of what we set out to build**, and **95% of everyday use**. These are rough
 project estimates based on the workflows the tools support.
 
