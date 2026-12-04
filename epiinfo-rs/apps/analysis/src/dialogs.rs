@@ -541,8 +541,24 @@ impl Dialog {
                 ui.end_row();
             }
             Dialog::Select(d) => {
+                let id = ui.make_persistent_id("select-condition");
+                let names = vars.names(any);
+                if !names.is_empty() {
+                    ui.label("Variable");
+                    let mut picked = String::new();
+                    combo(ui, "select-variable", &mut picked, &names, false);
+                    if !picked.is_empty() {
+                        let mut state = egui::text_edit::TextEditState::load(ui.ctx(), id).unwrap_or_default();
+                        let range = state.cursor.char_range().map(|r| (r.primary.index.0, r.secondary.index.0));
+                        let next = insert_field(&mut d.text, range, &picked);
+                        state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(next))));
+                        state.store(ui.ctx(), id);
+                        ui.memory_mut(|m| m.request_focus(id));
+                    }
+                    ui.end_row();
+                }
                 ui.label("Keep records where");
-                ui.add(egui::TextEdit::singleline(&mut d.text).hint_text("AGE >= 15 AND ILL = (+)   (empty: all records)").desired_width(340.0));
+                ui.add(egui::TextEdit::singleline(&mut d.text).id(id).hint_text("Leave empty for all records").desired_width(340.0));
                 ui.end_row();
             }
             Dialog::Sort(d) => {
@@ -675,6 +691,20 @@ fn weight_row(ui: &mut egui::Ui, id: &str, weight: &mut String, vars: &Vars) {
     ui.end_row();
 }
 
+/// Replace the selection (character offsets, as used by egui), preserving the rest.
+fn insert_field(text: &mut String, range: Option<(usize,usize)>, field: &str) -> usize {
+    let end = text.chars().count();
+    let (a,b) = range.unwrap_or((end,end));
+    let (start,stop) = (a.min(b).min(end),a.max(b).min(end));
+    let byte = |i| text.char_indices().nth(i).map_or(text.len(), |(n,_)| n);
+    let (left,right) = (byte(start),byte(stop));
+    let mut name = q(field);
+    if text[..left].ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == ']') { name.insert(0, ' '); }
+    if text[right..].starts_with(|c: char| c.is_alphanumeric() || c == '_' || c == '[') { name.push(' '); }
+    text.replace_range(left..right,&name);
+    start + name.chars().count()
+}
+
 /// A variable picker; free text when there is no dataset yet.
 fn combo(ui: &mut egui::Ui, id: &str, value: &mut String, names: &[String], optional: bool) {
     if names.is_empty() {
@@ -757,6 +787,15 @@ fn terms(ui: &mut egui::Ui, id: &str, chosen: &mut Vec<(String, bool)>, names: &
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn select_picker_replaces_only_the_selected_variable() {
+        let mut text = "အသက် > 18 AND Old = 1".to_string();
+        let at = text.find("Old").unwrap();
+        let start = text[..at].chars().count();
+        insert_field(&mut text, Some((start+3,start)), "Visit date");
+        assert_eq!(text, "အသက် > 18 AND [Visit date] = 1");
+    }
 
     #[test]
     fn names_with_spaces_are_bracketed() {
