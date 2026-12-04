@@ -1,0 +1,73 @@
+# Chapter 13 command checklist
+
+This checklist follows the printed chapter, including EXECUTE and REGRESS, which the web introduction omits from its Analysis table. Page numbers below use the guide’s numbering. “Works” means the stated operation runs. “Partial” names a working form and a limit. “Missing” means the command has no implementation for its documented purpose. The review covers command behavior in source and existing tests, not every option or guide example. [CDC user guide, chapter 13](https://stacks.cdc.gov/view/cdc/40256/cdc_40256_DS1.pdf) · [CDC command index](https://www.cdc.gov/epiinfo/user-guide/command-reference/introduction.html)
+
+## Enter check code
+
+The [check-code interpreter and tests](../apps/enter/src/checkcode.rs) read the form’s saved commands. [Enter](../apps/enter/src/main.rs) applies their effects during entry.
+
+| Page | Command | Status | Behavior |
+| --- | --- | --- | --- |
+| 13-2 | ASSIGN | Partial | Assigns expressions to fields and variables. DLL calls are missing. |
+| 13-4 | AUTOSEARCH | Missing | No automatic duplicate search when leaving a field. |
+| 13-6 | BEEP | Missing | No sound command. |
+| 13-7 | CLEAR | Works | Clears named fields. |
+| 13-9 | COMMENTS | Works | Skips text inside /* … */ comments. |
+| 13-10 | DEFINE | Partial | Recognizes variable names. The full scope and persistence rules are missing. |
+| 13-13 | DEFINE DLLOBJECT | Missing | No ActiveX or script object is created. |
+| 13-13 | AFTER / END-AFTER | Works | Runs the block after its entry event. |
+| 13-14 | BEFORE / END-BEFORE | Works | Runs the block before its entry event. |
+| 13-15 | CLICK / END-CLICK | Works | Runs the field’s click block. |
+| 13-16 | EXECUTE | Missing | No external program launch. |
+| 13-18 | GOTO | Partial | Moves to a field or a page by name or number. Relative page offsets are missing. |
+| 13-20 | HIDE | Works | Hides named fields and preserves their values. |
+| 13-20 | UNHIDE | Works | Shows hidden fields again. |
+| 13-22 | IF / THEN / ELSE | Works | Runs conditional blocks, including nested conditions. |
+| 13-26 | NEWRECORD | Works | Requests a new record through Enter’s navigation logic. |
+
+## Classic Analysis
+
+The [parser](../crates/epi-analysis/src/program/parser.rs) reads commands. The [interpreter](../crates/epi-analysis/src/program/interp.rs) runs them. The [program tests](../crates/epi-analysis/tests/program.rs), [file and session tests](../crates/epi-analysis/tests/housekeeping.rs) and [table-combination tests](../crates/epi-analysis/tests/combine.rs) exercise commands through the program runner.
+
+| Page | Command | Status | Behavior |
+| --- | --- | --- | --- |
+| 13-27 | ASSIGN | Partial | Calculates values for selected rows. DLL calls are missing. |
+| 13-30 | BEEP | Missing | No sound command. |
+| 13-31 | CANCEL SELECT / SORT | Works | Clears the selection or restores the original row order. |
+| 13-32 | CLOSEOUT | Works | Stops writing to the current output file. |
+| 13-33 | COXPH | Partial | Fits a Cox model. Time functions are missing. |
+| 13-35 | DEFINE | Partial | Creates working variables. GLOBAL and PERMANENT do not have their documented lifetimes. |
+| 13-37 | DEFINE DLLOBJECT | Missing | No external object is created. |
+| 13-38 | DEFINE GROUPVAR | Missing | No reusable group of fields is created. |
+| 13-39 | DELETE FILE / TABLES | Missing | Record deletion is implemented separately. |
+| 13-40 | DELETE RECORDS | Partial | Marks or removes records in the session. A permanent change to the file requires WRITE. |
+| 13-40 | DIALOG | Partial | Displays messages and asks for values, choices and files. See the [tested dialog forms](../crates/epi-analysis/tests/dialog.rs). |
+| 13-46 | DISPLAY | Partial | Lists variable details and tables for the current source. |
+| 13-48 | EXECUTE | Missing | No external program launch. |
+| 13-49 | FREQ | Partial | Counts named variables, with strata or weights. The guide also specifies wildcard exclusions. |
+| 13-52 | GRAPH | Partial | Draws charts, including epi curves and scatter plots. GRAPH with WEIGHTVAR is skipped. |
+| 13-55 | IF / THEN / ELSE | Partial | Evaluates conditions per record. Only assignment, definition, recode and nested IF can run inside the block. |
+| 13-58 | KMSURVIVAL | Partial | Calculates and plots survival. OUTTABLE is missing. |
+| 13-59 | LIST | Partial | Lists named fields or all visible fields. EXCEPT and GRIDTABLE are read as field names. |
+| 13-60 | LOGISTIC | Partial | Fits ordinary and matched models. NOINTERCEPT is missing. |
+| 13-61 | MEANS | Partial | Reports numeric summaries with an optional group or weight. Ordinary MEANS ignores STRATAVAR and OUTTABLE. |
+| 13-63 | MERGE | Works | Updates matched rows, appends new rows, or does both. |
+| 13-65 | PRINTOUT | Missing | Saved programs cannot send output to a printer. |
+| 13-66 | QUIT | Partial | Stops program execution. The Analysis window stays open. |
+| 13-67 | READ | Partial | Opens supported local data sources and session tables. Some guide database providers are unavailable. |
+| 13-69 | RECODE | Works | Maps values and ranges to new values. |
+| 13-72 | REGRESS | Partial | Fits linear models. NOINTERCEPT is missing. |
+| 13-73 | RELATE | Works | Joins by key, including related forms. |
+| 13-75 | ROUTEOUT | Works | Writes subsequent output to a file in replace or append mode. |
+| 13-76 | RUNPGM | Partial | Runs a program file. Project-library program lookup is missing. |
+| 13-77 | SELECT | Works | Filters rows by an expression. |
+| 13-79 | SET | Partial | Supports record selection and output settings. Several statistics detail levels share one setting. |
+| 13-81 | SORT | Works | Orders rows by one or more keys. |
+| 13-82 | SUMMARIZE | Works | Builds a summary table, optionally by group. |
+| 13-83 | TABLES | Partial | Produces cross-tabulations, including weighted and stratified tables. Takes one exposure and one outcome per command. |
+| 13-85 | TYPEOUT | Partial | Prints text or a file’s contents. The guide’s formatting options are missing. |
+| 13-86 | UNDEFINE | Works | Removes defined variables and protects source fields. |
+| 13-87 | UNDELETE | Works | Restores records marked deleted in the session. |
+| 13-88 | WRITE | Partial | Writes CSV and Epi7 database tables. Excel output is missing. |
+
+Chapter 14 covers functions and operators. It still needs its own review.
