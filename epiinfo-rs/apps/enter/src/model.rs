@@ -1063,6 +1063,18 @@ mod tests {
     }
 
     #[test]
+    fn historical_nutrition_score_in_check_code() {
+        use crate::checkcode::{Scope, When};
+        let mut e = demo("cc-nchs.db");
+        e.cc = crate::checkcode::parse(
+            "Record\nAfter\nASSIGN Age = PFROMZ(ZSCORE(\"WHO 1978\", \"WtHt\", 7.5, 65, 1))\nEnd-After\nEnd-Record",
+            "Outbreak",
+        );
+        e.cc_run(&Scope::Record, When::After);
+        assert_eq!(get(&e, "Age").parse::<f64>().unwrap(), 50.);
+    }
+
+    #[test]
     fn nutrition_visits_recalculate_on_a_copy() {
         use crate::checkcode::{Scope, When};
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));

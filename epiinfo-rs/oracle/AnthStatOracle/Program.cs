@@ -36,3 +36,11 @@ double flag=0;
 double bmi=47.9*703/(46.1*46.1);
 double score=NutriDataCalc.GetZ_CDC2000_BMI(bmi,73,1,ref flag);
 Console.WriteLine($"CDC 2000\tBMI\t{bmi:R}\t73\t1\t{score:R}\t{Math.Round(NutriDataCalc.GetPercentile(score),2):R}");
+foreach (short sex in new short[]{1,2})
+foreach (var (metric,type,min,max,value) in new[]{("HtAge",2,24,119,96.0),("LgthAge",3,0,23,65.0),
+    ("WtAge",4,0,119,11.0),("WtHt",5,65,137,16.0),("WtLgth",6,49,100,10.0)}) {
+    foreach (double key in new[]{(double)min,min+0.25,max-0.5,(double)max}) {
+        double z=NutriDataCalc.GetZScoreNCHS(value,key,sex,(short)type,ref flag);
+        Console.WriteLine($"NCHS 1977\t{metric}\t{value:R}\t{key:R}\t{sex}\t{z:R}\t{Math.Min(99.99,Math.Round(NutriDataCalc.GetPercentile(z),2)):R}");
+    }
+}

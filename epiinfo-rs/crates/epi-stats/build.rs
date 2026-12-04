@@ -63,22 +63,13 @@ fn historical_tables() {
     ] {
         for metric in metrics {
             let name = format!("{prefix}{metric}");
-            let (_, body) = source
-                .split_once(&format!("double[,] {name} = {{"))
-                .unwrap();
-            let (rows, _) = body.split_once("};").unwrap();
-            out.push_str(&format!("{name:?}=> &[\n"));
-            for row in rows.split('{').skip(1) {
-                let (fields, _) = row.split_once('}').unwrap();
-                let parsed: Vec<f64> = fields
-                    .split(',')
-                    .map(|f| f.trim().parse().unwrap())
-                    .collect();
-                assert_eq!(parsed.len(), 5);
-                out.push_str(&format!("{parsed:?},\n"));
-            }
-            out.push_str("],\n");
+            write_table(&mut out, &source, &name, 5);
         }
+    }
+    out.push_str("_=>return None,})}");
+    out.push_str("\nfn nchs_rows(name:&str)->Option<&'static [[f64;9]]>{Some(match name {\n");
+    for metric in ["HtAge","LgthAge","WtAge","WtHt","WtLgth"] {
+        write_table(&mut out, &source, &format!("WHO1978{metric}"), 9);
     }
     out.push_str("_=>return None,})}");
     fs::write(
@@ -86,4 +77,22 @@ fn historical_tables() {
         out,
     )
     .unwrap();
+}
+
+fn write_table(out: &mut String, source: &str, name: &str, width: usize) {
+    let (_, body) = source
+        .split_once(&format!("double[,] {name} = {{"))
+        .unwrap();
+    let (rows, _) = body.split_once("};").unwrap();
+    out.push_str(&format!("{name:?}=> &[\n"));
+    for row in rows.split('{').skip(1) {
+        let (fields, _) = row.split_once('}').unwrap();
+        let parsed: Vec<f64> = fields
+            .split(',')
+            .map(|f| f.trim().parse().unwrap())
+            .collect();
+        assert_eq!(parsed.len(), width);
+        out.push_str(&format!("{parsed:?},\n"));
+    }
+    out.push_str("],\n");
 }

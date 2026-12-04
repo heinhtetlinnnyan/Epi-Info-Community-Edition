@@ -12,12 +12,14 @@ enum Reference {
     Who2006,
     Who2007,
     Cdc2000,
+    Nchs1977,
 }
 impl Reference {
     fn name(self) -> &'static str {
         match self {
             Self::Who2006 => "WHO 2006",
             Self::Who2007 => "WHO 2007",
+            Self::Nchs1977 => "NCHS 1977/78 (historical)",
             Self::Cdc2000 => "CDC 2000",
         }
     }
@@ -120,6 +122,41 @@ impl Panel {
         let Some(sex) = v.sex else {
             return vec![("Visit", Err(Missing::Sex))];
         };
+        if self.reference == Reference::Nchs1977 {
+            let age = v.age_days.map(|d| d / 30.4375);
+            let mut rows = Vec::new();
+            let mut add = |name, metric, measurement: Option<f64>, key: Option<f64>, missing_key, weight_based| {
+                use epi_stats::anthstat::enter;
+                let result = (|| {
+                    if weight_based && v.oedema {
+                        return Err(Missing::Oedema);
+                    }
+                    let x = measurement.ok_or(Missing::Measurement)?;
+                    let key = key.ok_or(missing_key)?;
+                    let z = enter::score("NCHS 1977", metric, x, key, sex)
+                        .map_err(|_| Missing::Table)?
+                        .ok_or(Missing::OutsideReference)?;
+                    Ok(Score {
+                        z,
+                        percentile: enter::percentile(z).ok_or(Missing::OutsideReference)?,
+                        flagged: false,
+                        adjusted_cm: None,
+                    })
+                })();
+                rows.push((name, result));
+            };
+            add("Weight for age", "WtAge", v.kg, age, Missing::Age, true);
+            if let Some(standing) = self.position {
+                let (age_name, age_metric, size_name, size_metric) = if standing {
+                    ("Height for age", "HtAge", "Weight for height", "WtHt")
+                } else {
+                    ("Length for age", "LgthAge", "Weight for length", "WtLgth")
+                };
+                add(age_name, age_metric, v.cm, age, Missing::Age, false);
+                add(size_name, size_metric, v.kg, v.cm, Missing::Measurement, true);
+            }
+            return rows;
+        }
         let Some(age) = v.age_days.map(|d| d / 30.4375) else {
             return vec![("Visit", Err(Missing::Age))];
         };
@@ -188,9 +225,9 @@ impl Panel {
 
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         ui.heading("Nutritional anthropometry");
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Reference");
-            for r in [Reference::Who2006, Reference::Who2007, Reference::Cdc2000] {
+            for r in [Reference::Who2006, Reference::Who2007, Reference::Cdc2000, Reference::Nchs1977] {
                 ui.selectable_value(&mut self.reference, r, r.name());
             }
         });
@@ -242,7 +279,7 @@ impl Panel {
             ui.selectable_value(&mut self.position, Some(true), "Standing");
         });
         ui.checkbox(&mut self.oedema, "Oedema present");
-        if self.reference != Reference::Who2007 {
+        if matches!(self.reference, Reference::Who2006 | Reference::Cdc2000) {
             input(
                 ui,
                 &format!("Head circumference ({length})"),
@@ -276,7 +313,7 @@ impl Panel {
                             let (z, p, status) = display(&score);
                             ui.label(z);
                             ui.label(p);
-                            ui.label(status);
+                            ui.label(if self.reference == Reference::Nchs1977 { "Not assessed" } else { status });
                         }
                         Err(reason) => {
                             ui.label(reason.message());
@@ -302,6 +339,25 @@ fn display(s: &Score) -> (String, String, &'static str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn historical_weight_for_height_needs_no_age() {
+        let mut p = Panel {
+            reference: Reference::Nchs1977,
+            female: Some(false),
+            position: Some(true),
+            height: "65".into(),
+            weight: "7.5".into(),
+            ..Default::default()
+        };
+        assert!(matches!(p.results()[0].1, Err(Missing::Age)));
+        assert_eq!(p.results()[2].1.as_ref().unwrap().percentile, 50.);
+        p.oedema = true;
+        assert!(matches!(p.results()[2].1, Err(Missing::Oedema)));
+        p.oedema = false;
+        p.height = "64.9".into();
+        assert!(matches!(p.results()[2].1, Err(Missing::OutsideReference)));
+    }
+
     #[test]
     fn display_matches_cdc_example_in_pounds() {
         let mut panel = Panel::example();

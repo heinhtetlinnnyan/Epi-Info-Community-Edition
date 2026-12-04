@@ -21,9 +21,9 @@ fn nutrition_expressions() {
         run(r#"ZSCORE("WHO CGS","WtHt",12,85,1)"#),
         Ok(Val::Num(_))
     ));
-    assert!(run(r#"ZSCORE("NCHS 1977","BMI",16,73,1)"#)
-        .unwrap_err()
-        .contains("unavailable"));
+    assert!(matches!(run(r#"ZSCORE("NCHS 1977","BMI",16,73,1)"#), Ok(Val::Missing)));
+    assert!(matches!(run(r#"ZSCORE("WHO 1978","WtHt",7.5,65,1)"#), Ok(Val::Num(0.0))));
+
 }
 
 #[test]

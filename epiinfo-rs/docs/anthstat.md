@@ -13,7 +13,7 @@ Chapter 11's calculator is the **Nutrition project in Enter**. A child has one N
 | WHO Child Growth Standards, birth to 5 | Weight, length/height, BMI and head circumference for age. Weight for length or height. Subscapular and triceps skinfolds for age from 3 months. The MUAC (mid-upper arm circumference) branch returns missing. Dashboard has an arm chart. AnthStat also contains separate 1997 MUAC regressions for age and height. |
 | WHO Growth Reference 2007, 5–19 | Height and BMI for age. Weight for age ends at 10 years. Enter accepts 60–228 months for height/BMI and 61–120 for weight. |
 | CDC 2000 | Infant length, weight and head circumference for age, and weight for recumbent length. Older children have stature, weight and BMI for age, and weight for stature within the table's height range. Weight spans birth to 20 years, BMI starts at 24 months. |
-| Legacy NCHS 1977, also called CDC/WHO 1978 | Length, height and weight for age, and weight for length or height. Recognize the names and report an unavailable reference until separately implemented and checked. |
+| Legacy NCHS 1977, also called CDC/WHO 1978 | Length, height and weight for age, and weight for length or height. Available in StatCalc, Enter and Analysis. |
 
 See `Epi.Core.EnterInterpreter/Rules/Functions/Rule_ZSCORE.cs:69–377` and `AnthStat/NutriDataCalc.cs:85–158`. Units in the scoring layer are kg, cm, skinfold mm and BMI in kg/m².
 
@@ -67,8 +67,7 @@ terms, the way the fonts keep theirs.
 - **ZSCORE and PFROMZ in Analysis:** restore them as the guide documents
   them (CDC's last code disabled them in Classic Analysis; Enter kept them).
   Note the difference in the README.
-- **NCHS 1977/78:** not built. The name is recognised and reported as not
-  available.
+- **NCHS 1977/78:** uses the five percentile tables in the bundled Epi Info 7 NutriDataCalc.cs (Apache-2.0, see NOTICE). The build checks the source checksum. Forty C# fixture results cover both sexes, each indicator, endpoints and interpolation.
 
 ## Build and test in small commits
 

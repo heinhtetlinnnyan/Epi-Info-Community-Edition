@@ -19,9 +19,7 @@ pub fn score(
         "WHO 2006" | "WHO CGS" | "WHO GROWTH STANDARDS" | "WHO CHILD GROWTH STANDARDS" => "WHO2006",
         "WHO 2007" | "WHO GROWTH REFERENCE" => "WHO2007",
         "CDC 2000" => "CDC",
-        "NCHS 1977" | "WHO 1977" | "WHO 1978" | "CDC/WHO 1978" => {
-            return Err("NCHS 1977/78 is unavailable.".into())
-        }
+        "NCHS 1977" | "WHO 1977" | "WHO 1978" | "CDC/WHO 1978" => "WHO1978",
         _ => return Ok(None),
     };
     let metric = match metric.trim().to_ascii_lowercase().as_str() {
@@ -43,6 +41,11 @@ pub fn score(
         return Ok(None);
     }
     let valid = match (reference, metric) {
+        ("WHO1978", "HtAge") => (24.0..=119.).contains(&key),
+        ("WHO1978", "LgthAge") => key <= 23.,
+        ("WHO1978", "WtAge") => key <= 119.,
+        ("WHO1978", "WtHt") => (65.0..=137.).contains(&key),
+        ("WHO1978", "WtLgth") => (49.0..=100.).contains(&key),
         ("CDC", "WtHt") => (77.0..121.5).contains(&key),
         ("CDC", "WtLgth") => (45.0..=103.5).contains(&key),
         ("CDC", "BMI" | "HtAge") => (24.0..=240.).contains(&key),
@@ -60,6 +63,10 @@ pub fn score(
     };
     if !valid {
         return Ok(None);
+    }
+    if reference == "WHO1978" {
+        let rows = nchs_rows(&format!("WHO1978{metric}")).ok_or("Missing NCHS table")?;
+        return Ok(nchs_z(rows, sex, key, x));
     }
     if cdc && metric == "WtLgth" {
         return match super::cdc::at(super::cdc::CdcSeries::WeightForLength, sex, key, x) {
@@ -102,4 +109,24 @@ pub fn score(
         std::array::from_fn(|i| lo[i] + f * (hi[i] - lo[i]))
     };
     Ok(Some(zscore(x, params, !cdc)).filter(|z| z.is_finite()))
+}
+
+fn nchs_z(rows: &[[f64; 9]], sex: Sex, key: f64, x: f64) -> Option<f64> {
+    let gender = match sex {
+        Sex::Boy => 1.,
+        Sex::Girl => 2.,
+    };
+    let lookup = |k| {
+        let r = rows.iter().find(|r| r[0] == gender && r[1] == k)?;
+        let m = r[5];
+        let lower = ((m - r[2]) / 1.65 + (m - r[3]) / 1.28 + (m - r[4]) / 0.67) / 3.;
+        let upper = ((r[8] - m) / 1.65 + (r[7] - m) / 1.28 + (r[6] - m) / 0.67) / 3.;
+        Some([m, lower, upper])
+    };
+    let lo = lookup(key.floor())?;
+    let hi = lookup(key.ceil())?;
+    let f = key.fract();
+    let [median, lower, upper] = std::array::from_fn(|i| lo[i] * (1. - f) + hi[i] * f);
+    let z = (x - median) / if x < median { lower } else { upper };
+    z.is_finite().then_some(z)
 }

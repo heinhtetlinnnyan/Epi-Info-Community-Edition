@@ -157,7 +157,7 @@ Coverage in v0.1.7. ✅ covered · ◐ partial · ✗ not built · — outside t
 | 8 Visual Dashboard | ◐ | Filter and recode data. Show tables, regression results, maps and charts, including grouped box plots. Growth charts for repeat visits are missing. |
 | 9 Classic Analysis | ◐ | Read data, run programs or selected lines, and save results. FREQ shows exact limits, SUMMARIZE lets you pick variables, and GRAPH draws grouped box plots. Excel WRITE and regression without an intercept are missing. |
 | 10 Maps | ◐ | Map points, clusters and shaded areas. Add streets when needed. Dot density, zones, map servers and time series are missing. |
-| 11 Nutritional Anthropometry | ◐ | StatCalc scores one visit using WHO 2006, WHO 2007 or CDC 2000. It shows z-scores, percentiles and plausibility flags. Enter and Analysis run ZSCORE and PFROMZ. The NCHS 1977/78 reference and Dashboard growth charts across visits are missing. |
+| 11 Nutritional Anthropometry | ◐ | StatCalc scores one visit using WHO 2006, WHO 2007 or CDC 2000. It shows z-scores, percentiles and plausibility flags. Enter and Analysis run ZSCORE and PFROMZ. NCHS 1977/78 scores historical records without plausibility flags. Dashboard growth charts across visits are still planned. |
 | 12 StatCalc | ✅ | All eight calculators work, including sample size, stratified 2×2 tables and matched pairs. The list scrolls at larger text sizes. |
 | 13–14 Commands and functions | ◐ | The main Analysis commands and functions work. A command-by-command check against the guide is still open. |
 
