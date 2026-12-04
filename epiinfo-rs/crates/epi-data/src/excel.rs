@@ -37,30 +37,21 @@ pub fn read_sheet(path: &Path, sheet: Option<&str>) -> Result<Dataset, DataError
     let mut rows = range.rows();
     let Some(header) = rows.next() else { return Ok(Dataset::default()) };
 
-    // Drop trailing columns with no header and no data.
-    let width = header.len();
-    let mut cells: Vec<Vec<Data>> = vec![Vec::new(); width];
-    for row in rows {
-        if row.iter().all(|c| matches!(c, Data::Empty)) {
-            continue; // blank spreadsheet rows
-        }
-        for (j, col) in cells.iter_mut().enumerate() {
-            col.push(row.get(j).cloned().unwrap_or(Data::Empty));
-        }
-    }
-
+    // Keep the workbook's cells in place. Convert one column at a time.
+    let rows: Vec<_> = rows.filter(|row| row.iter().any(|c| !matches!(c, Data::Empty))).collect();
     let mut columns = Vec::new();
-    for (j, (h, col)) in header.iter().zip(cells).enumerate() {
+    for (j, h) in header.iter().enumerate() {
+        let col = || rows.iter().map(|row| &row[j]);
         let name = match h {
             Data::Empty => {
-                if col.iter().all(|c| matches!(c, Data::Empty)) {
+                if col().all(|c| matches!(c, Data::Empty)) {
                     continue;
                 }
                 format!("Column{}", j + 1)
             }
             other => cell_text(other).unwrap_or_else(|| format!("Column{}", j + 1)),
         };
-        columns.push(Column::new(name, column(col)));
+        columns.push(Column::new(name, column(col())));
     }
     Ok(Dataset { columns })
 }
@@ -87,15 +78,19 @@ fn excel_date(serial: f64) -> Date {
     Date { days: (serial - EXCEL_EPOCH_OFFSET).floor() as i32 }
 }
 
-fn column(col: Vec<Data>) -> ColumnData {
-    let present = || col.iter().filter(|c| cell_text(c).is_some());
+fn column<'a>(col: impl Iterator<Item = &'a Data> + Clone) -> ColumnData {
+    let present = || col.clone().filter(|c| match c {
+        Data::Empty | Data::Error(_) => false,
+        Data::String(s) => !s.trim().is_empty(),
+        _ => true,
+    });
     if present().next().is_some() {
         if present().all(|c| matches!(c, Data::Bool(_))) {
-            return ColumnData::YesNo(col.iter().map(|c| if let Data::Bool(b) = c { Some(*b) } else { None }).collect());
+            return ColumnData::YesNo(col.clone().map(|c| if let Data::Bool(b) = c { Some(*b) } else { None }).collect());
         }
         if present().all(|c| matches!(c, Data::Int(_) | Data::Float(_))) {
             return ColumnData::Number(
-                col.iter()
+                col.clone()
                     .map(|c| match c {
                         Data::Int(i) => Some(*i as f64),
                         Data::Float(x) => Some(*x),
@@ -108,15 +103,15 @@ fn column(col: Vec<Data>) -> ColumnData {
             // Any time of day (a fractional serial) makes it a date-time column.
             if present().any(|c| matches!(c, Data::DateTime(d) if d.as_f64().fract() != 0.0)) {
                 return ColumnData::DateTime(
-                    col.iter().map(|c| if let Data::DateTime(d) = c { Some(excel_datetime(d.as_f64())) } else { None }).collect(),
+                    col.clone().map(|c| if let Data::DateTime(d) = c { Some(excel_datetime(d.as_f64())) } else { None }).collect(),
                 );
             }
             return ColumnData::Date(
-                col.iter().map(|c| if let Data::DateTime(d) = c { Some(excel_date(d.as_f64())) } else { None }).collect(),
+                col.clone().map(|c| if let Data::DateTime(d) = c { Some(excel_date(d.as_f64())) } else { None }).collect(),
             );
         }
     }
-    infer(col.iter().map(cell_text).map(|t| t.filter(|s| !matches!(s.as_str(), "NA" | "." | "(.)"))).collect())
+    infer(col.clone().map(cell_text).map(|t| t.filter(|s| !matches!(s.as_str(), "NA" | "." | "(.)"))).collect())
 }
 
 #[cfg(test)]

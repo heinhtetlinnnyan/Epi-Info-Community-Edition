@@ -65,15 +65,18 @@ pub struct FreqOptions {
 /// FREQ for one variable. Rows are ordered by the stored value; with value
 /// labels the label is shown (unless `codes`).
 pub fn freq(data: &Dataset, variable: &str, opts: &FreqOptions) -> Result<FreqTable, FreqError> {
+    freq_rows(data, variable, opts, 0..data.rows())
+}
+
+pub(crate) fn freq_rows(data: &Dataset, variable: &str, opts: &FreqOptions, rows: impl Iterator<Item = usize>) -> Result<FreqTable, FreqError> {
     let include_missing = opts.include_missing;
     let col = data.column(variable).ok_or_else(|| FreqError::NoSuchVariable(variable.into()))?;
-    let n = col.data.len();
     let key_of = |i: usize| key(&col.data, i);
 
     // Count distinct values.
     let mut groups: Vec<(Key, String, u64)> = Vec::new();
     let mut missing = 0u64;
-    for i in 0..n {
+    for i in rows {
         let key = key_of(i);
         if key == Key::Missing {
             missing += 1;

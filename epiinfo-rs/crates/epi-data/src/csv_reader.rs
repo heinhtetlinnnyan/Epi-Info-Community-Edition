@@ -23,17 +23,19 @@ pub fn read_csv(reader: impl Read) -> Result<Dataset, DataError> {
     if headers.is_empty() {
         return Err(DataError::Format("the file has no header row".into()));
     }
-    let mut raw: Vec<Vec<Option<String>>> = vec![Vec::new(); headers.len()];
-    for rec in rdr.records() {
-        let rec = rec.map_err(|e| DataError::Csv(e.to_string()))?;
-        for (col, cell) in raw.iter_mut().zip(rec.iter()) {
-            col.push(if is_missing(cell) { None } else { Some(cell.to_string()) });
+    // Keep each raw column in a contiguous buffer until its type is known.
+    let mut raw = vec![csv::StringRecord::new(); headers.len()];
+    let mut row = csv::StringRecord::new();
+    while rdr.read_record(&mut row).map_err(|e| DataError::Csv(e.to_string()))? {
+        for (col, cell) in raw.iter_mut().zip(row.iter()) {
+            col.push_field(if is_missing(cell) { "" } else { cell });
         }
     }
-    let columns = headers
-        .into_iter()
-        .enumerate()
-        .map(|(i, name)| Column::new(unique_name(&name, i), infer(std::mem::take(&mut raw[i]))))
+    let columns = headers.into_iter().zip(raw).enumerate().map(|(i, (name, col))| {
+        let values = col.iter().map(|s| (!s.is_empty()).then_some(s));
+        let data = infer_typed(values.clone()).unwrap_or_else(|| ColumnData::Text(values.map(|v| v.map(str::to_owned)).collect()));
+        Column::new(unique_name(&name, i), data)
+    })
         .collect();
     Ok(Dataset { columns })
 }
@@ -56,27 +58,36 @@ fn yes_no(s: &str) -> Option<bool> {
 
 /// Pick the column's kind from its values.
 pub fn infer(values: Vec<Option<String>>) -> ColumnData {
-    let present = || values.iter().flatten();
-    if present().next().is_none() {
-        return ColumnData::Text(values);
+    let typed = infer_typed(values.iter().map(Option::as_deref));
+    typed.unwrap_or(ColumnData::Text(values))
+}
+
+fn infer_typed<'a>(values: impl Iterator<Item = Option<&'a str>> + Clone) -> Option<ColumnData> {
+    let present = || values.clone().flatten();
+    present().next()?;
+    if present().all(|s| yes_no(s).is_some()) {
+        return Some(ColumnData::YesNo(values.map(|v| v.and_then(yes_no)).collect()));
     }
-    if present().all(|v| yes_no(v).is_some()) {
-        return ColumnData::YesNo(values.iter().map(|v| v.as_deref().and_then(yes_no)).collect());
-    }
-    // codes with a leading zero (phone numbers, IDs like 007) stay text
-    let leading_zero = |v: &String| {
-        let t = v.trim().trim_start_matches(['-', '+']);
-        t.len() > 1 && t.starts_with('0') && t.as_bytes()[1].is_ascii_digit()
+    // Preserve the original spelling of IDs such as 007.
+    let number = |s: &str| {
+        let digits = s.trim().trim_start_matches(['-', '+']).as_bytes();
+        if digits.first() == Some(&b'0') && digits.get(1).is_some_and(u8::is_ascii_digit) {
+            return None;
+        }
+        s.parse::<f64>().ok().filter(|v| v.is_finite())
     };
-    if present().all(|v| v.parse::<f64>().is_ok_and(f64::is_finite)) && !present().any(leading_zero) {
-        return ColumnData::Number(values.iter().map(|v| v.as_deref().and_then(|s| s.parse().ok())).collect());
+    let numbers: Option<Vec<_>> = values.clone().map(|v| match v {
+        None => Some(None),
+        Some(s) => number(s).map(Some),
+    }).collect();
+    if let Some(numbers) = numbers {
+        return Some(ColumnData::Number(numbers));
     }
-    // Dates with a time of day anywhere make a date-time column.
-    if present().all(|v| DateTime::parse(v).is_some()) && present().any(|v| DateTime::has_time(v)) {
-        return ColumnData::DateTime(values.iter().map(|v| v.as_deref().and_then(DateTime::parse)).collect());
+    if present().all(|v| DateTime::parse(v).is_some()) && present().any(DateTime::has_time) {
+        return Some(ColumnData::DateTime(values.map(|v| v.and_then(DateTime::parse)).collect()));
     }
     if present().all(|v| Date::parse(v).is_some()) {
-        return ColumnData::Date(values.iter().map(|v| v.as_deref().and_then(Date::parse)).collect());
+        return Some(ColumnData::Date(values.map(|v| v.and_then(Date::parse)).collect()));
     }
-    ColumnData::Text(values)
+    None
 }

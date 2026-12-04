@@ -314,13 +314,15 @@ impl Session {
     /// Selected records in output order, as a dataset of their own.
     fn current(&self, line: usize) -> Result<Dataset, RunError> {
         let d = self.data(line)?;
-        let sel = self.selection();
-        let order: Vec<usize> = match &self.order {
-            Some(o) => o.clone(),
-            None => (0..d.rows()).collect(),
-        };
-        let rows: Vec<usize> = order.into_iter().filter(|&i| sel[i]).collect();
+        let rows: Vec<_> = self.current_rows().collect();
         Ok(subset(d, &rows))
+    }
+
+    fn current_rows(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.rows())
+            .map(|i| self.order.as_ref().map_or(i, |order| order[i]))
+            .filter(|&i| self.selected.as_ref().is_none_or(|rows| rows[i])
+                && self.deleted.as_ref().is_none_or(|rows| !rows[i]))
     }
 
     /// The records of a MERGE / RELATE source.
@@ -355,6 +357,18 @@ impl Session {
             if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
                 let _ = f.write_all(chunk.as_bytes());
             }
+        }
+    }
+
+    fn print_frequency(&mut self, mut t: crate::FreqTable) {
+        for r in &mut t.rows {
+            self.settings.yn(&mut r.label);
+        }
+        let start = self.output.len();
+        let show = self.settings.show();
+        self.say(report::freq_with(&t, show));
+        if let Some(tables) = &mut self.frequency_output {
+            tables.push(report::FrequencyOutput::new(start..self.output.len(), &t, show.statistics));
         }
     }
 
@@ -472,39 +486,41 @@ impl Session {
                 self.store(to, vals).map_err(|m| fail(m))?;
             }
             Stmt::Freq { vars, strata, weight } => {
-                let before = self.current(line)?.rows();
-                let cur = weighted(self.current(line)?, weight).map_err(|m| fail(m))?;
-                if let Some(n) = weight_note(before, weight, cur.rows()) {
-                    self.say(n);
-                }
                 let names: Vec<String> = if vars.is_empty() || vars.iter().any(|v| v == "*") {
-                    self.star_names(&cur)
+                    self.star_names(self.data(line)?)
                 } else {
                     vars.clone()
                 };
-                let groups = strata_groups(&cur, strata.as_deref()).map_err(|m| fail(m))?;
+                let opts = FreqOptions { include_missing: self.settings.include_missing, ..FreqOptions::default() };
+                if weight.is_none() && strata.is_none() {
+                    for v in names {
+                        let table = crate::freq::freq_rows(self.data(line)?, &v, &opts, self.current_rows())
+                            .map_err(|e| fail(e.to_string()))?;
+                        self.print_frequency(table);
+                    }
+                    return Ok(());
+                }
+                let cur = self.current(line)?;
+                let before = cur.rows();
+                let cur = weighted(cur, weight).map_err(|m| fail(m))?;
+                if let Some(n) = weight_note(before, weight, cur.rows()) {
+                    self.say(n);
+                }
+                let groups = strata_groups(cur, strata.as_deref()).map_err(|m| fail(m))?;
                 for (label, part) in groups {
                     if let Some(l) = label {
                         self.say(format!("\n  {} = {}\n", strata.as_deref().unwrap_or(""), l));
                     }
                     for v in &names {
-                        let opts = FreqOptions { include_missing: self.settings.include_missing, ..FreqOptions::default() };
-                        let mut t = freq(&part, v, &opts).map_err(|e| fail(e.to_string()))?;
-                        for r in &mut t.rows {
-                            self.settings.yn(&mut r.label);
-                        }
-                        let start = self.output.len();
-                        let show = self.settings.show();
-                        self.say(report::freq_with(&t, show));
-                        if let Some(tables) = &mut self.frequency_output {
-                            tables.push(report::FrequencyOutput::new(start..self.output.len(), &t, show.statistics));
-                        }
+                        let t = freq(&part, v, &opts).map_err(|e| fail(e.to_string()))?;
+                        self.print_frequency(t);
                     }
                 }
             }
             Stmt::Tables { exposure, outcome, strata, weight } => {
-                let before = self.current(line)?.rows();
-                let cur = weighted(self.current(line)?, weight).map_err(|m| fail(m))?;
+                let cur = self.current(line)?;
+                let before = cur.rows();
+                let cur = weighted(cur, weight).map_err(|m| fail(m))?;
                 if let Some(n) = weight_note(before, weight, cur.rows()) {
                     self.say(n);
                 }
@@ -640,8 +656,9 @@ impl Session {
                 self.say(format!("\n  WRITE: {written} records, {} variables to {target}\n", out.columns.len()));
             }
             Stmt::Means { var, by, weight } => {
-                let before = self.current(line)?.rows();
-                let cur = weighted(self.current(line)?, weight).map_err(|m| fail(m))?;
+                let cur = self.current(line)?;
+                let before = cur.rows();
+                let cur = weighted(cur, weight).map_err(|m| fail(m))?;
                 if let Some(n) = weight_note(before, weight, cur.rows()) {
                     self.say(n);
                 }
@@ -662,8 +679,9 @@ impl Session {
                 self.say(report::logistic(&r, *confidence));
             }
             Stmt::KmSurvival { time, group, status, failure, weight } => {
-                let before = self.current(line)?.rows();
-                let cur = weighted(self.current(line)?, weight).map_err(|m| fail(m))?;
+                let cur = self.current(line)?;
+                let before = cur.rows();
+                let cur = weighted(cur, weight).map_err(|m| fail(m))?;
                 if let Some(n) = weight_note(before, weight, cur.rows()) {
                     self.say(n);
                 }
@@ -1167,15 +1185,15 @@ fn subset(d: &Dataset, rows: &[usize]) -> Dataset {
 }
 
 /// (stratum label, records) for FREQ ... STRATAVAR=.
-fn strata_groups(d: &Dataset, strata: Option<&str>) -> Result<Vec<(Option<String>, Dataset)>, String> {
-    let Some(sv) = strata else { return Ok(vec![(None, d.clone())]) };
+fn strata_groups(d: Dataset, strata: Option<&str>) -> Result<Vec<(Option<String>, Dataset)>, String> {
+    let Some(sv) = strata else { return Ok(vec![(None, d)]) };
     let col = d.column(sv).ok_or_else(|| format!("there is no variable called \"{sv}\""))?;
-    let t = freq(d, sv, &FreqOptions::default()).map_err(|e| e.to_string())?;
+    let t = freq(&d, sv, &FreqOptions::default()).map_err(|e| e.to_string())?;
     Ok(t.rows
         .iter()
         .map(|r| {
             let rows: Vec<usize> = (0..d.rows()).filter(|&i| col.label(i).as_deref() == Some(r.label.as_str())).collect();
-            (Some(r.label.clone()), subset(d, &rows))
+            (Some(r.label.clone()), subset(&d, &rows))
         })
         .collect())
 }

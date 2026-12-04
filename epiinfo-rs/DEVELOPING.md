@@ -169,6 +169,27 @@ which program runs first across trial blocks. Record each trial in
 range separately for each condition after the outputs agree. Windows
 comparison timings are pending.
 
+### Large-file check on Linux
+
+We compared the release engine before and after the reader and FREQ changes on a
+Ryzen 5 4500U. The synthetic survey had 287,783 rows and 47 columns: an ID,
+eight groups, 64 village names, dates, and 43 numeric fields with missing values.
+These are medians of three runs on local files.
+
+| Operation | Before | After |
+|---|---:|---:|
+| Read the CSV | 3.02 s | 1.10 s |
+| FREQ on the loaded group column | 329 ms | 3 ms |
+| FREQ after selecting four groups | 186 ms | 1 ms |
+| Peak memory during the CSV run | 1,033 MiB | 260 MiB |
+| Read the Excel workbook and run FREQ | 8.60 s | 8.05 s |
+
+We compared the full text reports byte for byte. Excel still peaked near 947 MiB.
+A separate headless check kept the Analysis event loop running during READ.
+These figures cover an eight-group frequency table. Large line lists, frequency
+tables with many distinct values, Dashboard refresh and Enter record navigation
+need separate timings.
+
 ## Packaging
 
 Each push to `rust-rebuild` builds the downloads. A tag such as `v0.1.0`

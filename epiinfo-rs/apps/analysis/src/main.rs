@@ -19,7 +19,7 @@ use eframe::egui;
 
 mod dialogs;
 use dialogs::{Dialog, Vars};
-use epi_analysis::program::{parse, Ask, AskKind, Asker, RunError, Session};
+use epi_analysis::program::{parse, Ask, AskKind, Asker, RunError, Session, Stmt};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -125,6 +125,8 @@ struct App {
     dialog: Option<Dialog>,
     /// What the dialogs offer: the dataset's variables and values.
     vars: Vars,
+    preview: Option<Receiver<Result<(Vars, String), String>>>,
+    vars_from_session: bool,
     /// The session of the last run: running a selection continues it
     /// (data read, records selected, sorted), as in Epi Info.
     session: Option<Session>,
@@ -146,7 +148,7 @@ struct App {
 }
 
 struct Running {
-    done: Receiver<(Session, Result<(), RunError>)>,
+    done: Receiver<(Session, Result<(), RunError>, Option<Vars>)>,
     questions: Receiver<(Ask, Sender<Option<String>>)>,
     before: usize,
     label: Option<String>,
@@ -185,6 +187,8 @@ impl App {
             status: "Write a program below, or pick a command on the left. Choose Run all to run it.".into(),
             dialog: None,
             vars: Vars::default(),
+            preview: None,
+            vars_from_session: false,
             session: None,
             var_filter: String::new(),
             save_as: None,
@@ -288,9 +292,11 @@ impl App {
             self.status = "Still running the last program…".into();
             return;
         }
+        self.preview = None;
         if fresh {
             self.output.clear();
             self.session = None;
+            self.vars_from_session = false;
         }
         self.run_id += 1;
         let program = match parse(src) {
@@ -321,9 +327,15 @@ impl App {
         })));
         let (dtx, drx) = channel();
         let wake = self.ctx.clone();
+        // These commands leave column names, types and source values unchanged.
+        let reuse_vars = self.vars_from_session && program.iter().all(|cmd| matches!(cmd.stmt,
+            Stmt::Freq { .. } | Stmt::Select(_) | Stmt::Sort { .. } | Stmt::Tables { .. } | Stmt::Means { .. }
+        ));
+        let cached = reuse_vars.then(|| self.vars.clone());
         std::thread::spawn(move || {
             let r = session.run(&program);
-            let _ = dtx.send((session, r));
+            let vars = cached.or_else(|| session.data.as_ref().map(vars_of));
+            let _ = dtx.send((session, r, vars));
             if let Some(c) = wake {
                 c.request_repaint();
             }
@@ -344,9 +356,13 @@ impl App {
                 self.asking = Some(Asking { ask, reply, answer });
             }
         }
-        let Ok((session, result)) = run.done.try_recv() else { return };
+        let Ok((session, result, vars)) = run.done.try_recv() else { return };
         let run = self.running.take().expect("running");
         self.asking = None;
+        self.vars_from_session = vars.is_some();
+        if let Some(vars) = vars {
+            self.vars = vars;
+        }
         self.finish(session, result, run.before, run.label);
     }
 
@@ -420,9 +436,6 @@ impl App {
         }
         append_output(&mut self.output, &session.output[start..]);
         self.graphs = session.graphs.clone();
-        if let Some(d) = &session.data {
-            self.vars = vars_of(d);
-        }
         self.dataset = session.data.as_ref().map(|d| {
             let vars = d.columns.iter().map(|c| (c.name.clone(), kind_name(&c.data))).collect();
             let records = match &session.selected {
@@ -546,6 +559,24 @@ impl App {
         ctx.memory_mut(|m| m.request_focus(id));
     }
 
+    fn preview_read(&mut self, ctx: &egui::Context, r: &dialogs::ReadD) {
+        let path = epi_data::resolve(&self.base_dir(), &r.path);
+        let part = r.part.clone();
+        let (tx, rx) = channel();
+        let wake = ctx.clone();
+        std::thread::spawn(move || {
+            let what = (!part.is_empty()).then_some(part.as_str());
+            let preview = epi_data::open(&path, what).map(|data| {
+                let status = format!("{}: {} records, {} variables", path.display(), data.rows(), data.columns.len());
+                (vars_of(&data), status)
+            }).map_err(|e| format!("Could not read it: {e}"));
+            let _ = tx.send(preview);
+            wake.request_repaint();
+        });
+        self.preview = Some(rx);
+        self.status = "Reading variables…".into();
+    }
+
     /// The open command dialog: fields, the command it writes, and Insert /
     /// Insert & Run / Cancel.
     fn dialog_window(&mut self, ctx: &egui::Context) {
@@ -601,15 +632,9 @@ impl App {
             });
         if insert {
             if let Ok(c) = d.command() {
-                // a READ makes the variables known to the next dialogs at once
                 if let Dialog::Read(r) = &d {
-                    let what = (!r.part.is_empty()).then_some(r.part.as_str());
-                    match epi_data::open(&epi_data::resolve(&self.base_dir(), &r.path), what) {
-                        Ok(data) => {
-                            self.vars = vars_of(&data);
-                            self.status = format!("{}: {} records, {} variables", r.path.trim(), data.rows(), data.columns.len());
-                        }
-                        Err(e) => self.status = format!("Could not read it: {e}"),
+                    if !run {
+                        self.preview_read(ctx, r);
                     }
                 }
                 self.insert(ctx, &c, true);
@@ -801,6 +826,7 @@ impl eframe::App for App {
             let path = p.display().to_string();
             match tag.as_str() {
                 "open" => {
+                    self.preview = None;
                     self.path = path;
                     self.open();
                 }
@@ -820,6 +846,17 @@ impl eframe::App for App {
                     }
                 }
                 _ => {}
+            }
+        }
+        if let Some(result) = self.preview.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.preview = None;
+            match result {
+                Ok((vars, status)) => {
+                    self.vars = vars;
+                    self.vars_from_session = false;
+                    self.status = status;
+                }
+                Err(message) => self.status = message,
             }
         }
         self.poll_run();
@@ -929,6 +966,7 @@ impl eframe::App for App {
                     }
                     ui.add(egui::TextEdit::singleline(&mut self.path).hint_text("no file yet").desired_width(220.0));
                     if ui.button("New").clicked() {
+                        self.preview = None;
                         self.program.clear();
                         self.path.clear();
                     }

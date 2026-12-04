@@ -252,3 +252,14 @@ fn means_shows_rounded_total_and_tied_modes() {
     let error = session.run(&parse("MEANS Measure").unwrap()).unwrap_err();
     assert!(error.message.contains("Did you mean Measurement?"));
 }
+
+#[test]
+fn frequency_uses_only_selected_undeleted_rows_after_sort() {
+    let dir = setup("freq-mask");
+    let mut session = run(&dir, "READ {outbreak.csv}\nDELETE ID = 2\nSORT Age DESCENDING\nSELECT ID < 5");
+    session.output.clear();
+    session.run(&parse("FREQ Sex").unwrap()).unwrap();
+    let summary: Vec<_> = session.output.lines().map(|line| line.split_whitespace().take(2).collect::<Vec<_>>()).collect();
+    assert!(summary.contains(&vec!["F", "2"]));
+    assert!(summary.contains(&vec!["M", "1"]));
+}
