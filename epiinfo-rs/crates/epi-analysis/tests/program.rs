@@ -273,3 +273,15 @@ fn portable_week_and_ids() {
     assert_ne!(ids[0], ids[1]);
     assert_eq!(eval(&parse_expr("EPIWEEK(NUMTODATE(2021,1,3),2)").unwrap(),s.data.as_ref().unwrap(),0).unwrap(),Val::Num(53.));
 }
+
+#[test]
+fn field_groups_expand_once_and_expire_at_read() {
+    let dir = setup("groups");
+    let mut s = run(&dir, "READ {outbreak.csv}\nDEFINE Parts GROUPVAR Sex Ill\nDEFINE Both GROUPVAR Parts Sex\nLIST Both\nFREQ Both");
+    s.frequency_output = Some(Vec::new());
+    s.run(&parse("FREQ Both").unwrap()).unwrap();
+    assert_eq!(s.frequency_output.as_ref().unwrap().len(), 2);
+    assert!(s.run(&parse("DEFINE Bad GROUPVAR Absent").unwrap()).is_err());
+    s.run(&parse("READ {outbreak.csv}").unwrap()).unwrap();
+    assert!(s.run(&parse("LIST Both").unwrap()).is_err());
+}

@@ -38,7 +38,7 @@ The [parser](../crates/epi-analysis/src/program/parser.rs) reads commands. The [
 | 13-33 | COXPH | Partial | Fits a Cox model. Time functions are missing. |
 | 13-35 | DEFINE | Partial | Creates working variables. GLOBAL and PERMANENT do not have their documented lifetimes. |
 | 13-37 | DEFINE DLLOBJECT | Partial | The guide’s epidemic-week and unique-ID objects map to built-in Rust functions. Other objects report their name. |
-| 13-38 | DEFINE GROUPVAR | Missing | No reusable group of fields is created. |
+| 13-38 | DEFINE GROUPVAR | Works | Groups source fields for LIST, WRITE, FREQ, TABLES and MEANS. Nested groups expand once per field. |
 | 13-39 | DELETE FILE / TABLES | Missing | Record deletion is implemented separately. |
 | 13-40 | DELETE RECORDS | Partial | Marks or removes records in the session. A permanent change to the file requires WRITE. |
 | 13-40 | DIALOG | Partial | Displays messages and asks for values, choices and files. See the [tested dialog forms](../crates/epi-analysis/tests/dialog.rs). |

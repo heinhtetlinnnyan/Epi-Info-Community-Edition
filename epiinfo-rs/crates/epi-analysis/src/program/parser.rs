@@ -87,6 +87,7 @@ pub enum Stmt {
     Read { path: String, what: Option<String>, line: usize },
     /// SELECT expr; SELECT alone cancels the selection
     Select(Option<Expr>),
+    DefineGroup { name: String, fields: Vec<String> },
     DefineObject { name: String, class: String },
     Define { name: String, kind: Option<String> },
     Assign { name: String, expr: Expr },
@@ -1102,6 +1103,13 @@ impl Parser {
             }
             "DEFINE" => {
                 let name = self.ident("a variable name")?;
+                if self.is_kw("GROUPVAR") {
+                    self.pos += 1;
+                    let mut fields = vec![self.ident("a group member")?];
+                    while !self.at_eol() { fields.push(self.ident("a group member")?); }
+                    self.skip_newlines();
+                    return Ok(Stmt::DefineGroup { name, fields });
+                }
                 if self.is_kw("DLLOBJECT") {
                     self.pos += 1;
                     let Some(Tok::Str(class)) = self.next() else { return Err(self.err("Expected a quoted object name")); };

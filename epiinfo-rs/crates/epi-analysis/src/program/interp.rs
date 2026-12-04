@@ -40,6 +40,7 @@ impl std::fmt::Display for RunError {
 #[derive(Debug, Default)]
 pub struct Session {
     objects: super::portable::Objects,
+    groups: std::collections::BTreeMap<String, Vec<String>>,
     /// Folder that relative READ paths start from (the program's folder).
     pub base_dir: PathBuf,
     pub data: Option<Dataset>,
@@ -232,8 +233,21 @@ impl Session {
         d.names().iter().filter(|n| !self.hidden.iter().any(|h| h.eq_ignore_ascii_case(n))).map(|n| n.to_string()).collect()
     }
 
+    fn group_members(&self, names: &[String]) -> Vec<String> {
+        let mut fields: Vec<String> = Vec::new();
+        for name in names {
+            let members = self.groups.get(&name.to_ascii_uppercase()).map(Vec::as_slice)
+                .unwrap_or_else(|| std::slice::from_ref(name));
+            for member in members {
+                if !fields.iter().any(|f| f.eq_ignore_ascii_case(member)) { fields.push(member.clone()); }
+            }
+        }
+        fields
+    }
+
     /// A new dataset is in use: reset what referred to the old records.
     fn new_data(&mut self, d: Dataset) {
+        self.groups.clear();
         self.read_names = d.names().iter().map(|s| s.to_string()).collect();
         self.data = Some(d);
         self.selected = None;
@@ -407,10 +421,22 @@ impl Session {
                 self.selected = Some(sel);
                 self.say(format!("\n  SELECT: {n} of {} records\n", self.rows()));
             }
+            Stmt::DefineGroup { name, fields } => {
+                if self.data(line)?.column(name).is_some() {
+                    return Err(fail(format!("{name} already names a field or variable.")));
+                }
+                let members = self.group_members(fields);
+                for member in &members {
+                    if !self.read_names.iter().any(|f| f.eq_ignore_ascii_case(member)) {
+                        return Err(fail(format!("{member} must be a source field or an existing group.")));
+                    }
+                }
+                self.groups.insert(name.to_ascii_uppercase(), members);
+            }
             Stmt::DefineObject { name, class } => self.objects.define(name, class).map_err(fail)?,
             Stmt::Define { name, kind } => {
                 self.data(line)?;
-                if self.data.as_ref().is_some_and(|d| d.column(name).is_some()) {
+                if self.groups.contains_key(&name.to_ascii_uppercase()) || self.data.as_ref().is_some_and(|d| d.column(name).is_some()) {
                     return Err(fail(format!("\"{name}\" already exists")));
                 }
                 self.defined.retain(|(n, _)| !n.eq_ignore_ascii_case(name));
@@ -421,6 +447,7 @@ impl Session {
                 self.data.as_mut().expect("checked").set_column(Column::new(name.clone(), data));
             }
             Stmt::Assign { name, expr } => {
+                if self.groups.contains_key(&name.to_ascii_uppercase()) { return Err(fail(format!("{name} is a field group."))); }
                 let mut expr = expr.clone();
                 self.objects.bind(&mut expr).map_err(fail)?;
                 let d = self.data(line)?;
@@ -493,7 +520,7 @@ impl Session {
                 let names: Vec<String> = if vars.is_empty() || vars.iter().any(|v| v == "*") {
                     self.star_names(self.data(line)?)
                 } else {
-                    vars.clone()
+                    self.group_members(vars)
                 };
                 let opts = FreqOptions { include_missing: self.settings.include_missing, ..FreqOptions::default() };
                 if weight.is_none() && strata.is_none() {
@@ -522,6 +549,14 @@ impl Session {
                 }
             }
             Stmt::Tables { exposure, outcome, strata, weight } => {
+                if self.groups.contains_key(&exposure.to_ascii_uppercase()) || self.groups.contains_key(&outcome.to_ascii_uppercase()) {
+                    for e in self.group_members(std::slice::from_ref(exposure)) {
+                        for o in self.group_members(std::slice::from_ref(outcome)) {
+                            self.exec(&Located { line, stmt: Stmt::Tables {exposure:e.clone(), outcome:o, strata:strata.clone(), weight:weight.clone()} },mask)?;
+                        }
+                    }
+                    return Ok(());
+                }
                 let cur = self.current(line)?;
                 let before = cur.rows();
                 let cur = weighted(cur, weight).map_err(|m| fail(m))?;
@@ -618,11 +653,12 @@ impl Session {
             }
             Stmt::Write { mode, format, path, table, vars, except } => {
                 let cur = self.current(line)?;
+                let except = self.group_members(except);
                 // which columns: *, a list, * EXCEPT a list
                 let mut cols: Vec<String> = if vars.iter().any(|v| v == "*") {
                     self.star_names(&cur)
                 } else {
-                    vars.clone()
+                    self.group_members(vars)
                 };
                 for v in cols.iter().chain(except.iter()) {
                     if cur.column(v).is_none() {
@@ -660,6 +696,12 @@ impl Session {
                 self.say(format!("\n  WRITE: {written} records, {} variables to {target}\n", out.columns.len()));
             }
             Stmt::Means { var, by, weight } => {
+                if let Some(fields) = self.groups.get(&var.to_ascii_uppercase()).cloned() {
+                    for field in fields {
+                        self.exec(&Located { line, stmt: Stmt::Means { var:field, by:by.clone(), weight:weight.clone() } },mask)?;
+                    }
+                    return Ok(());
+                }
                 let cur = self.current(line)?;
                 let before = cur.rows();
                 let cur = weighted(cur, weight).map_err(|m| fail(m))?;
@@ -800,6 +842,7 @@ impl Session {
                 self.say(report::regress(&r, *confidence));
             }
             Stmt::List { vars } => {
+                let vars = self.group_members(vars);
                 let cur = self.current(line)?;
                 let cols: Vec<&Column> = if vars.is_empty() {
                     let names = self.star_names(&cur);
