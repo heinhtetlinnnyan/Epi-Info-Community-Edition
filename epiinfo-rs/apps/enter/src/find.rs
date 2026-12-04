@@ -247,6 +247,49 @@ impl FindView {
     }
 }
 
+/// AUTOSEARCH compares stored values literally. Find's wildcard syntax is for manual searches.
+pub fn duplicates(e: &crate::model::Entry, args: &[String]) -> Result<Vec<Hit>, String> {
+    let mut words = args;
+    let always = words.last().is_some_and(|w| w.eq_ignore_ascii_case("ALWAYS"));
+    if always { words = &words[..words.len()-1]; }
+    let split = words.iter().position(|w| w.eq_ignore_ascii_case("DISPLAYLIST")).unwrap_or(words.len());
+    let keys = &words[..split];
+    if keys.is_empty() { return Err("AUTOSEARCH needs a field.".into()); }
+    let field = |name: &String| e.form.fields.iter().position(|f| f.def.name.eq_ignore_ascii_case(name))
+        .ok_or_else(|| format!("AUTOSEARCH: unknown field {name}."));
+    let keys = keys.iter().map(field).collect::<Result<Vec<_>,_>>()?;
+    if keys.iter().any(|&k| e.buf[k].trim().is_empty()) { return Ok(Vec::new()); }
+    let mut display = words.get(split+1..).unwrap_or_default().iter()
+        .filter(|w| !w.eq_ignore_ascii_case("CONTINUENEW")).map(field).collect::<Result<Vec<_>,_>>()?;
+    if display.is_empty() {
+        display = keys.clone();
+        for (i,f) in e.form.fields.iter().enumerate() {
+            if display.len() >= 6 { break; }
+            if f.def.kind.has_data() && !matches!(f.def.kind, FieldType::Grid | FieldType::Image) && !display.contains(&i) {
+                display.push(i);
+            }
+        }
+    }
+    let all = e.project.load_all(&e.form).map_err(|err| err.to_string())?;
+    let current = e.current_id();
+    let mut hits = Vec::new();
+    for (i,r) in e.records.iter().enumerate().filter(|(_,r)| !r.deleted) {
+        let Some(values) = all.get(&r.global_id) else { continue };
+        let value = |k: usize| {
+            let f = &e.form.fields[k].def;
+            values.iter().find(|(n,_)| n == &f.name).map(|(_,v)| crate::model::to_text(f,v)).unwrap_or_default()
+        };
+        if !keys.iter().all(|&k| value(k).trim().eq_ignore_ascii_case(e.buf[k].trim())) { continue; }
+        if current.as_ref() == Some(&r.global_id) {
+            if !always { return Ok(Vec::new()); }
+            continue;
+        }
+        hits.push(Hit { number: i+1, global_id: r.global_id.clone(), deleted: false,
+            cells: display.iter().map(|&k| format!("{}: {}", e.form.fields[k].def.name, value(k))).collect() });
+    }
+    Ok(hits)
+}
+
 /// What the Find window asks Enter to do.
 pub enum Action {
     None,

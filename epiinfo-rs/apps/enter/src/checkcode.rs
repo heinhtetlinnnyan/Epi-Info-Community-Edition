@@ -9,7 +9,7 @@
 //!
 //! Commands run: IF … THEN … ELSE … END(-IF), ASSIGN, CLEAR, ENABLE,
 //! DISABLE, HIDE, UNHIDE, HIGHLIGHT, UNHIGHLIGHT, GOTO, DIALOG (a message)
-//! and DEFINE. Anything else (GEOCODE, AUTOSEARCH, EXECUTE, …) is listed,
+//! and DEFINE. Anything else (GEOCODE, EXECUTE, …) is listed,
 //! not run, so the designer can say what is missing. Expressions are the
 //! Analysis language's (same functions, `(+)` `(-)` `(.)`).
 //!
@@ -43,6 +43,7 @@ pub enum Scope {
 pub enum Stmt {
     If { cond: Expr, then: Vec<Stmt>, otherwise: Vec<Stmt> },
     Assign { field: String, expr: Expr },
+    AutoSearch(Vec<String>),
     Clear(Vec<String>),
     Enable(Vec<String>, bool),
     Hide(Vec<String>, bool),
@@ -77,7 +78,7 @@ pub struct Program {
 }
 
 impl Program {
-    /// The commands not run, once each, e.g. ["GEOCODE", "AUTOSEARCH"].
+    /// The commands not run, once each, e.g. ["GEOCODE"].
     pub fn skipped(&self) -> Vec<String> {
         fn walk(b: &[Stmt], out: &mut Vec<String>) {
             for s in b {
@@ -332,6 +333,7 @@ pub fn parse(code: &str, form: &str) -> Program {
                 },
                 None => p.problems.push(format!("{line}: no '='")),
             },
+            "AUTOSEARCH" => push(&mut stack, &mut body, Stmt::AutoSearch(names(rest))),
             "CLEAR" => push(&mut stack, &mut body, Stmt::Clear(names(rest).iter().map(|n| own(n, form)).collect())),
             "ENABLE" | "DISABLE" => push(&mut stack, &mut body, Stmt::Enable(names(rest).iter().map(|n| own(n, form)).collect(), word == "ENABLE")),
             "HIDE" | "UNHIDE" => push(&mut stack, &mut body, Stmt::Hide(names(rest).iter().map(|n| own(n, form)).collect(), word == "HIDE")),
@@ -547,6 +549,7 @@ pub struct Effects {
     /// Messages to show (title, text).
     pub dialogs: Vec<(String, String)>,
     /// NEWRECORD, SAVE-RECORD, GOTOFORM: for Enter to do after the block.
+    pub auto_search: Option<Vec<String>>,
     pub new_record: bool,
     pub save_record: bool,
     pub goto_form: Option<String>,
@@ -650,6 +653,7 @@ fn exec(p: &Program, body: &[Stmt], rec: &mut Record, fx: &mut Effects, depth: u
                 Some(b) => exec(p, &b.body, rec, fx, depth + 1),
                 None => fx.problems.push(format!("CALL {name}: no Sub {name}")),
             },
+            Stmt::AutoSearch(fields) => fx.auto_search = Some(fields.clone()),
             Stmt::NewRecord => fx.new_record = true,
             Stmt::SaveRecord => fx.save_record = true,
             Stmt::GotoForm(f) => fx.goto_form = Some(f.clone()),
@@ -741,7 +745,7 @@ End-Field
         let p = parse(CODE, "Case");
         assert!(p.problems.is_empty(), "{:?}", p.problems);
         assert_eq!(p.blocks.len(), 4);
-        assert_eq!(p.skipped(), ["GEOCODE", "AUTOSEARCH"]);
+        assert_eq!(p.skipped(), ["GEOCODE"]);
 
         let mut buf = vec![String::new(); f.fields.len()];
         let mut vars = Vec::new();

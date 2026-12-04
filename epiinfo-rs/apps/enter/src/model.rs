@@ -743,6 +743,7 @@ impl Entry {
         if fx.goto.is_some() && !matches!(scope, crate::checkcode::Scope::Record) {
             out.goto = fx.goto;
         }
+        if fx.auto_search.is_some() { out.auto_search = fx.auto_search; }
         out.new_record |= fx.new_record;
         out.save_record |= fx.save_record;
         if fx.goto_form.is_some() {
@@ -932,11 +933,17 @@ impl Entry {
         if !self.save()? {
             return Ok(false);
         }
-        self.at = to;
+        self.show_record(to)
+    }
+
+    /// Switch after the user has chosen to leave a duplicate draft.
+    pub fn show_record(&mut self, to: Position) -> Result<bool, DataError> {
         self.buf = match to {
             Position::Record(i) => load(&self.project, &self.form, &self.records[i].global_id)?,
             Position::New => blank(&self.form),
         };
+        self.at = to;
+        self.errors.clear();
         self.saved = if to == Position::New { blank(&self.form) } else { self.buf.clone() };
         // a record just shown: its Codes values are as stored, not choices
         self.codes_seen = self.buf.clone();
@@ -1060,6 +1067,27 @@ mod tests {
         let _ = std::fs::remove_file(&p);
         create_demo(&p).unwrap();
         Entry::open(Project::open(&p).unwrap(), "Outbreak").unwrap()
+    }
+
+    #[test]
+    fn autosearch_keeps_the_new_record_unsaved() {
+        let mut e = demo("autosearch.db");
+        e.go(Position::New).unwrap();
+        set(&mut e, "Name", "A*Test");
+        set(&mut e, "CaseID", "CHECK");
+        assert!(e.save().unwrap());
+        let gid = e.current_id().unwrap();
+        e.go(Position::New).unwrap();
+        set(&mut e, "Name", "a*test");
+        let keys = vec!["Name".into(), "DISPLAYLIST".into(), "CaseID".into()];
+        let hits = crate::find::duplicates(&e, &keys).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].global_id, gid);
+        assert_eq!(hits[0].cells, ["CaseID: CHECK"]);
+        assert!(e.current_id().is_none());
+        assert_eq!(get(&e, "Name"), "a*test");
+        set(&mut e, "Name", "*");
+        assert!(crate::find::duplicates(&e, &keys).unwrap().is_empty());
     }
 
     #[test]

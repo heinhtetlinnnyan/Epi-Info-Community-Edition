@@ -9,7 +9,7 @@ The [check-code interpreter and tests](../apps/enter/src/checkcode.rs) read the 
 | Page | Command | Status | Behavior |
 | --- | --- | --- | --- |
 | 13-2 | ASSIGN | Partial | Assigns expressions to fields and variables. DLL calls are missing. |
-| 13-4 | AUTOSEARCH | Missing | No automatic duplicate search when leaving a field. |
+| 13-4 | AUTOSEARCH | Works | Searches matching fields, shows matching records and lets the user continue typing. |
 | 13-6 | BEEP | Missing | No sound command. |
 | 13-7 | CLEAR | Works | Clears named fields. |
 | 13-9 | COMMENTS | Works | Skips text inside /* … */ comments. |

@@ -60,6 +60,7 @@ struct App {
     /// The form whose Form Before last ran.
     cc_form_seen: Option<u64>,
     cc_choice: Option<usize>,
+    duplicates: Vec<find::Hit>,
     cc_dialogs: Vec<(String, String)>,
     /// A GOTO waiting until the message before it is acknowledged.
     cc_goto: Option<String>,
@@ -203,6 +204,7 @@ impl App {
             cc_focus: None,
             cc_form_seen: None,
             cc_choice: None,
+            duplicates: Vec::new(),
             cc_dialogs: Vec::new(),
             cc_goto: None,
             cc_wait: None,
@@ -812,7 +814,19 @@ impl App {
             None => self.cc_focus = now,
         }
         // what the blocks asked for
-        let out = std::mem::take(&mut e.cc_out);
+        let mut out = std::mem::take(&mut e.cc_out);
+        if let Some(args) = out.auto_search.take() {
+            match find::duplicates(e, &args) {
+                Ok(hits) if !hits.is_empty() => {
+                    self.duplicates = hits;
+                    e.cc_out = out;
+                    self.cc_focus = None;
+                    return;
+                }
+                Err(err) => out.problems.push(err),
+                _ => {}
+            }
+        }
         if !out.dialogs.is_empty() {
             self.cc_dialog_frame = ctx.cumulative_frame_nr();
             // the field was left; its After has run. Where to go next waits
@@ -890,7 +904,7 @@ impl App {
         let Some(a) = self.cc_focus.take() else { return true };
         let Some(e) = self.entry.as_mut().filter(|e| self.mode == Mode::Enter && !e.cc.blocks.is_empty() && a < e.form.fields.len()) else { return true };
         e.cc_run(&checkcode::Scope::Field(e.form.fields[a].def.name.clone()), checkcode::When::After);
-        let stay = !e.cc_out.dialogs.is_empty() || e.cc_out.goto.is_some();
+        let stay = !e.cc_out.dialogs.is_empty() || e.cc_out.goto.is_some() || e.cc_out.auto_search.is_some();
         if stay {
             // shown and acted on by the next frame's events
             self.status = "Check the message, then try again.".into();
@@ -1692,6 +1706,33 @@ impl eframe::App for App {
                 ui.label(&self.status);
             });
             if close { self.pin = None; }
+            self.track_recovery();
+            return;
+        }
+        if !self.duplicates.is_empty() {
+            if ctx.input(|i| i.viewport().close_requested()) { ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose); }
+            let mut selected = None;
+            let mut close = false;
+            egui::CentralPanel::default().show(ui, |ui| {
+                ui.heading("Possible duplicate");
+                close = ui.button("Keep entering this record").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
+                ui.label("Opening a match discards unsaved changes to this record.");
+                egui::ScrollArea::both().show(ui, |ui| {
+                    for hit in &self.duplicates {
+                        ui.horizontal(|ui| {
+                            if ui.button(format!("Open record {}", hit.number)).clicked() { selected = Some(hit.number - 1); }
+                            for cell in &hit.cells { ui.label(cell); }
+                        });
+                    }
+                });
+            });
+            if let (Some(i),Some(e)) = (selected,self.entry.as_mut()) {
+                match e.show_record(Position::Record(i)) {
+                    Ok(_) => { e.cc_out = Default::default(); close = true; }
+                    Err(err) => self.status = err.to_string(),
+                }
+            }
+            if close { self.duplicates.clear(); }
             self.track_recovery();
             return;
         }
