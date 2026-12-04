@@ -129,11 +129,7 @@ pub fn who2006(v: Visit, indicator: Indicator) -> Result<Score, Missing> {
 
 /// Expanded national health-card tables include the final completed month.
 pub fn who2006_published(v: Visit, indicator: Indicator) -> Result<Score, Missing> {
-    static TABLES: OnceLock<Option<Tables>> = OnceLock::new();
-    let tables = TABLES
-        .get_or_init(|| load(FILES))
-        .as_ref()
-        .ok_or(Missing::Table)?;
+    let tables = who2006_tables()?;
     let sex = match v.sex.ok_or(Missing::Sex)? {
         Sex::Boy => "boys",
         Sex::Girl => "girls",
@@ -226,12 +222,7 @@ pub fn who2007(
     value: f64,
     oedema: bool,
 ) -> Result<Score, Missing> {
-    const FILES: &[(&str, &str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/who2007.rs"));
-    static TABLES: OnceLock<Option<Tables>> = OnceLock::new();
-    let tables = TABLES
-        .get_or_init(|| load(FILES))
-        .as_ref()
-        .ok_or(Missing::Table)?;
+    let tables = who2007_tables()?;
     if months >= 0. && months < 61. {
         return Err(Missing::UseWho2006);
     }
@@ -270,4 +261,23 @@ pub fn who2007(
         flagged: rounded < lo || rounded > hi,
         adjusted_cm: None,
     })
+}
+
+pub mod curves;
+
+fn who2006_tables() -> Result<&'static Tables, Missing> {
+    static TABLES: OnceLock<Option<Tables>> = OnceLock::new();
+    TABLES
+        .get_or_init(|| load(FILES))
+        .as_ref()
+        .ok_or(Missing::Table)
+}
+
+fn who2007_tables() -> Result<&'static Tables, Missing> {
+    const FILES: &[(&str, &str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/who2007.rs"));
+    static TABLES: OnceLock<Option<Tables>> = OnceLock::new();
+    TABLES
+        .get_or_init(|| load(FILES))
+        .as_ref()
+        .ok_or(Missing::Table)
 }

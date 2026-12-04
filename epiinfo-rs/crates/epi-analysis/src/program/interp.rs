@@ -702,6 +702,12 @@ impl Session {
                     "pie" => Some(CountChart::Pie),
                     _ => None,
                 };
+                if kind == "growthchart" {
+                    let (chart, note) = crate::graph::growth_chart(&cur, g).map_err(fail)?;
+                    self.say(format!("\n  {}\n  {note}\n", chart.title));
+                    self.add_graph(chart);
+                    return Ok(());
+                }
                 if kind == "scatter" {
                     let y = g.more.first().or(g.by.as_ref()).ok_or_else(|| fail("a scatter needs two variables, e.g. GRAPH AGE WEIGHT GRAPHTYPE=\"Scatter\"".into()))?;
                     let (mut chart, missing) = crate::graph::scatter(&cur, &g.var, y).map_err(|e| fail(e.to_string()))?;

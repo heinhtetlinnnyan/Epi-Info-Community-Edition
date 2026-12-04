@@ -175,6 +175,7 @@ pub struct Source {
 /// A GRAPH command's settings.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct GraphSpec {
+    pub growth: GrowthSettings,
     pub var: String,
     /// Further main variables (a scatter's y).
     pub more: Vec<String>,
@@ -189,6 +190,15 @@ pub struct GraphSpec {
     pub y_title: Option<String>,
     pub interval: Option<String>,
     pub start: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct GrowthSettings {
+    pub reference: String,
+    pub indicator: String,
+    pub sex: String,
+    pub child: String,
+    pub id_field: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -425,6 +435,11 @@ impl Parser {
                 _ => return Err(self.err(format!("{name} needs a value"))),
             };
             match name.as_str() {
+                "REFERENCE" => g.growth.reference = value,
+                "INDICATOR" => g.growth.indicator = value,
+                "SEX" => g.growth.sex = value,
+                "CHILD" => g.growth.child = value,
+                "IDFIELD" => g.growth.id_field = value,
                 "GRAPHTYPE" => g.kind = value,
                 "STRATAVAR" => g.strata = Some(value),
                 "TITLETEXT" => g.title = Some(value),

@@ -57,6 +57,7 @@ pub enum Kind {
     BoxPlot { groups: Vec<BoxGroup> },
     /// Points on two numeric axes.
     Scatter { points: Vec<(f64, f64)> },
+    Growth { points: Vec<(f64, f64)>, curves: Vec<[f64; 4]> },
     /// A map: shaded areas and/or points, already projected (x east,
     /// y north; any units, drawn to fit with the same scale both ways).
     Map(MapPlot),
@@ -751,19 +752,30 @@ pub fn svg(c: &Chart, theme: Theme, width: f64, height: f64) -> String {
             x_labels(&mut o, &f, p, &groups.iter().map(|g| g.name.clone()).collect::<Vec<_>>(), slot);
         }
         Kind::Map(m) => draw_map(&mut o, c, p, m, theme == Theme::Dark, width, height),
-        Kind::Scatter { points } => {
-            let xs = points.iter().map(|q| q.0);
-            let ys = points.iter().map(|q| q.1);
+        Kind::Scatter { points } | Kind::Growth { points, .. } => {
+            let curves = match &c.kind { Kind::Growth { curves, .. } => curves.as_slice(), _ => &[] };
+            let xs = points.iter().map(|q| q.0).chain(curves.iter().map(|r| r[0]));
+            let ys = points.iter().map(|q| q.1).chain(curves.iter().flat_map(|r| [r[1], r[3]]));
             let (xlo, xhi) = (xs.clone().fold(f64::INFINITY, f64::min), xs.fold(f64::NEG_INFINITY, f64::max));
             let (ylo, yhi) = (ys.clone().fold(f64::INFINITY, f64::min), ys.fold(f64::NEG_INFINITY, f64::max));
             let (x0, xstep, x1) = nice_range(xlo, xhi, 8);
             let (y0, ystep, y1) = nice_range(ylo, yhi, 6);
-            let f = chrome(&mut o, c, p, width, height, y0, y1, ystep, &[], false);
+            let names = if curves.is_empty() { Vec::new() } else { ["Visits", "5th percentile", "Median", "95th percentile"].map(String::from).to_vec() };
+            let f = chrome(&mut o, c, p, width, height, y0, y1, ystep, &names, false);
             let font = r#"font-family="'Noto Sans', 'Noto Sans Myanmar', sans-serif""#;
             let sx = |x: f64| f.left + (x - x0) / (x1 - x0) * f.w();
             let sy = |y: f64| f.bottom - (y - y0) / (y1 - y0) * f.h();
             for k in (0..).map(|k| x0 + k as f64 * xstep).take_while(|v| *v <= x1 + 1e-9) {
                 writeln!(o, r#"<text x="{:.2}" y="{:.2}" text-anchor="middle" {font} font-size="11" fill="{}">{}</text>"#, sx(k), f.bottom + 16.0, p.muted, fmt_tick(k)).unwrap();
+            }
+            if !curves.is_empty() {
+                let mut line = |points: Vec<String>, index| {
+                    writeln!(o, r#"<polyline points="{}" fill="none" stroke="{}" stroke-width="2"/>"#, points.join(" "), colour(p, index)).unwrap();
+                };
+                for index in 1..=3 {
+                    line(curves.iter().map(|r| format!("{:.2},{:.2}", sx(r[0]), sy(r[index]))).collect(), index);
+                }
+                line(points.iter().map(|&(x,y)| format!("{:.2},{:.2}", sx(x), sy(y))).collect(), 0);
             }
             // many points: smaller and translucent so overlaps show
             let (r, op) = if points.len() > 500 { (3.0, 0.5) } else { (4.0, 0.85) };

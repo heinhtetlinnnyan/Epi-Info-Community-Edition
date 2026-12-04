@@ -63,15 +63,19 @@ fn load() -> Option<Reference> {
     Some(tables)
 }
 
+pub(super) fn rows(series: CdcSeries, sex: Sex) -> Result<&'static Table, Missing> {
+    static REF: OnceLock<Option<Reference>> = OnceLock::new();
+    let tables = REF.get_or_init(load).as_ref().ok_or(Missing::Table)?;
+    Ok(&tables.get(series.filename()).ok_or(Missing::Table)?[match sex {
+        Sex::Boy => 0,
+        Sex::Girl => 1,
+    }])
+}
+
 /// Score a published row, or interpolate LMS at a fractional table coordinate.
 /// Age series use months. Weight-by-size series use centimetres.
 pub fn at(series: CdcSeries, sex: Sex, key: f64, measurement: f64) -> Result<Score, Missing> {
-    static REF: OnceLock<Option<Reference>> = OnceLock::new();
-    let tables = REF.get_or_init(load).as_ref().ok_or(Missing::Table)?;
-    let rows = &tables.get(series.filename()).ok_or(Missing::Table)?[match sex {
-        Sex::Boy => 0,
-        Sex::Girl => 1,
-    }];
+    let rows = rows(series, sex)?;
     if !key.is_finite() {
         return Err(Missing::OutsideReference);
     }

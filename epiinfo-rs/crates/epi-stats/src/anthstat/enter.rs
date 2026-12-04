@@ -130,3 +130,11 @@ fn nchs_z(rows: &[[f64; 9]], sex: Sex, key: f64, x: f64) -> Option<f64> {
     let z = (x - median) / if x < median { lower } else { upper };
     z.is_finite().then_some(z)
 }
+
+pub(super) fn nchs_percentiles(metric: &str, sex: Sex) -> Option<Vec<[f64; 4]>> {
+    let gender = match sex { Sex::Boy => 1., Sex::Girl => 2. };
+    Some(nchs_rows(&format!("WHO1978{metric}"))?.iter()
+        .filter(|r| r[0] == gender)
+        .map(|r| [r[1], r[2], r[5], r[8]])
+        .collect())
+}

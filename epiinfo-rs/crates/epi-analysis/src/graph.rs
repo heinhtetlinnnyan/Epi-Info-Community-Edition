@@ -433,7 +433,7 @@ pub fn table(g: &Graph) -> String {
             }
             return o;
         }
-        Kind::Steps { .. } | Kind::Scatter { .. } | Kind::Map(_) => return String::new(),
+        Kind::Growth { .. } | Kind::Steps { .. } | Kind::Scatter { .. } | Kind::Map(_) => return String::new(),
     };
     let w = g.labels.iter().map(|l| l.chars().count()).max().unwrap_or(4).max(8) + 2;
     let mut o = String::new();
@@ -460,4 +460,42 @@ pub fn table(g: &Graph) -> String {
         writeln!(o, "  ({} records with a missing value left out)", g.missing).unwrap();
     }
     o
+}
+
+pub use epi_stats::anthstat::curves::{indicators, size_axis, REFERENCES};
+
+pub fn growth_chart(data: &Dataset, spec: &crate::program::parser::GraphSpec) -> Result<(Chart, String), String> {
+    use epi_stats::anthstat::{curves::percentiles, Sex};
+    let g = &spec.growth;
+    let column = |name: &str| data.column(name).ok_or_else(|| format!("Choose a field for {name}."));
+    let numbers = |name: &str| match &column(name)?.data {
+        ColumnData::Number(values) => Ok(values),
+        _ => Err(format!("{name} must be a number.")),
+    };
+    let ages = numbers(&spec.var)?;
+    let values = numbers(spec.more.first().ok_or("Choose a measurement field.")?)?;
+    let axis = size_axis(&g.indicator);
+    let coordinates = if axis.is_some() { numbers(spec.more.get(1).ok_or("Choose a length or height field.")?)? } else { ages };
+    let ids = column(&g.id_field)?;
+    if g.child.is_empty() { return Err("Choose a child ID.".into()); }
+    let sex = match g.sex.as_str() {
+        "Boys" => Sex::Boy, "Girls" => Sex::Girl, _ => return Err("Choose the sex of the growth reference.".into()),
+    };
+    let curves = percentiles(&g.reference, &g.indicator, sex).map_err(|e| e.message().to_string())?;
+    let first = curves.first().ok_or("Empty reference table.")?[0];
+    let last = curves.last().unwrap()[0];
+    let mut visits = Vec::new();
+    let mut skipped = 0;
+    for i in 0..data.rows() {
+        if ids.data.display(i).as_deref() != Some(&g.child) { continue; }
+        match (ages[i], coordinates[i], values[i]) {
+            (Some(age), Some(x), Some(value)) if age.is_finite() && age >= 0. && (first..=last).contains(&x) && value.is_finite() && value > 0. => visits.push((age, (x, value))),
+            _ => skipped += 1,
+        }
+    }
+    if visits.is_empty() { return Err(format!("No visits to plot for {} within the reference range ({first:.1}–{last:.1} {}).", g.child, if axis.is_some() { "cm" } else { "months" })); }
+    visits.sort_by(|a,b| a.0.total_cmp(&b.0));
+    let note = format!("{} visits plotted. {skipped} omitted for missing, invalid or out-of-range measurements.", visits.len());
+    let title = format!("{} · {} · {}", g.child, g.reference, g.sex);
+    Ok((Chart { title, x_title: axis.unwrap_or("Age (months)").into(), y_title: g.indicator.clone(), kind: Kind::Growth { points: visits.into_iter().map(|(_, point)| point).collect(), curves } }, note))
 }

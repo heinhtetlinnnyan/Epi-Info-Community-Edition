@@ -44,11 +44,12 @@ pub const MAPS: [&str; 2] = ["Shaded areas", "Points"];
 pub const AGGS: [&str; 5] = ["COUNT", "SUM", "AVG", "MIN", "MAX"];
 
 /// Chart types offered (GRAPHTYPE values).
-pub const CHARTS: [&str; 8] = ["Epi Curve", "Column", "Bar", "Pie", "Line", "Area", "Scatter", "Box Plot"];
+pub const CHARTS: [&str; 9] = ["Epi Curve", "Column", "Bar", "Pie", "Line", "Area", "Scatter", "Box Plot", "Growth chart"];
 
 /// One card.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Card {
+    pub growth: epi_analysis::program::parser::GrowthSettings,
     pub kind: Kind,
     /// The variable (Frequency, Means, Chart), exposure (Table), or the
     /// variables, space-separated (List).
@@ -83,7 +84,7 @@ impl Card {
             Kind::Map => "Shaded areas",
             _ => "",
         };
-        Card { kind, a: String::new(), b: String::new(), chart: chart.into(), interval: String::new(), file: String::new(), c: String::new(), agg: if kind == Kind::Map { "COUNT".into() } else { String::new() }, background: false, filter: String::new(), cluster: false, lat: String::new(), lon: String::new(), point_group: String::new() }
+        Card { growth: Default::default(), kind, a: String::new(), b: String::new(), chart: chart.into(), interval: String::new(), file: String::new(), c: String::new(), agg: if kind == Kind::Map { "COUNT".into() } else { String::new() }, background: false, filter: String::new(), cluster: false, lat: String::new(), lon: String::new(), point_group: String::new() }
     }
 
     /// The card's heading.
@@ -94,6 +95,7 @@ impl Card {
             Kind::Table => format!("{a} by {b}"),
             Kind::Means if b.is_empty() => format!("Mean {a}"),
             Kind::Means => format!("Mean {a} by {b}"),
+            Kind::Chart if self.chart == "Growth chart" => format!("Growth chart · {}", self.growth.child),
             Kind::Chart if self.chart == "Scatter" => format!("{b} by {a}"),
             Kind::Chart if b.is_empty() => format!("{} of {a}", self.chart),
             Kind::Chart => format!("{} of {a} by {b}", self.chart),
@@ -109,6 +111,12 @@ impl Card {
 
     /// What is missing before the card can run.
     pub fn problem(&self) -> Option<&'static str> {
+        if self.kind == Kind::Chart && self.chart == "Growth chart" {
+            if self.a.is_empty() || self.b.is_empty() { return Some("choose age and measurement fields"); }
+            if epi_analysis::graph::size_axis(&self.growth.indicator).is_some() && self.c.is_empty() { return Some("choose a length or height field"); }
+            if self.growth.id_field.is_empty() || self.growth.child.is_empty() { return Some("choose the child ID field and child"); }
+            if self.growth.sex.is_empty() { return Some("choose the sex of the reference"); }
+        }
         if self.kind == Kind::Map {
             let points = self.chart == "Points";
             return match (self.a.trim().is_empty(), self.b.trim().is_empty(), self.file.trim().is_empty(), self.c.trim().is_empty()) {
@@ -176,6 +184,15 @@ impl Card {
                 }
             }
             Kind::Chart => {
+                if self.chart == "Growth chart" {
+                    let size = if epi_analysis::graph::size_axis(&self.growth.indicator).is_some() { self.c.as_str() } else { "" };
+                    let mut command = format!("GRAPH {a} {b} {size} GRAPHTYPE=\"Growth chart\"");
+                    let g = &self.growth;
+                    for (key, value) in [("IDFIELD",&g.id_field),("CHILD",&g.child),("REFERENCE",&g.reference),("INDICATOR",&g.indicator),("SEX",&g.sex)] {
+                        command.push_str(&format!(" {key}=\"{}\"", value.replace('"', "\"\"")));
+                    }
+                    return command;
+                }
                 // a scatter's two numbers are both main variables
                 let mut c = if self.chart == "Scatter" { format!("GRAPH {a} {b}") } else if b.is_empty() { format!("GRAPH {a}") } else { format!("GRAPH {a} * {b}") };
                 c.push_str(&format!(" GRAPHTYPE=\"{}\"", self.chart));
@@ -199,7 +216,7 @@ impl Card {
                 Card { a: var.clone(), b: key.clone(), file: shapes.clone(), c: feature_key.clone(), agg: agg.clone(), background: *background, lat, lon, point_group, ..Card::new(Kind::Map) }
             }
             Stmt::MapPoints { lat, lon, group, shapes, background, cluster, .. } => Card { a: lat.clone(), b: lon.clone(), c: group.clone().unwrap_or_default(), file: shapes.clone().unwrap_or_default(), chart: "Points".into(), background: *background, cluster: *cluster, ..Card::new(Kind::Map) },
-            Stmt::Graph(g) => Card { a: g.var.clone(), b: g.more.first().cloned().or_else(|| g.by.clone()).unwrap_or_default(), chart: g.kind.clone(), interval: g.interval.clone().unwrap_or_default(), ..Card::new(Kind::Chart) },
+            Stmt::Graph(g) => Card { c: g.more.get(1).cloned().unwrap_or_default(), growth: g.growth.clone(), a: g.var.clone(), b: g.more.first().cloned().or_else(|| g.by.clone()).unwrap_or_default(), chart: g.kind.clone(), interval: g.interval.clone().unwrap_or_default(), ..Card::new(Kind::Chart) },
             Stmt::Logistic { outcome, terms, match_var: None, weight: None, .. } => Card { a: outcome.clone(), b: terms_text(terms), ..Card::new(Kind::Logistic) },
             Stmt::Regress { outcome, terms, weight: None, .. } => Card { a: outcome.clone(), b: terms_text(terms), ..Card::new(Kind::Linear) },
             _ => return None,
@@ -480,6 +497,7 @@ impl Recode {
 /// What one card shows after a run.
 #[derive(Debug, Clone, Default)]
 pub struct CardOut {
+    pub children: Vec<String>,
     pub frequencies: Vec<epi_analysis::report::FrequencyOutput>,
     pub text: String,
     pub graphs: Vec<epi_graph::Chart>,
@@ -567,6 +585,9 @@ impl Dashboard {
                 && (card.lat.is_empty() || card.lon.is_empty()) {
                 return Err(format!("Card {}: choose both latitude and longitude for the point layer", i+1));
             }
+            if card.kind == Kind::Chart && card.chart == "Growth chart" {
+                if let Some(reason) = card.problem() { return Err(format!("Card {}: {reason}", i+1)); }
+            }
             check_filter(&format!("Card {} filter", i + 1), &card.filter)?;
         }
         let program = self.to_program();
@@ -650,8 +671,15 @@ impl Dashboard {
         let shown = s.selected.as_ref().map_or(total, |v| v.iter().filter(|x| **x).count());
         let mut cards = Vec::new();
         for c in &self.cards {
+            let children = if c.kind == Kind::Chart && c.chart == "Growth chart" {
+                s.data.as_ref().and_then(|d| d.column(&c.growth.id_field).map(|col| {
+                    (0..d.rows()).filter(|&i| s.selected.as_ref().is_none_or(|mask| mask[i]))
+                        .filter_map(|i| col.data.display(i)).collect::<std::collections::BTreeSet<_>>()
+                        .into_iter().collect()
+                })).unwrap_or_default()
+            } else { Vec::new() };
             if let Some(p) = c.problem() {
-                cards.push(CardOut { error: Some(format!("To show this card: {p}")), ..Default::default() });
+                cards.push(CardOut { children, error: Some(format!("To show this card: {p}")), ..Default::default() });
                 continue;
             }
             let own = c.filter.trim();
@@ -672,7 +700,7 @@ impl Dashboard {
             let mut frequencies = s.frequency_output.take().unwrap_or_default();
             for f in &mut frequencies { f.range = f.range.start - before..f.range.end - before; }
             let text = if frequencies.is_empty() { text.trim_matches('\n').to_owned() } else { s.output[before..].to_owned() };
-            cards.push(CardOut { frequencies, text, graphs: s.graphs[graphs_before..].to_vec(), error: result.err() });
+            cards.push(CardOut { children, frequencies, text, graphs: s.graphs[graphs_before..].to_vec(), error: result.err() });
             if !own.is_empty() {
                 let _ = s.run(&parse("SELECT").unwrap_or_default());
                 if !canvas.is_empty() {
@@ -700,6 +728,42 @@ mod tests {
 
     fn tests_dir() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../crates/epi-analysis/tests")
+    }
+
+    #[test]
+    fn growth_chart_reopens_and_plots_only_the_selected_child() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("visits.csv"),
+            "Child,Months,Kg,Cm\nAda,8,8.2,70\nBen,3,6.1,63\nAda,2,5.3,56\nAda,90,20,120\nAda,4,,63\n").unwrap();
+        let source = r#"READ {visits.csv}
+GRAPH Months Kg GRAPHTYPE="Growth chart" IDFIELD="Child" CHILD="Ada" REFERENCE="CDC 2000" INDICATOR="Infant weight (kg)" SEX="Girls""#;
+        let dashboard = Dashboard::from_program(source).unwrap();
+        let path = dir.path().join("visits.pgm");
+        dashboard.save(&path).unwrap();
+        let reopened = Dashboard::from_program(&std::fs::read_to_string(path).unwrap()).unwrap();
+        assert_eq!(dashboard.cards, reopened.cards);
+        let result = reopened.run(dir.path()).unwrap();
+        let card = &result.cards[0];
+        assert_eq!(card.children, ["Ada","Ben"]);
+        assert!(card.text.contains("2 omitted"), "{}", card.text);
+        let chart = &card.graphs[0];
+        let epi_graph::Kind::Growth { points, .. } = &chart.kind else { panic!() };
+        assert_eq!(points, &[(2.,5.3),(8.,8.2)]);
+        let by_size = source.replace("Months Kg ", "Months Kg Cm ").replace("Infant weight (kg)", "Weight for length (kg)");
+        let size_dashboard = Dashboard::from_program(&by_size).unwrap();
+        let size_dashboard = Dashboard::from_program(&size_dashboard.to_program()).unwrap();
+        let size_result = size_dashboard.run(dir.path()).unwrap();
+        let size_chart = &size_result.cards[0].graphs[0];
+        assert_eq!(size_chart.x_title, "Recumbent length (cm)");
+        let epi_graph::Kind::Growth { points, .. } = &size_chart.kind else { panic!() };
+        assert_eq!(points, &[(56.,5.3),(70.,8.2)]);
+        for theme in [epi_graph::Theme::Light, epi_graph::Theme::Dark] {
+            let svg = epi_graph::svg(chart, theme, 900., 480.);
+            for text in ["5th percentile", "Median", "95th percentile", "Age (months)", "Infant weight (kg)"] {
+                assert!(svg.contains(text));
+            }
+            assert_eq!(svg.matches("<polyline").count(), 4);
+        }
     }
 
     fn sample() -> Dashboard {

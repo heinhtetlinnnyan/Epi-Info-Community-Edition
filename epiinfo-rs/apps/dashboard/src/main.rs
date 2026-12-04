@@ -489,7 +489,8 @@ impl App {
                             }
                             if self.editing == Some(i) {
                                 let attrs = if card.kind == Kind::Map && card.chart != "Points" && !card.file.trim().is_empty() { Some(map_attrs.get(&i).cloned().unwrap_or(Ok(Vec::new()))) } else { None };
-                                let (changed, browse) = edit_card(ui, i, card, &vars, attrs.as_ref());
+                                let children = self.results.as_ref().and_then(|r| r.cards.get(i)).map_or(&[][..], |o| o.children.as_slice());
+                                let (changed, browse) = edit_card(ui, i, card, &vars, children, attrs.as_ref());
                                 if changed {
                                     self.dirty = true;
                                 }
@@ -603,7 +604,7 @@ fn pick(ui: &mut egui::Ui, id: (usize, &str), value: &mut String, vars: &[String
 }
 
 /// The card's settings: (something changed, Choose… pressed for a map file).
-fn edit_card(ui: &mut egui::Ui, i: usize, c: &mut Card, vars: &[String], attrs: Option<&Result<Vec<String>, String>>) -> (bool, bool) {
+fn edit_card(ui: &mut egui::Ui, i: usize, c: &mut Card, vars: &[String], children: &[String], attrs: Option<&Result<Vec<String>, String>>) -> (bool, bool) {
     let mut changed = false;
     let mut browse = false;
     egui::Grid::new(("edit", i)).num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
@@ -639,6 +640,40 @@ fn edit_card(ui: &mut egui::Ui, i: usize, c: &mut Card, vars: &[String], attrs: 
                 });
                 changed |= c.chart != before;
                 ui.end_row();
+                if c.chart == "Growth chart" {
+                    use epi_analysis::graph::{indicators, REFERENCES};
+                    let g = &mut c.growth;
+                    if !REFERENCES.contains(&g.reference.as_str()) { g.reference = REFERENCES[0].into(); }
+                    let mut menu = |ui: &mut egui::Ui, label: &str, value: &mut String, options: &[&str]| {
+                        ui.label(label);
+                        egui::ComboBox::from_id_salt((i,label)).selected_text(if value.is_empty() { "Choose…" } else { value.as_str() }).show_ui(ui, |ui| {
+                            for &option in options { changed |= ui.selectable_value(value, option.to_owned(), option).changed(); }
+                        });
+                        ui.end_row();
+                    };
+                    menu(ui, "Reference", &mut g.reference, &REFERENCES);
+                    let options = indicators(&g.reference);
+                    if !options.contains(&g.indicator.as_str()) { g.indicator = options[0].into(); }
+                    menu(ui, "Indicator", &mut g.indicator, options);
+                    menu(ui, "Reference sex", &mut g.sex, &["Boys", "Girls"]);
+                    for (label, field) in [("Age (months)", &mut c.a), ("Measurement", &mut c.b), ("Child ID field", &mut g.id_field)] {
+                        ui.label(label);
+                        if pick(ui, (i,label), field, vars, false) {
+                            changed = true;
+                            if label == "Child ID field" { g.child.clear(); }
+                        }
+                        ui.end_row();
+                    }
+                    if let Some(label) = epi_analysis::graph::size_axis(&g.indicator) {
+                        ui.label(label);
+                        changed |= pick(ui, (i,"size"), &mut c.c, vars, false);
+                        ui.end_row();
+                    }
+                    ui.label("Child ID");
+                    changed |= pick(ui, (i,"child"), &mut g.child, children, false);
+                    ui.end_row();
+                    return;
+                }
                 ui.label(match c.chart.as_str() { "Epi Curve" => "Date", "Scatter" => "Across (a number)", _ => "Variable" });
                 changed |= pick(ui, (i, "a"), &mut c.a, vars, false);
                 ui.end_row();

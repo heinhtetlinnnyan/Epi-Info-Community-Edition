@@ -7,6 +7,8 @@ small commits, each tested, as before.
 
 ## Resume here after v0.1.7: Nutritional Anthropometry
 
+The growth calculator and longitudinal Dashboard chart are implemented locally. The chart uses the 5th, 50th and 95th percentiles.
+
 Work in `wt-next` on `codex/next-version`. Start with the [AnthStat notes](anthstat.md) and the original Dashboard behavior described there.
 
 1. **Chart one child’s visits.** Add a Dashboard growth chart using the existing graph renderer and the WHO 2006, WHO 2007 and CDC 2000 reference tables. Follow chapter 11 for the reference, indicator, child ID and field pickers. Order measurements by visit age and label units and reference curves. Save and reopen the card with its settings.

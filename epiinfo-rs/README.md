@@ -115,7 +115,7 @@ location, then accept it to fill both coordinate fields.
 
 - Nutritional anthropometry shows z-score, percentile and plausibility
   flag for one visit. WHO 2007 starts at 61 months; use WHO 2006 below
-  that age. NCHS 1977/78 is available for historical records. Dashboard growth charts are still planned.
+  that age. NCHS 1977/78 is available for historical records. Dashboard plots one child’s visits against growth reference curves.
 
 Not rebuilt yet: data packages, more databases,
 translations. Left out on purpose: web surveys and the Android app, since

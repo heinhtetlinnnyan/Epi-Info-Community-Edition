@@ -154,10 +154,10 @@ Coverage in v0.1.7. ✅ covered · ◐ partial · ✗ not built · — outside t
 | 5 Web Survey | — | Online surveys are outside the desktop project. |
 | 6 Companion for Android | — | Mobile data collection is outside the desktop project. |
 | 7 Data Packager | ✗ | You can copy a project file or merge records in Analysis. The Data Packager itself is missing. |
-| 8 Visual Dashboard | ◐ | Filter and recode data. Show tables, regression results, maps and charts, including grouped box plots. Growth charts for repeat visits are missing. |
+| 8 Visual Dashboard | ◐ | Filter and recode data. Show tables, regression results, maps and charts, including grouped box plots. Growth charts show one child’s visits. |
 | 9 Classic Analysis | ◐ | Read data, run programs or selected lines, and save results. FREQ shows exact limits, SUMMARIZE lets you pick variables, and GRAPH draws grouped box plots. Excel WRITE and regression without an intercept are missing. |
 | 10 Maps | ◐ | Map points, clusters and shaded areas. Add streets when needed. Dot density, zones, map servers and time series are missing. |
-| 11 Nutritional Anthropometry | ◐ | StatCalc scores one visit using WHO 2006, WHO 2007 or CDC 2000. It shows z-scores, percentiles and plausibility flags. Enter and Analysis run ZSCORE and PFROMZ. NCHS 1977/78 scores historical records without plausibility flags. Dashboard growth charts across visits are still planned. |
+| 11 Nutritional Anthropometry | ✅ | StatCalc scores one visit using WHO 2006, WHO 2007 or CDC 2000. It shows z-scores, percentiles and plausibility flags. Enter and Analysis run ZSCORE and PFROMZ. NCHS 1977/78 scores historical records without plausibility flags. Dashboard plots a child’s visits against the 5th, 50th and 95th percentiles. |
 | 12 StatCalc | ✅ | All eight calculators work, including sample size, stratified 2×2 tables and matched pairs. The list scrolls at larger text sizes. |
 | 13–14 Commands and functions | ◐ | The main Analysis commands and functions work. A command-by-command check against the guide is still open. |
 
@@ -189,8 +189,7 @@ Help opens in the start window.
    before changing a coordinate pair. Dot density is still open.
 2. **Speed comparison.** Verify both programs give the same answers, then
    time the Oswego workload in DEVELOPING.md on one Windows PC.
-3. **Dashboard growth charts.** Plot one child’s visits against reference curves (chapter 11).
-4. **Translations.** Spanish and French first, as in Epi Info; Burmese
+3. **Translations.** Spanish and French first, as in Epi Info; Burmese
    and others are welcome.
 
 ---

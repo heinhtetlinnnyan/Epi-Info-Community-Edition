@@ -210,7 +210,6 @@ Epi Info 7 is about 613,000 lines in 45 projects. This rebuild is about
 28,500. Some of the gap is a leaner design. The rest is work not done yet.
 The original code for each item is in `cdc-epi-info-7/`.
 
-- **AnthStat** — Dashboard growth charts for one child across visits.
 - **Data packages** (maybe later) — encrypted field data, merged centrally
   (`Epi.Windows.DataPackager`, `Epi.Windows.DataUnpackager`).
 - **More databases** — SQL Server, MySQL, MongoDB, REDCap
