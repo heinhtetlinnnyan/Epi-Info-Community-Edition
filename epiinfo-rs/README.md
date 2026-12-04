@@ -21,6 +21,12 @@ own code, R and CDC's sample projects.
   [HOW_WE_BUILT.md](HOW_WE_BUILT.md) for how it was made, measured against
   the Epi Info 7 user guide, and what to build next.
 
+## Release notes for 0.1.8
+
+- Dashboard can plot growth across visits. Nutrition adds the historical NCHS growth reference.
+- Analysis handles large datasets more efficiently. SELECT lets you pick a variable by name.
+- Enter can search for duplicate records with AUTOSEARCH. Analysis adds field groups, printing through CUPS, and commands for deleting files and tables.
+
 ## Release notes for 0.1.7
 
 - On Mac, drag Epi Info Sieben.app into Applications. The launcher and all four tools travel together.
