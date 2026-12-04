@@ -421,6 +421,11 @@ impl Session {
                 self.selected = Some(sel);
                 self.say(format!("\n  SELECT: {n} of {} records\n", self.rows()));
             }
+            Stmt::PrintOut(path) => {
+                let file = path.as_ref().map(|p| epi_data::resolve(&self.base_dir, p));
+                crate::desktop::print_report(file.as_deref(), &self.output).map_err(|err| fail(format!("PRINTOUT: {err}")))?;
+                self.say("Report sent to printer.\n");
+            }
             Stmt::Beep => { if let Err(err) = crate::desktop::beep() { self.say(format!("BEEP: {err}\n")); } }
             Stmt::DefineGroup { name, fields } => {
                 if self.data(line)?.column(name).is_some() {

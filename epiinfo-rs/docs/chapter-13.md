@@ -52,7 +52,7 @@ The [parser](../crates/epi-analysis/src/program/parser.rs) reads commands. The [
 | 13-60 | LOGISTIC | Partial | Fits ordinary and matched models. NOINTERCEPT is missing. |
 | 13-61 | MEANS | Partial | Reports numeric summaries with an optional group or weight. Ordinary MEANS ignores STRATAVAR and OUTTABLE. |
 | 13-63 | MERGE | Works | Updates matched rows, appends new rows, or does both. |
-| 13-65 | PRINTOUT | Missing | Saved programs cannot send output to a printer. |
+| 13-65 | PRINTOUT | Partial | Sends current output or a named report to the default printer through the CUPS lp client. Requires a configured print queue. |
 | 13-66 | QUIT | Partial | Stops program execution. The Analysis window stays open. |
 | 13-67 | READ | Partial | Opens supported local data sources and session tables. Some guide database providers are unavailable. |
 | 13-69 | RECODE | Works | Maps values and ranges to new values. |

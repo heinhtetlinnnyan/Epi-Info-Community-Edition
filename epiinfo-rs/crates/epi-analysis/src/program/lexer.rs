@@ -109,17 +109,17 @@ pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
             i += 1;
             continue;
         }
-        if c == '"' {
+        if matches!(c, '"' | '\'') {
             let mut s = String::new();
             i += 1;
             loop {
                 match chars.get(i) {
                     None | Some('\n') => return Err(err(start_line, "a text in quotes is not closed")),
-                    Some('"') if chars.get(i + 1) == Some(&'"') => {
-                        s.push('"');
+                    Some(&q) if q == c && chars.get(i + 1) == Some(&c) => {
+                        s.push(c);
                         i += 2;
                     }
-                    Some('"') => {
+                    Some(&q) if q == c => {
                         i += 1;
                         break;
                     }

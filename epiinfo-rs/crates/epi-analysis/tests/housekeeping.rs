@@ -79,3 +79,27 @@ fn routeout_header_typeout_runpgm_quit() {
     let e = run(&mut session(), &format!("RUNPGM {{{}}}\n", dir.join("loop.pgm").display())).unwrap_err();
     assert!(e.contains("more than 10"), "{e}");
 }
+
+#[cfg(unix)]
+#[test]
+fn printout_submits_current_output_and_named_files() {
+    use std::os::unix::fs::PermissionsExt;
+    // A child test process gets its own fake printer. No job leaves the test.
+    if let Some(dir) = std::env::var_os("EPI_TEST_PRINT_DIR") {
+        let mut s = epi_analysis::program::Session::new(PathBuf::from(dir));
+        run(&mut s,"TYPEOUT \"Test report\"\nPRINTOUT\nPRINTOUT 'sample.txt'").unwrap();
+        return;
+    }
+    let dir = tmp().join("printer");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("sample.txt"),"Named report").unwrap();
+    let lp = dir.join("lp");
+    std::fs::write(&lp,"#!/bin/sh\nif [ \"$#\" = 0 ]; then /bin/cat > \"$EPI_TEST_PRINT_DIR/current\"; else /bin/cat \"$1\" > \"$EPI_TEST_PRINT_DIR/named\"; fi\n").unwrap();
+    std::fs::set_permissions(lp,std::fs::Permissions::from_mode(0o755)).unwrap();
+    let result = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact","printout_submits_current_output_and_named_files"])
+        .env("PATH",&dir).env("EPI_TEST_PRINT_DIR",&dir).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stdout));
+    assert!(std::fs::read_to_string(dir.join("current")).unwrap().contains("Test report"));
+    assert_eq!(std::fs::read_to_string(dir.join("named")).unwrap(),"Named report");
+}

@@ -87,6 +87,7 @@ pub enum Stmt {
     Read { path: String, what: Option<String>, line: usize },
     /// SELECT expr; SELECT alone cancels the selection
     Select(Option<Expr>),
+    PrintOut(Option<String>),
     Beep,
     DefineGroup { name: String, fields: Vec<String> },
     DefineObject { name: String, class: String },
@@ -731,6 +732,16 @@ impl Parser {
                 let name = self.ident("a table name")?;
                 self.rest_of_line();
                 Ok(Stmt::ReadTable(name))
+            }
+            "PRINTOUT" => {
+                let path = if self.at_eol() { None } else {
+                    match self.next() {
+                        Some(Tok::Str(path) | Tok::Brace(path) | Tok::Ident(path)) => Some(path),
+                        _ => return Err(self.err("Expected a report file name")),
+                    }
+                };
+                self.end_line()?;
+                Ok(Stmt::PrintOut(path))
             }
             "BEEP" => { self.end_line()?; Ok(Stmt::Beep) }
             "SUMMARIZE" => self.summarize(line),
@@ -1494,7 +1505,7 @@ SELECT ILL = (+) AND NOT (SEX = "Male")
 FREQ ILL SEX STRATAVAR=SEX
 TABLES VANILLA ILL
 MEANS AGE ILL
-PRINTOUT /* not yet */
+MISSINGCOMMAND /* not yet */
 TYPEOUT "Done"
 "#;
         let p = parse(src).unwrap();
@@ -1504,7 +1515,7 @@ TYPEOUT "Done"
         assert!(matches!(&p[3].stmt, Stmt::If { then, otherwise, .. } if then.len() == 1 && otherwise.len() == 1));
         assert!(matches!(&p[4].stmt, Stmt::Recode { rules, .. } if rules.len() == 3 && rules[0].0 == RecodeFrom::Range(None, Some(Expr::Num(17.0)))));
         assert!(matches!(&p[6].stmt, Stmt::Freq { vars, strata: Some(s), .. } if vars.len() == 2 && s == "SEX"));
-        assert!(matches!(&p[9].stmt, Stmt::Unsupported { command, line: 20 } if command == "PRINTOUT"));
+        assert!(matches!(&p[9].stmt, Stmt::Unsupported { command, line: 20 } if command == "MISSINGCOMMAND"));
     }
 
     #[test]
