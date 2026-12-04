@@ -103,3 +103,21 @@ fn printout_submits_current_output_and_named_files() {
     assert!(std::fs::read_to_string(dir.join("current")).unwrap().contains("Test report"));
     assert_eq!(std::fs::read_to_string(dir.join("named")).unwrap(),"Named report");
 }
+
+#[cfg(unix)]
+#[test]
+fn execute_runs_only_the_approved_target() {
+    use std::os::unix::fs::PermissionsExt;
+    use epi_analysis::program::Asker;
+    let dir = tmp().join("launch");
+    std::fs::create_dir_all(&dir).unwrap();
+    let p = dir.join("test helper");
+    std::fs::write(&p,"#!/bin/sh\nprintf '%s' \"$1\" > \"$2\"\n").unwrap();
+    std::fs::set_permissions(&p,std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut s = epi_analysis::program::Session::new(&dir);
+    let command = "EXECUTE WAITFOREXIT {test helper} \"two words\" {sent}";
+    assert!(run(&mut s,command).is_err());
+    s.asker = Some(Asker(Box::new(|_| Some("Yes".into()))));
+    run(&mut s,command).unwrap();
+    assert_eq!(std::fs::read_to_string(dir.join("sent")).unwrap(),"two words");
+}

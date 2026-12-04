@@ -77,7 +77,7 @@ location, then accept it to fill both coordinate fields.
   Grid, photos, GPS, automatic IDs, related forms.
 - Rules: show only if, calculate, check, starts as.
 - Forms made in Epi Info 7 run their own check code: IF, ASSIGN, ENABLE,
-  HIDE, GOTO, message DIALOG and CALL. AUTOSEARCH checks for duplicates. GEOCODE, EXECUTE, QUIT
+  HIDE, GOTO, message DIALOG and CALL. AUTOSEARCH checks for duplicates. GEOCODE, QUIT
   and DIALOG that asks for a value are still open.
 - Templates, forms from Excel, questions side by side, group boxes, a data
   dictionary, and a printed blank form for paper collection.

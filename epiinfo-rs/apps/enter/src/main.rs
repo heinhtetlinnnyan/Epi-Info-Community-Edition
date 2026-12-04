@@ -60,6 +60,7 @@ struct App {
     /// The form whose Form Before last ran.
     cc_form_seen: Option<u64>,
     cc_choice: Option<usize>,
+    running: Option<std::process::Child>,
     duplicates: Vec<find::Hit>,
     cc_dialogs: Vec<(String, String)>,
     /// A GOTO waiting until the message before it is acknowledged.
@@ -204,6 +205,7 @@ impl App {
             cc_focus: None,
             cc_form_seen: None,
             cc_choice: None,
+            running: None,
             duplicates: Vec::new(),
             cc_dialogs: Vec::new(),
             cc_goto: None,
@@ -743,7 +745,7 @@ impl App {
         use checkcode::{Scope, When};
         // Find, a confirmation or the designer only cover the record for a
         // while: coming back is not a new record, so nothing re-runs
-        let entering = self.mode == Mode::Enter && self.find.is_none() && self.confirm.is_none();
+        let entering = self.mode == Mode::Enter && self.find.is_none() && self.confirm.is_none() && self.duplicates.is_empty();
         let Some(e) = self.entry.as_mut().filter(|e| entering && !e.cc.blocks.is_empty()) else {
             self.cc_focus = None;
             return;
@@ -813,7 +815,11 @@ impl App {
             Some(_) => self.cc_focus = None,
             None => self.cc_focus = now,
         }
+        // Remember the event before pausing for a match or external program.
+        self.cc_key = Some((e.shown, e.page));
+        self.cc_form_seen = Some(e.opened);
         // what the blocks asked for
+        if !e.cc_out.launches.is_empty() { self.cc_focus = None; return; }
         let mut out = std::mem::take(&mut e.cc_out);
         if std::mem::take(&mut out.beep) {
             if let Err(err) = epi_analysis::desktop::beep() { out.notes.push(format!("BEEP: {err}")); }
@@ -870,7 +876,6 @@ impl App {
         }
         self.cc_choice = None;
         self.cc_key = Some((e.shown, e.page));
-        self.cc_form_seen = Some(e.opened);
         if !self.cc_dialogs.is_empty() {
             e.cc_out.new_record |= out.new_record;
             e.cc_out.save_record |= out.save_record;
@@ -898,16 +903,22 @@ impl App {
     /// save or a move). false: the block asked to stay (a message or a
     /// GOTO), so the save or move waits.
     fn cc_flush(&mut self) -> bool {
-        if !self.cc_dialogs.is_empty() || self.cc_goto.is_some() {
+        if !self.duplicates.is_empty() || !self.cc_dialogs.is_empty() || self.cc_goto.is_some() {
             return false;
         }
-        if self.entry.as_ref().is_some_and(|e| !e.cc_out.dialogs.is_empty() || e.cc_out.goto.is_some()) {
+        if self.entry.as_ref().is_some_and(|e| !e.cc_out.dialogs.is_empty() || e.cc_out.goto.is_some() || !e.cc_out.launches.is_empty() || e.cc_out.auto_search.is_some()) {
             return false;
         }
         let Some(a) = self.cc_focus.take() else { return true };
         let Some(e) = self.entry.as_mut().filter(|e| self.mode == Mode::Enter && !e.cc.blocks.is_empty() && a < e.form.fields.len()) else { return true };
         e.cc_run(&checkcode::Scope::Field(e.form.fields[a].def.name.clone()), checkcode::When::After);
-        let stay = !e.cc_out.dialogs.is_empty() || e.cc_out.goto.is_some() || e.cc_out.auto_search.is_some();
+        if let Some(args) = e.cc_out.auto_search.take() {
+            match find::duplicates(e, &args) {
+                Ok(hits) => self.duplicates = hits,
+                Err(err) => e.cc_out.problems.push(err),
+            }
+        }
+        let stay = !self.duplicates.is_empty() || !e.cc_out.dialogs.is_empty() || e.cc_out.goto.is_some() || !e.cc_out.launches.is_empty();
         if stay {
             // shown and acted on by the next frame's events
             self.status = "Check the message, then try again.".into();
@@ -1709,6 +1720,42 @@ impl eframe::App for App {
                 ui.label(&self.status);
             });
             if close { self.pin = None; }
+            self.track_recovery();
+            return;
+        }
+        if let Some(child) = &mut self.running {
+            match child.try_wait() {
+                Ok(Some(status)) => { self.status = format!("Program exited with {status}"); self.running = None; }
+                Err(err) => { self.status = err.to_string(); self.running = None; }
+                Ok(None) => {
+                    egui::CentralPanel::default().show(ui, |ui| { ui.label("Waiting for the external program to close."); });
+                    ctx.request_repaint_after(std::time::Duration::from_millis(250));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                    self.track_recovery();
+                    return;
+                }
+            }
+        }
+        if let Some(launch) = self.entry.as_ref().and_then(|e| e.cc_out.launches.first()).cloned() {
+            let mut run = false;
+            let mut skip = false;
+            egui::CentralPanel::default().show(ui, |ui| {
+                ui.heading("Run external program?");
+                ui.label(launch.description());
+                skip = ui.button("Skip").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
+                run = ui.button("Run").clicked();
+            });
+            if run {
+                let path = self.resolved();
+                let base = path.parent().filter(|p| p.is_dir()).unwrap_or(std::path::Path::new("."));
+                match launch.spawn(base) {
+                    Ok(child) if launch.wait => self.running = Some(child),
+                    Ok(mut child) => { std::thread::spawn(move || { let _ = child.wait(); }); }
+                    Err(err) => self.status = format!("EXECUTE: {err}"),
+                }
+            }
+            if run || skip { self.entry.as_mut().unwrap().cc_out.launches.remove(0); }
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.track_recovery();
             return;
         }

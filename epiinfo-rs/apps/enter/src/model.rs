@@ -743,6 +743,7 @@ impl Entry {
         if fx.goto.is_some() && !matches!(scope, crate::checkcode::Scope::Record) {
             out.goto = fx.goto;
         }
+        out.launches.extend(fx.launches);
         out.beep |= fx.beep;
         if fx.auto_search.is_some() { out.auto_search = fx.auto_search; }
         out.new_record |= fx.new_record;

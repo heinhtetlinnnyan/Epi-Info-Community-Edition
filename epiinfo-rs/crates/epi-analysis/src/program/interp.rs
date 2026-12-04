@@ -421,6 +421,12 @@ impl Session {
                 self.selected = Some(sel);
                 self.say(format!("\n  SELECT: {n} of {} records\n", self.rows()));
             }
+            Stmt::Execute(launch) => {
+                let question = Ask {title:"Run external program?".into(),prompt:launch.description(),kind:AskKind::YesNo};
+                let yes = self.asker.as_mut().and_then(|ask| (ask.0)(&question)).is_some_and(|s| matches!(s.to_ascii_lowercase().as_str(),"yes"|"y"|"1"|"(+)"|"true"));
+                if !yes { return Err(fail("EXECUTE cancelled. Run in Analysis to approve the program.".into())); }
+                launch.run(&self.base_dir).map_err(|err| fail(format!("EXECUTE: {err}")))?;
+            }
             Stmt::PrintOut(path) => {
                 let file = path.as_ref().map(|p| epi_data::resolve(&self.base_dir, p));
                 crate::desktop::print_report(file.as_deref(), &self.output).map_err(|err| fail(format!("PRINTOUT: {err}")))?;

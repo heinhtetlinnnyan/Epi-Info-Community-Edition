@@ -18,7 +18,7 @@ The [check-code interpreter and tests](../apps/enter/src/checkcode.rs) read the 
 | 13-13 | AFTER / END-AFTER | Works | Runs the block after its entry event. |
 | 13-14 | BEFORE / END-BEFORE | Works | Runs the block before its entry event. |
 | 13-15 | CLICK / END-CLICK | Works | Runs the field’s click block. |
-| 13-16 | EXECUTE | Missing | No external program launch. |
+| 13-16 | EXECUTE | Partial | Opens a document or runs a program after approval. Quote paths and each argument separately. WAITFOREXIT waits for the launched process. |
 | 13-18 | GOTO | Partial | Moves to a field or a page by name or number. Relative page offsets are missing. |
 | 13-20 | HIDE | Works | Hides named fields and preserves their values. |
 | 13-20 | UNHIDE | Works | Shows hidden fields again. |
@@ -43,7 +43,7 @@ The [parser](../crates/epi-analysis/src/program/parser.rs) reads commands. The [
 | 13-40 | DELETE RECORDS | Partial | Marks or removes records in the session. A permanent change to the file requires WRITE. |
 | 13-40 | DIALOG | Partial | Displays messages and asks for values, choices and files. See the [tested dialog forms](../crates/epi-analysis/tests/dialog.rs). |
 | 13-46 | DISPLAY | Partial | Lists variable details and tables for the current source. |
-| 13-48 | EXECUTE | Missing | No external program launch. |
+| 13-48 | EXECUTE | Partial | Opens a document or runs a program after approval. Quote paths and each argument separately. WAITFOREXIT waits for the launched process. |
 | 13-49 | FREQ | Partial | Counts named variables, with strata or weights. The guide also specifies wildcard exclusions. |
 | 13-52 | GRAPH | Partial | Draws charts, including epi curves and scatter plots. GRAPH with WEIGHTVAR is skipped. |
 | 13-55 | IF / THEN / ELSE | Partial | Evaluates conditions per record. Only assignment, definition, recode and nested IF can run inside the block. |

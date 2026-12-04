@@ -9,7 +9,7 @@
 //!
 //! Commands run: IF … THEN … ELSE … END(-IF), ASSIGN, CLEAR, ENABLE,
 //! DISABLE, HIDE, UNHIDE, HIGHLIGHT, UNHIGHLIGHT, GOTO, DIALOG (a message)
-//! and DEFINE. Anything else (GEOCODE, EXECUTE, …) is listed,
+//! and DEFINE. Anything else (GEOCODE, QUIT, …) is listed,
 //! not run, so the designer can say what is missing. Expressions are the
 //! Analysis language's (same functions, `(+)` `(-)` `(.)`).
 //!
@@ -43,6 +43,7 @@ pub enum Scope {
 pub enum Stmt {
     If { cond: Expr, then: Vec<Stmt>, otherwise: Vec<Stmt> },
     Assign { field: String, expr: Expr },
+    Execute(epi_analysis::desktop::Launch),
     Beep,
     AutoSearch(Vec<String>),
     Clear(Vec<String>),
@@ -342,6 +343,12 @@ pub fn parse(code: &str, form: &str) -> Program {
                 },
                 None => p.problems.push(format!("{line}: no '='")),
             },
+            "EXECUTE" => match epi_analysis::program::parse(line) {
+                Ok(v) => if let [epi_analysis::program::parser::Located {stmt:epi_analysis::program::Stmt::Execute(launch),..}] = v.as_slice() {
+                    push(&mut stack,&mut body,Stmt::Execute(launch.clone()));
+                },
+                Err(err) => p.problems.push(err.to_string()),
+            },
             "BEEP" => push(&mut stack, &mut body, Stmt::Beep),
             "AUTOSEARCH" => push(&mut stack, &mut body, Stmt::AutoSearch(names(rest))),
             "CLEAR" => push(&mut stack, &mut body, Stmt::Clear(names(rest).iter().map(|n| own(n, form)).collect())),
@@ -559,6 +566,7 @@ pub struct Effects {
     /// Messages to show (title, text).
     pub dialogs: Vec<(String, String)>,
     /// NEWRECORD, SAVE-RECORD, GOTOFORM: for Enter to do after the block.
+    pub launches: Vec<epi_analysis::desktop::Launch>,
     pub beep: bool,
     pub auto_search: Option<Vec<String>>,
     pub new_record: bool,
@@ -665,6 +673,7 @@ fn exec(p: &Program, body: &[Stmt], rec: &mut Record, fx: &mut Effects, depth: u
                 Some(b) => exec(p, &b.body, rec, fx, depth + 1),
                 None => fx.problems.push(format!("CALL {name}: no Sub {name}")),
             },
+            Stmt::Execute(launch) => fx.launches.push(launch.clone()),
             Stmt::Beep => fx.beep = true,
             Stmt::AutoSearch(fields) => fx.auto_search = Some(fields.clone()),
             Stmt::NewRecord => fx.new_record = true,

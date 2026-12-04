@@ -87,6 +87,7 @@ pub enum Stmt {
     Read { path: String, what: Option<String>, line: usize },
     /// SELECT expr; SELECT alone cancels the selection
     Select(Option<Expr>),
+    Execute(crate::desktop::Launch),
     PrintOut(Option<String>),
     Beep,
     DefineGroup { name: String, fields: Vec<String> },
@@ -732,6 +733,24 @@ impl Parser {
                 let name = self.ident("a table name")?;
                 self.rest_of_line();
                 Ok(Stmt::ReadTable(name))
+            }
+            "EXECUTE" => {
+                let wait = self.is_kw("WAITFOREXIT");
+                if wait || self.is_kw("NOWAITFOREXIT") { self.pos += 1; }
+                let mut targets = Vec::new();
+                let mut args = Vec::new();
+                while !self.at_eol() {
+                    match self.next() {
+                        Some(Tok::Str(v) | Tok::Brace(v) | Tok::Ident(v)) => args.push(v),
+                        Some(Tok::Num(v)) => args.push(v.to_string()),
+                        Some(Tok::Op(";")) if !args.is_empty() => targets.push(std::mem::take(&mut args)),
+                        _ => return Err(self.err("Quote each path or program argument")),
+                    }
+                }
+                if args.is_empty() { return Err(self.err("EXECUTE needs a file or program")); }
+                targets.push(args);
+                self.skip_newlines();
+                Ok(Stmt::Execute(crate::desktop::Launch { targets, wait }))
             }
             "PRINTOUT" => {
                 let path = if self.at_eol() { None } else {
