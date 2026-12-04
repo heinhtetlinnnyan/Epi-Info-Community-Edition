@@ -1,41 +1,24 @@
-# Epi Info Sieben — Rust Rebuild
+# Epi Info Sieben
 
-> **Independent project — not CDC.** This is an independent rebuild. It is not
-> made, endorsed, reviewed or supported by the U.S. Centers for Disease Control
-> and Prevention (CDC). CDC has no connection with it and no responsibility for
-> it; please do not contact CDC about it. Epi Info™ is a trademark of CDC, used
-> here only to say where this work comes from. CDC's official Epi Info is at
-> <https://www.cdc.gov/epiinfo>.
+Epi Info Sieben is an independent Rust rebuild of Epi Info 7 for public health workers. Design forms, enter records and analyse data offline on Windows, macOS and Linux.
 
-Epi Info Sieben is an independent Rust rebuild of Epi Info 7 for public health workers.
-Design forms, enter records and analyse epidemiological data offline on Windows, macOS and Linux.
+[Download Epi Info Sieben](https://github.com/jiraiya-hh/epi-info-sieben-rust-rebuild/releases/latest) · [Mac installation](epiinfo-rs/packaging/macos/README.txt) · [User guide](epiinfo-rs/apps/launcher/src/guide.html)
 
-In **v0.1.8**, Enter can find duplicate records with AUTOSEARCH. Analysis handles large files more efficiently and lets you pick variables in SELECT. Dashboard can chart a child’s growth across visits. [Release notes](epiinfo-rs/README.md#release-notes-for-018).
+CDC did not develop, review, endorse or support this rebuild. Epi Info™ is a CDC trademark. [CDC’s Epi Info](https://www.cdc.gov/epiinfo).
 
-## Where it stands
+## Where it stands in v0.1.8
 
-For v0.1.6, we estimate the rebuild covers about **70% of the whole Epi Info 7 suite**,
-**92% of what we set out to build**, and **95% of everyday use**. These are rough
-project estimates based on the workflows the tools support.
+- **Field work.** Design a form, register patients and record linked visits. Enter can search for duplicate records with AUTOSEARCH.
+- **Analysis.** Count cases, compare groups, and make charts and maps. Large files use less memory, and SELECT lets you choose a field from your data.
+- **Nutrition.** Score a single visit in StatCalc or chart a child’s growth across visits in Dashboard. Historical records can use the NCHS growth reference.
+- **Command coverage.** The chapter 13 checklist records which commands work and where they have limits. The chapter 14 function review is still open. [Command checklist](epiinfo-rs/docs/chapter-13.md).
+- **Scope.** Web Survey and the Android companion are outside this desktop project. Data Packager may come later.
 
-- **Ready today.** Design a form, register patients, record linked visits, and use the same data for frequency tables, charts and maps. StatCalc includes sample size calculations and nutritional anthropometry.
-- **Tested on Mac.** A tester ran v0.1.6 on macOS 15.7 on Apple Silicon. The Analysis and StatCalc results they checked against R agreed to the displayed precision on a 120-record dataset. [Mac installation guide for v0.1.6](epiinfo-rs/docs/macos-0.1.6.md).
-- **Out by design.** Web Survey and the Android companion fall outside this offline desktop project.
-- **Command coverage.** Chapter 13 has a command-by-command checklist. Some commands have limits, and the chapter 14 function review remains open. [Coverage checklist](epiinfo-rs/docs/chapter-13.md).
-- **Maybe later.** Data Packager for exchanging and combining field data.
+A tester checked Analysis and StatCalc on an Apple Silicon Mac running macOS 15.7 with v0.1.6. On a 120-record dataset, the results they checked agreed with R to the displayed precision.
 
-- **What's in it:** [`epiinfo-rs/README.md`](epiinfo-rs/README.md)
-- **Work on it:** [`epiinfo-rs/DEVELOPING.md`](epiinfo-rs/DEVELOPING.md)
-- **Download:** [Releases](../../releases)
-- **Mac installation:** [Current single-app instructions](epiinfo-rs/packaging/macos/README.txt).
+[Release notes](epiinfo-rs/README.md) · [Coverage by chapter](epiinfo-rs/HOW_WE_BUILT.md) · [Developer guide](epiinfo-rs/DEVELOPING.md)
 
-The repository has two parts:
-
-- `epiinfo-rs/` — Epi Info Sieben, the Rust rebuild.
-- `cdc-epi-info-7/` — CDC's original Epi Info 7 (C# and VB.NET), unchanged,
-  kept as the reference. The `master` branch holds it as CDC published it.
-
-Below is CDC's original README.
+The Rust rebuild lives in `epiinfo-rs/`. CDC’s original source is in `cdc-epi-info-7/` for reference. Its original README follows.
 
 ---
 
