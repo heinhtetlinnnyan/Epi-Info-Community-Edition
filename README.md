@@ -7,9 +7,10 @@
 > here only to say where this work comes from. CDC's official Epi Info is at
 > <https://www.cdc.gov/epiinfo>.
 
-Epi Info 7 with a new engine: Rust instead of Windows .NET. It runs on
-Windows, macOS and Linux, offline. Same forms, files and commands; every
-number checked against CDC's own code, R and CDC's sample projects.
+Epi Info Sieben is an independent Rust rebuild of Epi Info 7 for public health workers.
+Design forms, enter records and analyse epidemiological data offline on Windows, macOS and Linux.
+
+In **v0.1.8**, Enter can find duplicate records with AUTOSEARCH. Analysis handles large files more efficiently and lets you pick variables in SELECT. Dashboard can chart a child’s growth across visits. [Release notes](epiinfo-rs/README.md#release-notes-for-018).
 
 ## Where it stands
 
@@ -20,6 +21,7 @@ project estimates based on the workflows the tools support.
 - **Ready today.** Design a form, register patients, record linked visits, and use the same data for frequency tables, charts and maps. StatCalc includes sample size calculations and nutritional anthropometry.
 - **Tested on Mac.** A tester ran v0.1.6 on macOS 15.7 on Apple Silicon. The Analysis and StatCalc results they checked against R agreed to the displayed precision on a 120-record dataset. [Mac installation guide for v0.1.6](epiinfo-rs/docs/macos-0.1.6.md).
 - **Out by design.** Web Survey and the Android companion fall outside this offline desktop project.
+- **Command coverage.** Chapter 13 has a command-by-command checklist. Some commands have limits, and the chapter 14 function review remains open. [Coverage checklist](epiinfo-rs/docs/chapter-13.md).
 - **Maybe later.** Data Packager for exchanging and combining field data.
 
 - **What's in it:** [`epiinfo-rs/README.md`](epiinfo-rs/README.md)

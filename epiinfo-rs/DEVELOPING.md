@@ -238,3 +238,7 @@ Apache-2.0, like Epi Info 7 ([LICENSE](LICENSE)). [NOTICE](NOTICE) says where
 the work comes from and that it is independent of CDC. The fonts use the SIL
 Open Font License. Each download carries the libraries' licences in
 `THIRD-PARTY-LICENSES.txt`.
+
+## Build disk space
+
+Each worktree keeps its own Cargo build files. Run `du -sh target` inside `epiinfo-rs` to check their size. Once builds finish, copy out any binaries, screenshots or reports you want to keep before running `cargo clean`. It removes the whole target directory.
