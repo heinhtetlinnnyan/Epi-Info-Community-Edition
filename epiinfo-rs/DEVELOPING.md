@@ -12,6 +12,8 @@ project exists, how it fits together, how we check it, and how to add to it.
 [HOW_WE_BUILT.md](HOW_WE_BUILT.md) goes with it: the thinking behind each
 piece, where we stand against the Epi Info 7 user guide, and what to do next.
 
+Use Rust for shared application logic. When a feature needs another language, prefer a maintained open-source Go or Python library that runs offline on all three desktop platforms.
+
 ## Why
 
 Epi Info 7 is built on .NET Framework for Windows, and that engine is old.

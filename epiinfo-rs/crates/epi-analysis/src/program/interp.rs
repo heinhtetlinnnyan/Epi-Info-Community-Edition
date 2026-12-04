@@ -245,6 +245,15 @@ impl Session {
         fields
     }
 
+    fn confirm_delete(&mut self, target: String, silent: bool) -> Result<(), String> {
+        if silent { return Ok(()); }
+        let ask = Ask { title: "Confirm deletion".into(), prompt: target, kind: AskKind::YesNo };
+        match self.asker.as_mut().and_then(|a| (a.0)(&ask)) {
+            Some(v) if matches!(v.to_ascii_lowercase().as_str(), "yes" | "y" | "1" | "(+)" | "true") => Ok(()),
+            _ => Err("Deletion cancelled.".into()),
+        }
+    }
+
     /// A new dataset is in use: reset what referred to the old records.
     fn new_data(&mut self, d: Dataset) {
         self.groups.clear();
@@ -936,6 +945,31 @@ impl Session {
                 self.depth -= 1;
                 r.map_err(|e| fail(format!("{} line {}: {}", p.display(), e.line, e.message)))?;
             }
+            Stmt::DeleteFile(pattern,silent) => {
+                let paths = super::delete::files(&self.base_dir, pattern, self.source_file.as_deref()).map_err(fail)?;
+                self.confirm_delete(paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("\n"), *silent).map_err(fail)?;
+                for path in paths {
+                    std::fs::remove_file(&path).map_err(|err| fail(format!("{}: {err}",path.display())))?;
+                    self.say(format!("Deleted {}\n",path.display()));
+                }
+            }
+            Stmt::DeleteTable { path, name, silent, keep } => {
+                if path.is_none() && self.tables.iter().any(|(t,_)| t.eq_ignore_ascii_case(name)) {
+                    if self.data_name.as_ref().is_some_and(|n| n.eq_ignore_ascii_case(name)) { return Err(fail("Table is in use.".into())); }
+                    if *keep { return Err(fail("SAVEDATA needs a stored table.".into())); }
+                    self.confirm_delete(name.clone(), *silent).map_err(fail)?;
+                    self.tables.retain(|(t,_)| !t.eq_ignore_ascii_case(name));
+                } else {
+                    let db = path.as_ref().map(|p| epi_data::resolve(&self.base_dir,p)).or_else(|| self.source_file.clone()).ok_or_else(|| fail("Choose a database file.".into()))?;
+                    if self.source_file.as_ref().is_some_and(|p| p.canonicalize().ok() == db.canonicalize().ok())
+                        && self.last_read.as_ref().is_none_or(|(_,t)| t.as_ref().is_none_or(|t| t.eq_ignore_ascii_case(name))) {
+                        return Err(fail("The open data table is in use.".into()));
+                    }
+                    self.confirm_delete(format!("{}: {name}{}",db.display(),if *keep { " (keep rows, remove RECSTATUS)" } else { "" }), *silent).map_err(fail)?;
+                    super::delete::table(&db,name,*keep).map_err(fail)?;
+                }
+                self.say(format!("DELETE TABLES {name} completed.\n"));
+            }
             Stmt::Delete { cond, permanent } => {
                 let d = self.data(line)?;
                 let n = d.rows();
@@ -1431,7 +1465,7 @@ fn show_text(v: &Val) -> String {
 }
 
 /// `*` any letters (none too), `?` exactly one.
-fn like(text: &str, pat: &str) -> bool {
+pub(super) fn like(text: &str, pat: &str) -> bool {
     let (t, p): (Vec<char>, Vec<char>) = (text.chars().collect(), pat.chars().collect());
     // classic two-pointer match with backtracking on the last '*'
     let (mut i, mut j, mut star, mut mark) = (0, 0, None, 0);

@@ -121,3 +121,22 @@ fn execute_runs_only_the_approved_target() {
     run(&mut s,command).unwrap();
     assert_eq!(std::fs::read_to_string(dir.join("sent")).unwrap(),"two words");
 }
+
+#[test]
+fn delete_files_and_tables_protects_the_open_source() {
+    let dir = tmp().join("delete");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut s = epi_analysis::program::Session::new(&dir);
+    std::fs::write(dir.join("live.csv"),"ID\n1\n").unwrap();
+    std::fs::write(dir.join("old.csv"),"ID\n2\n").unwrap();
+    run(&mut s,"READ {live.csv}").unwrap();
+    assert!(run(&mut s,"DELETE {*.csv} RUNSILENT").is_err());
+    assert!(dir.join("old.csv").is_file());
+    assert!(run(&mut s,"DELETE {old.csv}").is_err());
+    run(&mut s,"DELETE {old.csv} RUNSILENT").unwrap();
+    assert!(!dir.join("old.csv").exists());
+    let db = epi_data::db::Db::sqlite(&dir.join("sample.db")).unwrap();
+    db.batch("DROP TABLE IF EXISTS Test; CREATE TABLE Test (ID INTEGER)").unwrap();
+    run(&mut s,"DELETE TABLES {sample.db}:Test RUNSILENT").unwrap();
+    assert!(!db.has_table("Test").unwrap());
+}

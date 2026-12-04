@@ -88,6 +88,8 @@ pub enum Stmt {
     /// SELECT expr; SELECT alone cancels the selection
     Select(Option<Expr>),
     Execute(crate::desktop::Launch),
+    DeleteFile(String, bool),
+    DeleteTable { path: Option<String>, name: String, silent: bool, keep: bool },
     PrintOut(Option<String>),
     Beep,
     DefineGroup { name: String, fields: Vec<String> },
@@ -1082,6 +1084,33 @@ impl Parser {
                 self.pos += 1;
                 self.end_line()?;
                 Ok(Stmt::CancelSort)
+            }
+            "DELETE" if self.is_kw("TABLES") => {
+                self.pos += 1;
+                let file_or_table = |p: &mut Self| match p.next() {
+                    Some(Tok::Ident(v) | Tok::Str(v) | Tok::Brace(v)) => Ok(v),
+                    _ => Err(p.err("Expected a file or table name")),
+                };
+                let first = file_or_table(self)?;
+                let (path,name) = if self.is_op(":") {
+                    self.pos += 1;
+                    (Some(first),file_or_table(self)?)
+                } else { (None,first) };
+                let silent = self.is_kw("RUNSILENT");
+                let keep = self.is_kw("SAVEDATA");
+                if silent || keep { self.pos += 1; }
+                self.end_line()?;
+                Ok(Stmt::DeleteTable {path,name,silent,keep})
+            }
+            "DELETE" if matches!(self.peek().map(|t| &t.tok), Some(Tok::Str(_) | Tok::Brace(_))) || (self.is_kw("FILE") && matches!(self.toks.get(self.pos+1).map(|t| &t.tok), Some(Tok::Brace(_) | Tok::Str(_) | Tok::Ident(_))))
+                || (matches!(self.peek().map(|t| &t.tok), Some(Tok::Ident(name)) if name.contains('.'))
+                    && matches!(self.toks.get(self.pos+1).map(|t| &t.tok), None | Some(Tok::Newline) | Some(Tok::Ident(_)))) => {
+                if self.is_kw("FILE") { self.pos += 1; }
+                let Some(Tok::Str(file) | Tok::Brace(file) | Tok::Ident(file)) = self.next() else { return Err(self.err("Quote the file name or pattern")); };
+                let silent = self.is_kw("RUNSILENT");
+                if silent { self.pos += 1; }
+                self.end_line()?;
+                Ok(Stmt::DeleteFile(file,silent))
             }
             "DELETE" | "UNDELETE" => {
                 let del = cmd.eq_ignore_ascii_case("DELETE");
