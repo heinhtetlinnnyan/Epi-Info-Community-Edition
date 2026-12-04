@@ -421,6 +421,7 @@ impl Session {
                 self.selected = Some(sel);
                 self.say(format!("\n  SELECT: {n} of {} records\n", self.rows()));
             }
+            Stmt::Beep => { if let Err(err) = crate::desktop::beep() { self.say(format!("BEEP: {err}\n")); } }
             Stmt::DefineGroup { name, fields } => {
                 if self.data(line)?.column(name).is_some() {
                     return Err(fail(format!("{name} already names a field or variable.")));

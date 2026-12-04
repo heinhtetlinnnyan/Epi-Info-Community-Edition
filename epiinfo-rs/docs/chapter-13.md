@@ -10,7 +10,7 @@ The [check-code interpreter and tests](../apps/enter/src/checkcode.rs) read the 
 | --- | --- | --- | --- |
 | 13-2 | ASSIGN | Partial | Assigns expressions to fields and variables. DLL calls are missing. |
 | 13-4 | AUTOSEARCH | Works | Searches matching fields, shows matching records and lets the user continue typing. |
-| 13-6 | BEEP | Missing | No sound command. |
+| 13-6 | BEEP | Works | Plays the desktop alert if sound is available. |
 | 13-7 | CLEAR | Works | Clears named fields. |
 | 13-9 | COMMENTS | Works | Skips text inside /* … */ comments. |
 | 13-10 | DEFINE | Partial | Recognizes variable names. The full scope and persistence rules are missing. |
@@ -32,7 +32,7 @@ The [parser](../crates/epi-analysis/src/program/parser.rs) reads commands. The [
 | Page | Command | Status | Behavior |
 | --- | --- | --- | --- |
 | 13-27 | ASSIGN | Partial | Calculates values for selected rows. DLL calls are missing. |
-| 13-30 | BEEP | Missing | No sound command. |
+| 13-30 | BEEP | Works | Plays the desktop alert if sound is available. |
 | 13-31 | CANCEL SELECT / SORT | Works | Clears the selection or restores the original row order. |
 | 13-32 | CLOSEOUT | Works | Stops writing to the current output file. |
 | 13-33 | COXPH | Partial | Fits a Cox model. Time functions are missing. |

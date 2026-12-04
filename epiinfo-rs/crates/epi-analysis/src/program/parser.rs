@@ -87,6 +87,7 @@ pub enum Stmt {
     Read { path: String, what: Option<String>, line: usize },
     /// SELECT expr; SELECT alone cancels the selection
     Select(Option<Expr>),
+    Beep,
     DefineGroup { name: String, fields: Vec<String> },
     DefineObject { name: String, class: String },
     Define { name: String, kind: Option<String> },
@@ -731,6 +732,7 @@ impl Parser {
                 self.rest_of_line();
                 Ok(Stmt::ReadTable(name))
             }
+            "BEEP" => { self.end_line()?; Ok(Stmt::Beep) }
             "SUMMARIZE" => self.summarize(line),
             "DISPLAY" => {
                 let what = self.ident("DBVARIABLES, TABLES or DBVIEWS")?.to_ascii_uppercase();

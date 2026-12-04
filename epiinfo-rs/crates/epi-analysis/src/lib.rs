@@ -27,3 +27,5 @@ pub use model::{ModelError, TermSpec};
 pub use regress::{regress, regress_weighted, RegressResult};
 pub use means::{means, MeansResult};
 pub use tables::{crosstab, crosstab_strata, CrossTab, StratifiedTables, TableStats};
+
+pub mod desktop;

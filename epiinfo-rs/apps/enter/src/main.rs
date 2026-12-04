@@ -815,6 +815,9 @@ impl App {
         }
         // what the blocks asked for
         let mut out = std::mem::take(&mut e.cc_out);
+        if std::mem::take(&mut out.beep) {
+            if let Err(err) = epi_analysis::desktop::beep() { out.notes.push(format!("BEEP: {err}")); }
+        }
         if let Some(args) = out.auto_search.take() {
             match find::duplicates(e, &args) {
                 Ok(hits) if !hits.is_empty() => {
