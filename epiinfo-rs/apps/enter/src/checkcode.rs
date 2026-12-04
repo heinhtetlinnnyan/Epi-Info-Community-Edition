@@ -70,6 +70,7 @@ pub struct Block {
 
 #[derive(Debug, Clone, Default)]
 pub struct Program {
+    pub objects: epi_analysis::program::portable::Objects,
     pub blocks: Vec<Block>,
     /// Variables made by DEFINE (they hold values, not stored).
     pub defines: Vec<String>,
@@ -315,7 +316,14 @@ pub fn parse(code: &str, form: &str) -> Program {
                 }
             }
             "DEFINE" => {
-                if let Some(n) = names(rest).first() {
+                let declaration = names(rest);
+                if declaration.get(1).is_some_and(|kind| kind.eq_ignore_ascii_case("DLLOBJECT")) {
+                    let class = rest.split_once('"').and_then(|(_,tail)| tail.strip_suffix('"'));
+                    if let Err(err) = class.ok_or_else(|| "Expected a quoted object name".to_string())
+                        .and_then(|class| p.objects.define(&declaration[0], class)) { p.problems.push(err); }
+                    continue;
+                }
+                if let Some(n) = declaration.first() {
                     if !p.defines.iter().any(|d| d.eq_ignore_ascii_case(n)) {
                         p.defines.push(n.clone());
                     }
@@ -623,7 +631,8 @@ fn exec(p: &Program, body: &[Stmt], rec: &mut Record, fx: &mut Effects, depth: u
             }
             Stmt::Assign { field, expr } => {
                 let d = rec.dataset();
-                match epi_analysis::program::eval_with_notes(expr, &d, 0, &mut |s| fx.notes.push(format!("{field}: {s}"))) {
+                let mut expr = expr.clone();
+                match p.objects.bind(&mut expr).and_then(|()| epi_analysis::program::eval_with_notes(&expr, &d, 0, &mut |s| fx.notes.push(format!("{field}: {s}")))) {
                     Ok(v) => {
                         if let Some(i) = rec.field(field) {
                             let kind = rec.form.fields[i].def.kind;

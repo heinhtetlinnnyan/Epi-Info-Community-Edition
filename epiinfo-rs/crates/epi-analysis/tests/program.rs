@@ -263,3 +263,13 @@ fn frequency_uses_only_selected_undeleted_rows_after_sort() {
     assert!(summary.contains(&vec!["F", "2"]));
     assert!(summary.contains(&vec!["M", "1"]));
 }
+
+#[test]
+fn portable_week_and_ids() {
+    use epi_analysis::program::{eval, parse_expr, Val};
+    let s = run(&setup("portable-functions"), "READ {outbreak.csv}\nDEFINE Week DLLOBJECT \"EIEpiwk.Epiweek\"\nASSIGN WeekLabel = Week!EpiYearWeek(NUMTODATE(2021,1,1))\nASSIGN Uid = NEWGUID()");
+    assert!(texts(&s,"WeekLabel").iter().all(|v| v.as_deref() == Some("2020:53")));
+    let ids = texts(&s,"Uid");
+    assert_ne!(ids[0], ids[1]);
+    assert_eq!(eval(&parse_expr("EPIWEEK(NUMTODATE(2021,1,3),2)").unwrap(),s.data.as_ref().unwrap(),0).unwrap(),Val::Num(53.));
+}

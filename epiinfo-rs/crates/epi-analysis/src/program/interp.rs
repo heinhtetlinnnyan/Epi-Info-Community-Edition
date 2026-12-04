@@ -39,6 +39,7 @@ impl std::fmt::Display for RunError {
 /// The state of an Analysis session.
 #[derive(Debug, Default)]
 pub struct Session {
+    objects: super::portable::Objects,
     /// Folder that relative READ paths start from (the program's folder).
     pub base_dir: PathBuf,
     pub data: Option<Dataset>,
@@ -406,6 +407,7 @@ impl Session {
                 self.selected = Some(sel);
                 self.say(format!("\n  SELECT: {n} of {} records\n", self.rows()));
             }
+            Stmt::DefineObject { name, class } => self.objects.define(name, class).map_err(fail)?,
             Stmt::Define { name, kind } => {
                 self.data(line)?;
                 if self.data.as_ref().is_some_and(|d| d.column(name).is_some()) {
@@ -419,13 +421,15 @@ impl Session {
                 self.data.as_mut().expect("checked").set_column(Column::new(name.clone(), data));
             }
             Stmt::Assign { name, expr } => {
+                let mut expr = expr.clone();
+                self.objects.bind(&mut expr).map_err(fail)?;
                 let d = self.data(line)?;
                 let sel = self.selection();
                 let mut notes = std::collections::BTreeSet::new();
                 let mut vals: Vec<Option<Val>> = vec![None; d.rows()];
                 for i in 0..d.rows() {
                     if sel[i] && mask[i] {
-                        vals[i] = Some(eval_with_notes(expr, d, i, &mut |s| { notes.insert(s.to_owned()); }).map_err(|m| fail(m))?);
+                        vals[i] = Some(eval_with_notes(&expr, d, i, &mut |s| { notes.insert(s.to_owned()); }).map_err(|m| fail(m))?);
                     }
                 }
                 self.store(name, vals).map_err(|m| fail(m))?;
@@ -1622,6 +1626,25 @@ fn call(f: &str, a: &[Val], note: &mut dyn FnMut(&str)) -> Result<Val, String> {
         "NUMTODATE" => {
             argc(3)?;
             Date::from_ymd(n(&a[0])? as i32, n(&a[1])? as u32, n(&a[2])? as u32).map_or(Val::Missing, Val::Date)
+        }
+        "NEWGUID" => {
+            argc(0)?;
+            Val::Text(epi_data::project::new_guid())
+        }
+        "EPIWEEK" | "EPIYEARWEEK" => {
+            if !(1..=2).contains(&a.len()) { return Err(format!("{f} takes a date and an optional first weekday (1–7).")); }
+            let date = dt(&a[0])?.date();
+            let first = match a.get(1).map(n).transpose()? {
+                Some(day) if (1.0..=7.).contains(&day) && day.fract() == 0. => day as i32 - 1,
+                None => 0,
+                _ => return Err("The first weekday must be 1 (Sunday) through 7 (Saturday).".into()),
+            };
+            // The fourth day of a week determines its epidemiological year.
+            let start = date.days - (date.days + 4 - first).rem_euclid(7);
+            let year = Date { days: start + 3 }.ymd().0;
+            let jan4 = Date::from_ymd(year, 1, 4).unwrap().days;
+            let week = 1 + (start - (jan4 - (jan4 + 4 - first).rem_euclid(7))) / 7;
+            if f == "EPIWEEK" { Val::Num(week.into()) } else { Val::Text(format!("{year}:{week:02}")) }
         }
         "SYSTEMDATE" => Val::Date(DateTime::local_now().date()),
         "SYSTEMTIME" => Val::DateTime(DateTime::local_now()),

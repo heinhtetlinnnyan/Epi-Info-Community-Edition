@@ -14,7 +14,7 @@ The [check-code interpreter and tests](../apps/enter/src/checkcode.rs) read the 
 | 13-7 | CLEAR | Works | Clears named fields. |
 | 13-9 | COMMENTS | Works | Skips text inside /* … */ comments. |
 | 13-10 | DEFINE | Partial | Recognizes variable names. The full scope and persistence rules are missing. |
-| 13-13 | DEFINE DLLOBJECT | Missing | No ActiveX or script object is created. |
+| 13-13 | DEFINE DLLOBJECT | Partial | The guide’s epidemic-week and unique-ID objects map to built-in Rust functions. Other objects report their name. |
 | 13-13 | AFTER / END-AFTER | Works | Runs the block after its entry event. |
 | 13-14 | BEFORE / END-BEFORE | Works | Runs the block before its entry event. |
 | 13-15 | CLICK / END-CLICK | Works | Runs the field’s click block. |
@@ -37,7 +37,7 @@ The [parser](../crates/epi-analysis/src/program/parser.rs) reads commands. The [
 | 13-32 | CLOSEOUT | Works | Stops writing to the current output file. |
 | 13-33 | COXPH | Partial | Fits a Cox model. Time functions are missing. |
 | 13-35 | DEFINE | Partial | Creates working variables. GLOBAL and PERMANENT do not have their documented lifetimes. |
-| 13-37 | DEFINE DLLOBJECT | Missing | No external object is created. |
+| 13-37 | DEFINE DLLOBJECT | Partial | The guide’s epidemic-week and unique-ID objects map to built-in Rust functions. Other objects report their name. |
 | 13-38 | DEFINE GROUPVAR | Missing | No reusable group of fields is created. |
 | 13-39 | DELETE FILE / TABLES | Missing | Record deletion is implemented separately. |
 | 13-40 | DELETE RECORDS | Partial | Marks or removes records in the session. A permanent change to the file requires WRITE. |

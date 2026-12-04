@@ -87,6 +87,7 @@ pub enum Stmt {
     Read { path: String, what: Option<String>, line: usize },
     /// SELECT expr; SELECT alone cancels the selection
     Select(Option<Expr>),
+    DefineObject { name: String, class: String },
     Define { name: String, kind: Option<String> },
     Assign { name: String, expr: Expr },
     If { cond: Expr, then: Vec<Located>, otherwise: Vec<Located> },
@@ -1101,6 +1102,12 @@ impl Parser {
             }
             "DEFINE" => {
                 let name = self.ident("a variable name")?;
+                if self.is_kw("DLLOBJECT") {
+                    self.pos += 1;
+                    let Some(Tok::Str(class)) = self.next() else { return Err(self.err("Expected a quoted object name")); };
+                    self.end_line()?;
+                    return Ok(Stmt::DefineObject { name, class });
+                }
                 // optional scope, then type
                 if self.is_kw("STANDARD") || self.is_kw("GLOBAL") || self.is_kw("PERMANENT") {
                     self.pos += 1;
@@ -1416,7 +1423,12 @@ impl Parser {
                 self.expect_op(")")?;
                 Ok(e)
             }
-            Some(Tok::Ident(name)) => {
+            Some(Tok::Ident(mut name)) => {
+                if self.is_op("!") {
+                    self.pos += 1;
+                    name = format!("{name}!{}", self.ident("an object method")?);
+                    if !self.is_op("(") { return Ok(Expr::Call(name.to_ascii_uppercase(), Vec::new())); }
+                }
                 if self.is_op("(") {
                     self.pos += 1;
                     let mut args = Vec::new();
